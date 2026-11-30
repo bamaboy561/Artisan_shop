@@ -307,6 +307,7 @@ export function ProductionQueueView({
               return (
                 <Link
                   className={styles.mobileOrder}
+                  data-overdue={overdue || undefined}
                   key={request.id}
                   href={`/admin/production/${encodeURIComponent(request.id)}?${new URLSearchParams({ returnTo })}`}
                 >

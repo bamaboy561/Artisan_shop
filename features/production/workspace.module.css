@@ -150,8 +150,14 @@
 .desktopTable tr:hover td {
   background: var(--surface);
 }
+.desktopTable tr[data-overdue] td {
+  background: #fde8e8;
+}
+.desktopTable tr[data-overdue]:hover td {
+  background: #fbd5d5;
+}
 .desktopTable tr[data-overdue] td:first-child {
-  box-shadow: inset 3px 0 #c05050;
+  box-shadow: inset 4px 0 #b42318;
 }
 .desktopTable strong {
   display: block;
@@ -210,6 +216,10 @@
 }
 .mobileList {
   display: none;
+}
+.mobileOrder[data-overdue] {
+  border: 2px solid #b42318;
+  background: #fde8e8;
 }
 .mobileOrder {
   padding: 16px;

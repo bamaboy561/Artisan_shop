@@ -688,7 +688,9 @@ export default async function AdminOrdersPage({
           rows={rows}
           compact
           rowTones={pageOrders.map((order) =>
-            order.status === OrderStatus.NEW ? "alert" : undefined,
+            order.status === OrderStatus.NEW || isOrderOverdue(order)
+              ? "alert"
+              : undefined,
           )}
           caption="Таблица заказов"
           emptyMessage="По текущим фильтрам ничего не найдено. Измените срез или сбросьте параметры."

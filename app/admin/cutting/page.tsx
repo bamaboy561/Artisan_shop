@@ -40,6 +40,12 @@ import {
   needsSiteAttention,
 } from "@/features/admin/request-origin";
 import { clampPage, listAdminCuttingRequests } from "@/lib/server/request-list";
+import { getProductionPlans } from "@/lib/server/production-planning";
+import {
+  isProductionOverdue,
+  productionDateKey,
+} from "@/features/production/queue";
+import { daysUntil } from "@/features/production/workflow-flags";
 
 export const dynamic = "force-dynamic";
 
@@ -203,6 +209,24 @@ export default async function AdminCuttingPage({
     clampPage(getFirstSearchValue(resolvedSearchParams, "page")),
   );
   const filteredRequests = list.items;
+  // Просроченные заявки (та же логика срока, что на доске и в оповещениях
+  // начальнику производства) выделяются красным.
+  const plans = await getProductionPlans(
+    filteredRequests.map((request) => request.id),
+  ).catch(() => new Map<string, { dueDate: string | null }>());
+  const productionToday = productionDateKey(new Date());
+  const overdueDue = new Map<string, string>();
+  for (const request of filteredRequests) {
+    const dueDate = plans.get(request.id)?.dueDate ?? null;
+    if (
+      dueDate &&
+      request.status !== RequestStatus.COMPLETED &&
+      request.status !== RequestStatus.CANCELED &&
+      isProductionOverdue(dueDate, request.cuttingStage, productionToday)
+    ) {
+      overdueDue.set(request.id, dueDate);
+    }
+  }
   const { metrics } = list;
   const baseParams = new URLSearchParams();
   if (query) baseParams.set("q", query);
@@ -267,6 +291,14 @@ export default async function AdminCuttingPage({
           <p className="mt-0.5 truncate text-[12.5px] text-[var(--muted)]">
             {request.contactName}
           </p>
+          {overdueDue.has(request.id) ? (
+            <p className="mt-0.5 text-xs font-semibold whitespace-nowrap text-red-700">
+              просрочена на{" "}
+              {-(daysUntil(overdueDue.get(request.id)!, productionToday) ?? 0)}{" "}
+              дн. · срок{" "}
+              {overdueDue.get(request.id)!.split("-").reverse().join(".")}
+            </p>
+          ) : null}
         </div>
       ),
       date: (
@@ -609,7 +641,9 @@ export default async function AdminCuttingPage({
         ]}
         rows={rows}
         rowTones={filteredRequests.map((request) =>
-          needsSiteAttention(request) ? "alert" : undefined,
+          needsSiteAttention(request) || overdueDue.has(request.id)
+            ? "alert"
+            : undefined,
         )}
         compact
         caption="Очередь распила по дате создания"
