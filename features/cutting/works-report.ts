@@ -204,7 +204,7 @@ export function buildCuttingWorksReport(
 
   report.rows = cuttingWorkGroups
     .map((group) => rows.get(group.key))
-    .filter((row): row is CuttingWorkRow => Boolean(row && row.amount !== 0))
+    .filter((row): row is CuttingWorkRow => Boolean(row))
     .map((row) => ({
       ...row,
       parts: row.parts.sort((a, b) => b.amount - a.amount),
@@ -227,6 +227,14 @@ export function formatWorkQuantity(quantity: number, unit: CuttingWorkUnit) {
   if (!unit || !quantity) return "—";
   return `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(quantity)} ${unitLabels[unit]}`;
 }
+
+// Дата заявки по Бишкеку — как фильтр периода и даты на странице.
+const bishkekDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Bishkek",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
 
 function csvCell(value: string | number) {
   const text = String(value);
@@ -251,7 +259,7 @@ export function cuttingWorksReportCsv(report: CuttingWorksReport) {
   ];
   const lines = report.requests.map((request) => [
     request.number,
-    request.createdAt.toISOString().slice(0, 10),
+    bishkekDate.format(request.createdAt),
     request.contactName,
     paymentLabels[request.payment],
     ...groups.map((key) => request.byWork[key] ?? 0),

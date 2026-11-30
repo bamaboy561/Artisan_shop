@@ -124,3 +124,23 @@ test("requests without a sum are counted, not silently dropped", () => {
   assert.equal(report.total, 0);
   assert.equal(report.rows.length, 0);
 });
+
+test("manual corrections that cancel out still show per request", () => {
+  const up = request("F", 1, 0, null, "paid", 450);
+  const down = request("G", 1, 0, null, "paid", 250);
+  const report = buildCuttingWorksReport([up, down]);
+  const manual = report.rows.find((row) => row.key === "manual");
+  assert.ok(manual);
+  assert.equal(manual.amount, 0);
+  const csv = cuttingWorksReportCsv(report).split("\n");
+  assert.match(csv[0], /Ручная правка/);
+});
+
+test("csv dates use Bishkek time", () => {
+  const late = {
+    ...request("H", 1, 0, null, "paid"),
+    createdAt: new Date("2026-11-29T19:00:00Z"),
+  };
+  const csv = cuttingWorksReportCsv(buildCuttingWorksReport([late]));
+  assert.match(csv.split("\n")[1], /;2026-11-30;/);
+});
