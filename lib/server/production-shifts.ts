@@ -148,6 +148,32 @@ async function createTables(db: SchemaDb) {
   await db.$executeRawUnsafe(
     `CREATE INDEX IF NOT EXISTS "ProductionIncident_occurredAt_idx" ON "ProductionIncident"("occurredAt")`,
   );
+  await db.$executeRawUnsafe(
+    `ALTER TABLE "ProductionShift" ADD COLUMN IF NOT EXISTS "timeEditedByName" TEXT`,
+  );
+  await db.$executeRawUnsafe(
+    `ALTER TABLE "ProductionShift" ADD COLUMN IF NOT EXISTS "timeEditedAt" TIMESTAMP(3)`,
+  );
+  await db.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "ProductionMachineAcceptance" (
+      "id" TEXT NOT NULL,
+      "shiftDate" DATE NOT NULL,
+      "machine" TEXT NOT NULL,
+      "machineName" TEXT NOT NULL,
+      "phase" TEXT NOT NULL,
+      "status" TEXT NOT NULL,
+      "note" TEXT,
+      "operatorId" TEXT,
+      "operatorName" TEXT,
+      "checkedById" TEXT,
+      "checkedByName" TEXT,
+      "checkedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "ProductionMachineAcceptance_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await db.$executeRawUnsafe(
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ProductionMachineAcceptance_shiftDate_machine_phase_key" ON "ProductionMachineAcceptance"("shiftDate", "machine", "phase")`,
+  );
   await db.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS "ProductionShiftSetting" (
       "key" TEXT NOT NULL,

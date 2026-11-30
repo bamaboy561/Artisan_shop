@@ -36,6 +36,16 @@ import {
   startShift,
 } from "@/lib/server/production-shifts";
 import { productionDateKey } from "@/features/production/queue";
+import {
+  parseAcceptancePhase,
+  parseAcceptanceStatus,
+} from "@/features/production/timesheet";
+import {
+  markMachineAcceptance,
+  saveAcceptanceMachines,
+  saveBreakMinutes,
+  setShiftTimes,
+} from "@/lib/server/production-timesheet";
 import { uploadShiftPhoto } from "@/lib/server/production-shift-photo";
 
 const myShiftPath = "/admin/production/shift";
@@ -267,4 +277,75 @@ export async function decideIncidentAction(formData: FormData) {
     note: get("note"),
   });
   done(back, `decide-${result}`, `#incident-${get("id").slice(0, 64)}`);
+}
+
+// ——— Приёмка станков и табель ———
+
+export async function markMachineAcceptanceAction(formData: FormData) {
+  const actor = await managerSession();
+  const get = reader(formData);
+  const day = validDate(get("day")) || productionDateKey(new Date());
+  const phase = parseAcceptancePhase(get("phase")) ?? "start";
+  const machineId = get("machineId").slice(0, 40);
+  const result = await markMachineAcceptance({
+    actor,
+    day,
+    machineId,
+    phase,
+    status: get("clear") === "1" ? null : parseAcceptanceStatus(get("status")),
+    note: get("note"),
+    operatorId: get("operatorId").slice(0, 64),
+    reportAsFault: get("fault") === "on",
+  });
+  done(
+    safeShiftsReturn(get("returnPath")),
+    `accept-${result}`,
+    `#m-${machineId}`,
+  );
+}
+
+export async function saveAcceptanceMachinesAction(formData: FormData) {
+  const actor = await managerSession();
+  const get = reader(formData);
+  const ids = formData.getAll("machineId").map(String);
+  const names = formData.getAll("machineName").map(String);
+  const stations = formData.getAll("machineStation").map(String);
+  const rows = names.map((name, i) => ({
+    id: (ids[i] ?? "").slice(0, 40),
+    name,
+    station: (workStations as readonly string[]).includes(stations[i] ?? "")
+      ? (stations[i] as WorkStation)
+      : ("CUTTING" as WorkStation),
+  }));
+  const result = await saveAcceptanceMachines(actor, rows);
+  done(safeShiftsReturn(get("returnPath")), `machines-${result}`);
+}
+
+export async function saveBreakAction(formData: FormData) {
+  const actor = await managerSession();
+  const get = reader(formData);
+  const result = await saveBreakMinutes(actor, Number(get("break")));
+  done(safeShiftsReturn(get("returnPath")), `break-${result}`);
+}
+
+export async function setShiftTimesAction(formData: FormData) {
+  const actor = await managerSession();
+  const get = reader(formData);
+  const day = validDate(get("day"));
+  const userId = get("userId").slice(0, 64);
+  const result = day
+    ? await setShiftTimes({
+        actor,
+        userId,
+        day,
+        start: get("start"),
+        end: get("end"),
+      })
+    : "invalid";
+  const back = safeShiftsReturn(get("returnPath"));
+  done(
+    `${back}${back.includes("?") ? "&" : "?"}${new URLSearchParams({ staff: userId })}`,
+    `times-${result}`,
+    `#s-${userId}`,
+  );
 }
