@@ -477,6 +477,12 @@ export default async function AdminCuttingPage({
               Прайс работ
             </Link>
             <Link
+              href="/admin/cutting/report"
+              className={cn(headerButton, "hidden sm:inline-flex")}
+            >
+              Отчёт по работам
+            </Link>
+            <Link
               href="/admin/cutting/new"
               className={cn(
                 headerButton,
