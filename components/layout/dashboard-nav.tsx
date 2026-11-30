@@ -19,6 +19,7 @@ import {
   LayoutDashboard,
   LayoutGrid,
   Package2,
+  PieChart,
   ReceiptText,
   Rocket,
   ShoppingBag,
@@ -50,6 +51,7 @@ const iconMap = {
   "/admin/sales-floor": ShoppingBag,
   "/admin/requests": FileStack,
   "/admin/cutting": Scissors,
+  "/admin/cutting/report": PieChart,
   "/admin/production": Factory,
   "/admin/production/board": LayoutGrid,
   "/admin/production/shift": ClipboardCheck,
@@ -67,6 +69,8 @@ const iconMap = {
 } as const;
 
 function isItemActive(pathname: string, href: string) {
+  if (href === "/admin/cutting" && pathname === "/admin/cutting/report")
+    return false;
   if (
     href === "/admin/production" &&
     [
@@ -242,6 +246,7 @@ const adminGroups: Array<{
     title: "Цех",
     hrefs: [
       "/admin/cutting",
+      "/admin/cutting/report",
       "/admin/production/board",
       "/admin/production",
       "/admin/production/shift",
