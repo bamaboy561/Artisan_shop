@@ -75,6 +75,11 @@ export const adminNavigation: NavItem[] = [
     description: "Очередь, файлы, карта и ведомость.",
   },
   {
+    href: "/admin/cutting/report",
+    label: "Отчёт по распилу",
+    description: "Деньги по видам работ: распил, кромка, присадка, пазы.",
+  },
+  {
     href: "/admin/production",
     label: "Производство",
     description: "Станции, QR и этапы выполнения.",
