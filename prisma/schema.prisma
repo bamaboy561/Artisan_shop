@@ -624,11 +624,30 @@ model ProductionShift {
   confirmedByName  String?
   masterDeviations String?
   masterNote       String?
+  timeEditedByName String?
+  timeEditedAt     DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @default(now())
 
   @@unique([userId, shiftDate])
   @@index([shiftDate])
+}
+
+model ProductionMachineAcceptance {
+  id            String   @id
+  shiftDate     DateTime @db.Date
+  machine       String
+  machineName   String
+  phase         String
+  status        String
+  note          String?
+  operatorId    String?
+  operatorName  String?
+  checkedById   String?
+  checkedByName String?
+  checkedAt     DateTime @default(now())
+
+  @@unique([shiftDate, machine, phase])
 }
 
 // Неисправности станков: от сообщения до «Устранено» — простой.

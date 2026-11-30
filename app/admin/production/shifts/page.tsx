@@ -63,6 +63,16 @@ import {
   markAbsenceAction,
   saveShiftSettingsAction,
 } from "../shift-actions";
+import { AcceptanceTab, TimesheetTab } from "./acceptance-tabs";
+import { setShiftTimesAction } from "../shift-actions";
+import {
+  summarizeAcceptance,
+  timesheetClock,
+} from "@/features/production/timesheet";
+import {
+  getAcceptanceForDay,
+  getAcceptanceMachines,
+} from "@/lib/server/production-timesheet";
 import styles from "@/features/production/shift.module.css";
 
 export const dynamic = "force-dynamic";
@@ -71,6 +81,8 @@ const basePath = "/admin/production/shifts";
 
 const tabs = [
   { key: "today", label: "Смена" },
+  { key: "accept", label: "Приёмка станков" },
+  { key: "timesheet", label: "Табель" },
   { key: "journal", label: "Журнал фактов" },
   { key: "month", label: "Итоги месяца" },
   { key: "machines", label: "Цикл и станки" },
@@ -117,6 +129,31 @@ const notices: Record<string, { tone: "success" | "error"; text: string }> = {
   },
   "fault-saved": { tone: "success", text: "Неисправность записана." },
   "fault-resolved-saved": { tone: "success", text: "Отмечено: устранено." },
+  "accept-saved": { tone: "success", text: "Отметка по станку сохранена." },
+  "accept-cleared": { tone: "success", text: "Отметка по станку снята." },
+  "accept-note-needed": {
+    tone: "error",
+    text: "Напишите, какие замечания по станку.",
+  },
+  "accept-unknown": {
+    tone: "error",
+    text: "Станок не найден — обновите страницу.",
+  },
+  "machines-saved": { tone: "success", text: "Список станков сохранён." },
+  "machines-empty": {
+    tone: "error",
+    text: "В списке должен остаться хотя бы один станок.",
+  },
+  "break-saved": { tone: "success", text: "Обед сохранён." },
+  "times-saved": { tone: "success", text: "Время в табеле исправлено." },
+  "times-invalid": {
+    tone: "error",
+    text: "Укажите время прихода в формате ЧЧ:ММ.",
+  },
+  "times-future": {
+    tone: "error",
+    text: "Время прихода не может быть в будущем.",
+  },
 };
 
 function tabHref(tab: Tab, extra: Record<string, string> = {}) {
@@ -188,9 +225,21 @@ export default async function ShiftsPage({
       ) : null}
       {tab === "today" ? (
         <TodayTab
+          openId={typeof params.staff === "string" ? params.staff : ""}
           day={validDate(String(params.day ?? "")) || today}
           today={today}
           settings={settings}
+        />
+      ) : tab === "accept" ? (
+        <AcceptanceTab
+          day={validDate(String(params.day ?? "")) || today}
+          today={today}
+        />
+      ) : tab === "timesheet" ? (
+        <TimesheetTab
+          month={parseMonth(params.month, today.slice(0, 7))}
+          today={today}
+          title={monthTitle(parseMonth(params.month, today.slice(0, 7)))}
         />
       ) : tab === "journal" ? (
         <JournalTab
@@ -212,19 +261,24 @@ export default async function ShiftsPage({
 // ——— Смена за день ———
 
 async function TodayTab({
+  openId,
   day,
   today,
   settings,
 }: {
+  openId: string;
   day: string;
   today: string;
   settings: ShiftSettings;
 }) {
-  const [staff, shifts, faults] = await Promise.all([
+  const [staff, shifts, faults, machines, marks] = await Promise.all([
     getWorkshopStaff(),
     getShiftsForDay(day),
     getOpenFaults(),
+    getAcceptanceMachines(),
+    getAcceptanceForDay(day),
   ]);
+  const accepted = summarizeAcceptance(machines, marks);
   const returnPath = tabHref("today", day === today ? {} : { day });
   const byUser = new Map(shifts.map((shift) => [shift.userId, shift]));
   const people = [
@@ -297,6 +351,20 @@ async function TodayTab({
           <dt>Неисправностей</dt>
           <dd>{faults.length}</dd>
         </div>
+        <div
+          data-tone={accepted.start.marked < accepted.total ? "warn" : "good"}
+        >
+          <dt>
+            <Link
+              href={`${basePath}?tab=accept${day === today ? "" : `&day=${day}`}`}
+            >
+              Станки приняты
+            </Link>
+          </dt>
+          <dd>
+            {accepted.start.marked} из {accepted.total}
+          </dd>
+        </div>
       </dl>
 
       <section className={styles.section}>
@@ -315,6 +383,7 @@ async function TodayTab({
               return (
                 <StaffCard
                   key={person.id}
+                  open={person.id === openId}
                   person={person}
                   shift={shift ?? null}
                   day={day}
@@ -383,11 +452,13 @@ async function TodayTab({
 type ShiftRecord = Awaited<ReturnType<typeof getShiftsForDay>>[number];
 
 function StaffCard({
+  open,
   person,
   shift,
   day,
   returnPath,
 }: {
+  open: boolean;
   person: { id: string; name: string; stationLabel: string | null };
   shift: ShiftRecord | null;
   day: string;
@@ -409,8 +480,8 @@ function StaffCard({
           ? { text: "Сдал, принято", tone: "good" }
           : { text: "Сдал, ждёт проверки", tone: "warn" };
   return (
-    <li>
-      <details className={styles.card}>
+    <li id={`s-${person.id}`}>
+      <details className={styles.card} open={open}>
         <summary>
           <strong>{person.name}</strong>
           {person.stationLabel ? (
@@ -439,6 +510,47 @@ function StaffCard({
           ) : null}
         </summary>
         <div className={styles.cardBody}>
+          <form action={setShiftTimesAction} className={styles.inline}>
+            <input type="hidden" name="userId" value={person.id} />
+            <input type="hidden" name="day" value={day} />
+            <input type="hidden" name="returnPath" value={returnPath} />
+            <label className={styles.field}>
+              Пришёл
+              <input
+                className={styles.input}
+                type="time"
+                name="start"
+                required
+                defaultValue={
+                  shift?.startedAt ? timesheetClock.format(shift.startedAt) : ""
+                }
+              />
+            </label>
+            <label className={styles.field}>
+              Ушёл
+              <input
+                className={styles.input}
+                type="time"
+                name="end"
+                defaultValue={
+                  shift?.endedAt ? timesheetClock.format(shift.endedAt) : ""
+                }
+              />
+            </label>
+            <button className={styles.secondary} type="submit">
+              {shift?.startedAt ? "Исправить время" : "Отметить приход"}
+            </button>
+            {shift?.timeEditedAt ? (
+              <span className={styles.muted}>
+                Время исправил {shift.timeEditedByName ?? "—"},{" "}
+                {shiftDateTimeFormatter.format(shift.timeEditedAt)}
+              </span>
+            ) : (
+              <span className={styles.muted}>
+                Если сотрудник забыл отметиться — для табеля.
+              </span>
+            )}
+          </form>
           {shift?.absence ? (
             <p>
               {absenceReasonLabels[shift.absence as AbsenceReason] ??
