@@ -162,6 +162,31 @@
 .card[data-problem] {
   background: #fffbeb;
 }
+.card[data-due="overdue"] {
+  background: #fde8e8;
+  border-color: #f0a8a3;
+  border-left-color: #b42318;
+  box-shadow: 0 0 0 1px #f0a8a3;
+}
+.card[data-due="overdue"] .meta {
+  color: #7f1d1d;
+}
+.card[data-due="overdue"] .material {
+  color: #450a0a;
+}
+.overdueBadge {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  justify-self: start;
+  margin: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #b42318;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
 .card[data-highlighted] {
   outline: 2px solid var(--accent);
   outline-offset: 1px;

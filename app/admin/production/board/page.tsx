@@ -19,6 +19,7 @@ import {
   productionTimeZone,
 } from "@/features/production/queue";
 import {
+  daysUntil,
   deadlineTone,
   formatDuration,
 } from "@/features/production/workflow-flags";
@@ -327,6 +328,8 @@ function BoardCard({
     today,
     card.stage === CuttingStage.READY_FOR_PICKUP,
   );
+  const daysLate =
+    tone === "overdue" ? -(daysUntil(card.dueDate, today) ?? 0) : 0;
   return (
     <li
       className={styles.card}
@@ -343,6 +346,11 @@ function BoardCard({
           <ArrowRight size={16} />
         </Link>
       </div>
+      {tone === "overdue" ? (
+        <p className={styles.overdueBadge}>
+          <TriangleAlert size={13} /> Просрочено на {daysLate} дн.
+        </p>
+      ) : null}
       <WorkflowFlags workflow={card.workflow} />
       <p className={styles.material}>{card.material}</p>
       <p className={styles.meta}>
