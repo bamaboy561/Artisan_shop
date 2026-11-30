@@ -46,8 +46,9 @@ export default async function CuttingPricingPage({
       <div className="grid gap-1 border-t border-zinc-200 pt-6">
         <h2 className="text-lg font-semibold">Расчёт заявок в админке</h2>
         <p className="text-sm text-zinc-600">
-          По этим тарифам считает кнопка «Рассчитать по прайсу» в заявке на
-          распил. На цены на сайте они не влияют.
+          По этим тарифам считаются заявки на распил, созданные менеджером в
+          админке. Заявки с сайта считаются по ценам сайта выше, как их видел
+          клиент.
         </p>
       </div>
       {query.saved ? (
