@@ -152,7 +152,7 @@ const notices: Record<string, { tone: "success" | "error"; text: string }> = {
   },
   "times-future": {
     tone: "error",
-    text: "Время прихода не может быть в будущем.",
+    text: "Время прихода и ухода не может быть в будущем. Если смена ещё идёт, оставьте «Ушёл» пустым.",
   },
 };
 

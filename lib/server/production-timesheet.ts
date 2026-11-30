@@ -203,7 +203,11 @@ export async function setShiftTimes(input: {
     if (endedAt <= startedAt)
       endedAt = new Date(endedAt.getTime() + 24 * 3600_000);
   }
-  if (startedAt.getTime() > Date.now() + 5 * 60_000) return "future" as const;
+  // Уход в будущем закрыл бы смену раньше времени: сотрудник не смог бы
+  // сдать её сам. Пока смена идёт, поле «Ушёл» оставляют пустым.
+  const soon = Date.now() + 5 * 60_000;
+  if (startedAt.getTime() > soon || (endedAt && endedAt.getTime() > soon))
+    return "future" as const;
   const db = getDb();
   const user = await db.user.findUnique({
     where: { id: input.userId },
@@ -224,6 +228,9 @@ export async function setShiftTimes(input: {
     lateMinutes: lateMinutes(startedAt, settings.start),
     absence: null,
     absenceNote: null,
+    // Смену снова открыли — прежнее «принято» мастера больше не относится
+    // к будущей сдаче.
+    ...(endedAt ? {} : { confirmedAt: null, confirmedByName: null }),
     timeEditedByName: actorName(input.actor),
     timeEditedAt: new Date(),
     updatedAt: new Date(),
