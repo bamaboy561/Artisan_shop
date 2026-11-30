@@ -24,6 +24,7 @@ import {
   readCuttingExtras,
   readCuttingQuotePrice,
   saveCuttingExtras,
+  readCurrentQuotePriceFor,
   saveCuttingPriceSnapshot,
 } from "@/lib/server/cutting-pricing";
 import { bazisExtrasFromUploads } from "@/lib/server/cutting-bazis-extras";
@@ -725,7 +726,7 @@ export async function createCuttingRequest(
         );
 
     const createdRequest = await db.$transaction(async (tx) => {
-      const price = await readCuttingQuotePrice(tx);
+      const price = await readCurrentQuotePriceFor(tx, input);
       const created = await tx.request.create({
         data: {
           number,
@@ -1037,8 +1038,7 @@ export async function applyRequestCuttingDetails(
       edgeOption: input.edgeOption,
       ...(price
         ? {
-            quotedTotal:
-              buildCuttingQuote(price, input, extras)?.total ?? null,
+            quotedTotal: buildCuttingQuote(price, input, extras)?.total ?? null,
           }
         : {}),
     },

@@ -13,6 +13,7 @@ import {
   parseSiteCuttingPrices,
   type OtherWorkPriceKey,
 } from "@/features/cutting/site-prices";
+import { isSiteRequest } from "@/features/admin/request-origin";
 import {
   buildCuttingQuote,
   parseCuttingExtras,
@@ -92,6 +93,34 @@ export async function readCuttingQuotePrice(
   return { ...labor, ...extras };
 }
 
+// Прайс для заявки с сайта: распил и кромка по ценам сайта (их клиент
+// видел в калькуляторе и на странице распила), а не по тарифам для
+// заявок, созданных менеджером.
+export async function readSiteCuttingQuotePrice(
+  db: PricingDb,
+): Promise<CuttingQuotePrice> {
+  const record = await db.siteSetting.findUnique({
+    where: { key: siteCuttingPricesKey },
+  });
+  const prices = parseSiteCuttingPrices(record?.value);
+  return {
+    sheetRate: prices.sheet,
+    edgeRate: prices.edge,
+    ...(await readCurrentExtrasPrice(db)),
+  };
+}
+
+// Текущий прайс для новой заявки или пересчёта: заявка с сайта — по
+// ценам сайта, заявка менеджера — по тарифам «Расчёт заявок в админке».
+export async function readCurrentQuotePriceFor(
+  db: PricingDb,
+  request: { message: string | null },
+) {
+  return isSiteRequest(request)
+    ? readSiteCuttingQuotePrice(db)
+    : readCuttingQuotePrice(db);
+}
+
 const extrasKey = (id: string) => `cutting:extras:request:${id}`;
 
 export async function readCuttingExtras(db: PricingDb, requestId: string) {
@@ -167,7 +196,7 @@ export async function repriceCuttingRequest(
       const request = await tx.request.findUnique({ where: { id } });
       if (!request || request.type !== "CUTTING_SERVICE")
         throw new Error("Заявка на распил не найдена.");
-      const price = await readCuttingQuotePrice(tx);
+      const price = await readCurrentQuotePriceFor(tx, request);
       if (!price) throw new Error("Сначала заполните прайс работ.");
       const requestExtras = extras ?? (await readCuttingExtras(tx, id));
       const quote = buildCuttingQuote(price, request, requestExtras);

@@ -16,6 +16,10 @@ const quote = loadAction("../features/cutting/quote.ts", {
   "@/features/cutting/labor-price": pure,
   "@/features/cutting/site-prices": sitePrices,
 });
+const origin = loadAction("../features/admin/request-origin.ts", {
+  "@/generated/prisma": { RequestStatus: { NEW: "NEW" } },
+});
+const adminMessage = origin.ADMIN_CREATED_REQUEST_MARKER;
 const laborOf = (value) =>
   value && { sheetRate: value.sheetRate, edgeRate: value.edgeRate };
 
@@ -52,6 +56,7 @@ function fixture() {
     cuttingSheetCount: 4,
     cuttingEdgeMeters: 12.5,
     edgeOption: "ABS",
+    message: adminMessage,
     quotedTotal: 999,
   };
   const events = [];
@@ -75,6 +80,7 @@ function fixture() {
     "@/features/cutting/labor-price": pure,
     "@/features/cutting/site-prices": sitePrices,
     "@/features/cutting/quote": quote,
+    "@/features/admin/request-origin": origin,
   });
   return { settings, request, events, pricing, db };
 }
@@ -196,7 +202,7 @@ test("new requests save the configured labor price and snapshot together", async
   });
   const input = {
     subject: "Cutting",
-    message: "",
+    message: adminMessage,
     contactName: "Client",
     contactPhone: "12345678",
     material: "MDF",
@@ -580,7 +586,7 @@ test("new request total includes drilling; reprice keeps it and saves edits", as
   await inbox.createCuttingRequest(
     {
       subject: "Cutting",
-      message: "",
+      message: adminMessage,
       contactName: "Client",
       contactPhone: "12345678",
       material: "MDF",
@@ -623,4 +629,59 @@ test("total is rounded once from all lines, not labor first", () => {
   );
   // 1200 + 312,5 + 2,5 = 1515, а не 1513 + 2,5 → 1516.
   assert.equal(result.total, 1515);
+});
+
+test("site requests are priced by site prices, as the client saw them", async () => {
+  const f = fixture();
+  f.settings.set("cutting:site-prices:v1", { sheet: 250, edge: 20 });
+  f.db.request.findMany = async () => [];
+  f.db.request.create = async ({ data }) => {
+    Object.assign(f.request, data);
+    return { id: "r1", number: data.number };
+  };
+  const inbox = loadAction("../lib/server/request-inbox.ts", {
+    "node:fs/promises": {},
+    "node:path": { default: path },
+    "@/generated/prisma": {
+      RequestType: { CUTTING_SERVICE: "CUTTING_SERVICE" },
+      RequestStatus: { NEW: "NEW" },
+      MessengerType: {},
+    },
+    "@/lib/auth/demo-access": {},
+    "@/lib/db": { getDb: () => f.db, hasDatabaseUrl: () => true },
+    "@/features/cutting/quote": quote,
+    "@/lib/server/cutting-pricing": f.pricing,
+    "@/lib/server/cutting-bazis-extras": {
+      bazisExtrasFromUploads: async () => null,
+    },
+  });
+  await inbox.createCuttingRequest(
+    {
+      subject: "Cutting",
+      message: "Заявка из калькулятора распила",
+      contactName: "Client",
+      contactPhone: "12345678",
+      material: "MDF",
+      cuttingSheetCount: 2,
+      cuttingEdgeMeters: 10,
+      edgeOption: "ABS",
+      estimatedBudget: null,
+    },
+    { skipDuplicateCheck: true },
+  );
+  // 2×250 + 10×20 по ценам сайта, а не 2×300 + 10×25 из тарифов админки.
+  assert.equal(f.request.quotedTotal, 700);
+  assert.deepEqual(laborOf(f.settings.get("cutting:labor-price:request:r1")), {
+    sheetRate: 250,
+    edgeRate: 20,
+  });
+  // «Рассчитать по прайсу» тоже не поднимает цену до тарифов админки.
+  assert.equal(await f.pricing.repriceCuttingRequest("r1", "m"), 700);
+  // Без тарифов админки заявка с сайта всё равно считается.
+  f.settings.delete("cutting:labor-price:v1");
+  assert.equal(await f.pricing.repriceCuttingRequest("r1", "m"), 700);
+  // Заявка менеджера — по тарифам админки.
+  f.settings.set("cutting:labor-price:v1", price);
+  f.request.message = adminMessage;
+  assert.equal(await f.pricing.repriceCuttingRequest("r1", "m"), 850);
 });
