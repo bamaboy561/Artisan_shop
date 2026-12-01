@@ -357,6 +357,8 @@ ${SITES} {
 	}
 }
 EOF
+  # Caddy работает не от root: файл должен быть читаемым.
+  chmod 644 "$SNIPPET.new"
   mv "$SNIPPET.new" "$SNIPPET"
   if ! grep -qF "import $SNIPPET" "$CADDYFILE"; then
     cp "$CADDYFILE" "$CADDYFILE.bak-artisan-$(date +%s)"
