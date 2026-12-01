@@ -8,7 +8,10 @@ import {
   TriangleAlert,
 } from "lucide-react";
 
-import { setProductionStageAction } from "@/app/admin/actions";
+import {
+  advanceProductionStageAction,
+  setProductionStageAction,
+} from "@/app/admin/actions";
 import { AdminSubmitButton } from "@/components/admin/admin-submit-button";
 import { SetupState } from "@/components/admin/setup-state";
 import { Input } from "@/components/ui/input";
@@ -25,7 +28,14 @@ import {
 } from "@/features/production/workflow-flags";
 import { requestStatusLabels } from "@/features/admin/operations-filters";
 import { requireAdminSession } from "@/lib/auth/dal";
-import { canManageProduction } from "@/lib/auth/roles";
+import { getProductionTransitions } from "@/features/production/workflow";
+import {
+  canAccessProduction,
+  canManageProduction,
+  isProductionOperator,
+  productionStationDefinitions,
+} from "@/lib/auth/roles";
+import type { ProductionStation } from "@/generated/prisma";
 import { hasDatabaseUrl, isDemoModeEnabled } from "@/lib/db";
 import {
   getProductionBoard,
@@ -108,6 +118,10 @@ const notices: Record<string, { tone: "success" | "error"; text: string }> = {
     text: "Для этого аккаунта действие недоступно.",
   },
   "request-missing": { tone: "error", text: "Заявка не найдена." },
+  "pickup-cell-required": {
+    tone: "error",
+    text: "Для «Готово» укажите ячейку выдачи.",
+  },
 };
 
 const dateFormatter = new Intl.DateTimeFormat("ru-RU", {
@@ -125,7 +139,14 @@ export default async function ProductionBoardPage({
     `/login?next=${productionBoardPath}`,
     productionBoardPath,
   );
-  if (!canManageProduction(session.roleCode)) redirect("/admin/production");
+  if (!canAccessProduction(session.roleCode)) redirect("/admin/production");
+  // Оператор станции видит всю доску, но двигает только заявки своего этапа.
+  const manager = canManageProduction(session.roleCode);
+  const station: ProductionStation | null =
+    isProductionOperator(session.roleCode) && session.productionStation
+      ? session.productionStation
+      : null;
+  if (!manager && !station) redirect("/admin/production");
   if (!hasDatabaseUrl() && !isDemoModeEnabled())
     return (
       <SetupState
@@ -141,10 +162,12 @@ export default async function ProductionBoardPage({
   const board = await getProductionBoard();
   const now = board.now;
   const reportDay = parseReportDay(params.day, board.today);
-  const [report, shift] = await Promise.all([
-    getProductionDailyReport(board, reportDay),
-    getShiftDaySummary(board.today).catch(() => null),
-  ]);
+  const [report, shift] = manager
+    ? await Promise.all([
+        getProductionDailyReport(board, reportDay),
+        getShiftDaySummary(board.today).catch(() => null),
+      ])
+    : [null, null];
   const byColumn = new Map<BoardColumnKey, Card[]>(
     columns.map((column) => [column.key, []]),
   );
@@ -179,6 +202,12 @@ export default async function ProductionBoardPage({
             <LayoutGrid size={16} /> Производство
           </p>
           <h1>Доска распила</h1>
+          {station ? (
+            <p className={styles.columnHint}>
+              {productionStationDefinitions[station].label}: кнопки есть у
+              заявок вашего этапа.
+            </p>
+          ) : null}
         </div>
         <Link className={styles.listLink} href="/admin/production">
           <List size={16} /> Списком
@@ -277,8 +306,9 @@ export default async function ProductionBoardPage({
                     <BoardCard
                       key={card.id}
                       card={card}
-                      next={column.next}
-                      alt={column.alt}
+                      next={manager ? column.next : undefined}
+                      alt={manager ? column.alt : undefined}
+                      station={station}
                       today={board.today}
                       now={now}
                       planning={board.planning}
@@ -294,12 +324,14 @@ export default async function ProductionBoardPage({
         })}
       </div>
 
-      <DailyReportSection
-        report={report}
-        day={reportDay}
-        today={board.today}
-        now={now}
-      />
+      {report ? (
+        <DailyReportSection
+          report={report}
+          day={reportDay}
+          today={board.today}
+          now={now}
+        />
+      ) : null}
     </div>
   );
 }
@@ -312,10 +344,12 @@ function BoardCard({
   now,
   planning,
   highlighted,
+  station,
 }: {
   card: Card;
   next?: StageStep;
   alt?: StageStep;
+  station: ProductionStation | null;
   today: string;
   now: number;
   planning: boolean;
@@ -379,7 +413,9 @@ function BoardCard({
       <p className={styles.meta}>
         Менеджер: {card.manager ?? <em>не назначен</em>}
       </p>
-      {next ? (
+      {station ? (
+        <StationActions card={card} station={station} number={number} />
+      ) : next ? (
         [next, alt].map((step) =>
           step ? (
             <form
@@ -436,4 +472,54 @@ function BoardCard({
       ) : null}
     </li>
   );
+}
+
+// Короткие подписи, как у кнопок начальника на доске.
+const stationButtonLabels: Partial<Record<CuttingStage, string>> = {
+  [CuttingStage.CUTTING]: "Начать распил",
+  [CuttingStage.EDGING]: "На кромку",
+  [CuttingStage.DRILLING]: "На присадку",
+  [CuttingStage.READY_FOR_PICKUP]: "Готово",
+};
+
+// Кнопки оператора: те же переходы, что в карточке заявки на станции.
+function StationActions({
+  card,
+  station,
+  number,
+}: {
+  card: Card;
+  station: ProductionStation;
+  number: string;
+}) {
+  if (card.column === "NEW" || card.column === "READY_FOR_PICKUP") return null;
+  const transitions = getProductionTransitions(station, card.stage);
+  return transitions.map((step) => (
+    <form
+      key={step.to}
+      action={advanceProductionStageAction}
+      className={styles.cardAction}
+    >
+      <input type="hidden" name="requestId" value={card.id} />
+      <input type="hidden" name="targetStage" value={step.to} />
+      <input type="hidden" name="returnTo" value={productionBoardPath} />
+      <input type="hidden" name="origin" value="board" />
+      {step.requiresPickupCell ? (
+        <Input
+          name="cuttingPickupCell"
+          placeholder="Ячейка"
+          aria-label={`Ячейка выдачи для ${number}`}
+          required
+          className={styles.cellInput}
+        />
+      ) : null}
+      <AdminSubmitButton
+        type="submit"
+        variant="secondary"
+        size="sm"
+        idleLabel={stationButtonLabels[step.to] ?? step.label}
+        pendingLabel="..."
+      />
+    </form>
+  ));
 }
