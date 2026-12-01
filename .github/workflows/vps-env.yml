@@ -1,0 +1,68 @@
+name: "Сервер: переменные сайта"
+
+# Переносит переменные (ключи Telegram, Resend, Blob и т.д.) из production
+# проекта Vercel в /srv/artisan/shared/.env на сервере. Значения в лог не
+# попадают: печатаются только имена.
+#
+# Секреты: VPS_HOST, VPS_SSH_KEY, VERCEL_TOKEN.
+# Необязательный секрет VPS_ENV_EXTRA: строки KEY=VALUE, которые перекрывают
+# Vercel (для переменных, которые Vercel не отдаёт, если они Sensitive).
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: "test — проверка на копии (без Telegram и 1С); live — боевой режим"
+        type: choice
+        options: [test, live]
+        default: test
+      site_url:
+        description: "Адрес сайта (пусто: test → https://new.artisan.shop.kg, live → как на Vercel)"
+        type: string
+        default: ""
+
+concurrency:
+  group: vps-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  env:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: SSH к серверу
+        uses: ./.github/actions/vps-ssh
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+
+      - name: Собрать .env из Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VPS_ENV_EXTRA: ${{ secrets.VPS_ENV_EXTRA }}
+          PHASE: ${{ inputs.phase }}
+          SITE_URL: ${{ inputs.site_url }}
+        run: |
+          umask 077
+          ssh vps 'cat /srv/artisan/shared/db.env' > db.env
+          printf '%s\n' "$VPS_ENV_EXTRA" > extra.env
+          python3 deploy/vps/vercel-env.py --db-env db.env --extra extra.env \
+            --phase "$PHASE" --site-url "$SITE_URL" > server.env
+          rm -f db.env extra.env
+
+      - name: Записать на сервер
+        run: |
+          ssh vps 'umask 077; cat > /srv/artisan/shared/.env.new && mv /srv/artisan/shared/.env.new /srv/artisan/shared/.env' < server.env
+          rm -f server.env
+          if ssh vps 'test -e /srv/artisan/current'; then
+            ssh vps 'sudo /usr/local/sbin/artisan-admin restart'
+          fi
+          echo "Готово. Если менялся адрес сайта, запустите «Сервер: выложить сайт»."
+
+      - name: Убрать ключ
+        if: always()
+        run: rm -f ~/.ssh/id_ed25519 server.env db.env extra.env

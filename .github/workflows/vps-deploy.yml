@@ -1,0 +1,98 @@
+name: "Сервер: выложить сайт"
+
+# Сборка сайта здесь, на GitHub, и отправка готовой сборки на VPS Hoster.
+# На сервере сайт не собирается: входящий канал из-за пределов KG там
+# 1 Мбит/с. rsync шлёт только изменённые файлы (--link-dest к текущей сборке).
+#
+# Секреты: VPS_HOST, VPS_SSH_KEY (их выдаёт deploy/vps/setup-server.sh).
+# Репозиторий публичный: в лог не печатаем ни переменные, ни данные.
+on:
+  workflow_dispatch:
+    inputs:
+      db_push:
+        description: "Применить схему базы (prisma db push), как на Vercel"
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+
+concurrency:
+  group: vps-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    # По push в main выкладываем, только когда переезд закончен
+    # (переменная репозитория VPS_AUTO_DEPLOY = 1).
+    if: github.event_name == 'workflow_dispatch' || vars.VPS_AUTO_DEPLOY == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: SSH к серверу
+        uses: ./.github/actions/vps-ssh
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+
+      - name: Туннель к базе на сервере и переменные сайта
+        run: |
+          ssh -fN -L 15432:127.0.0.1:5432 vps
+          ssh vps 'test -f /srv/artisan/shared/.env' || { echo "На сервере нет .env: сначала запустите «Сервер: переменные сайта»"; exit 1; }
+          # Те же переменные, что у сайта, но база через туннель.
+          ssh vps 'cat /srv/artisan/shared/.env' \
+            | sed -E 's#@127\.0\.0\.1:5432/#@127.0.0.1:15432/#g' > .env
+          chmod 600 .env
+
+      - run: npm ci --no-audit --no-fund
+
+      - run: npx prisma generate
+
+      - name: Схема базы (prisma db push)
+        if: github.event_name == 'push' || inputs.db_push
+        run: npx prisma db push
+
+      - name: Сборка
+        run: npx next build
+
+      - name: Упаковка
+        run: |
+          ID="$(date -u +%Y%m%d-%H%M%S)-${GITHUB_SHA::7}"
+          echo "RELEASE_ID=$ID" >> "$GITHUB_ENV"
+          mkdir -p bundle
+          cp -a .next/standalone/. bundle/
+          mkdir -p bundle/.next
+          cp -a .next/static bundle/.next/static
+          cp -a public bundle/public
+          rm -rf bundle/.next/cache bundle/public/uploads/requests bundle/.artisan-runtime
+          # Трассировка Next тянет в standalone весь проект (process.cwd()),
+          # исходники для работы не нужны.
+          rm -rf bundle/.git bundle/.github bundle/android bundle/docs bundle/tests bundle/deploy
+          find bundle -maxdepth 1 -name '.env*' -delete
+          rm -f .env
+          du -sh bundle
+
+      - name: Отправка на сервер (только изменённые файлы)
+        run: |
+          ssh vps "mkdir -p /srv/artisan/releases/$RELEASE_ID"
+          rsync -az --delete --stats \
+            --link-dest=/srv/artisan/current/ \
+            bundle/ "vps:/srv/artisan/releases/$RELEASE_ID/" | grep -E "Number of regular files transferred|Total transferred file size"
+
+      - name: Включить новую сборку
+        run: ssh vps "sudo /usr/local/sbin/artisan-activate $RELEASE_ID"
+
+      - name: Убрать ключ
+        if: always()
+        run: rm -f ~/.ssh/id_ed25519 .env

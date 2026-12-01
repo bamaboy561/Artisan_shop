@@ -1,0 +1,32 @@
+name: VPS SSH
+description: Настроить ssh-доступ к VPS (Host vps, пользователь artisan)
+inputs:
+  host:
+    required: true
+  key:
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VPS_HOST: ${{ inputs.host }}
+        VPS_SSH_KEY: ${{ inputs.key }}
+      run: |
+        if [ -z "$VPS_HOST" ] || [ -z "$VPS_SSH_KEY" ]; then
+          echo "Нет секретов VPS_HOST / VPS_SSH_KEY (их выдаёт deploy/vps/setup-server.sh)"
+          exit 1
+        fi
+        install -m 700 -d ~/.ssh
+        printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519
+        chmod 600 ~/.ssh/id_ed25519
+        ssh-keyscan -T 30 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+        cat >> ~/.ssh/config <<EOF
+        Host vps
+          HostName $VPS_HOST
+          User artisan
+          ServerAliveInterval 30
+          ExitOnForwardFailure yes
+        EOF
+        ssh vps true
+        echo "SSH к серверу: OK"

@@ -1,0 +1,54 @@
+name: "Сервер: обслуживание"
+
+# Служебные действия на VPS без входа на сервер.
+#   status   — что работает, диск, память, сертификаты
+#   ssl      — получить сертификат HTTPS для доменов (домен уже должен смотреть на сервер)
+#   cron-on  — включить ежедневные задачи (после переключения домена)
+#   cron-off — выключить их
+#   backup   — сделать копию базы сейчас
+#   restart  — перезапустить сайт
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Действие"
+        type: choice
+        options: [status, ssl, cron-on, cron-off, backup, restart]
+        default: status
+      domains:
+        description: "Для ssl: домены через пробел"
+        type: string
+        default: "new.artisan.shop.kg"
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: SSH к серверу
+        uses: ./.github/actions/vps-ssh
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+
+      - name: Выполнить
+        env:
+          ACTION: ${{ inputs.action }}
+          DOMAINS: ${{ inputs.domains }}
+        run: |
+          case "$ACTION" in
+            ssl)
+              CLEAN="$(printf '%s' "$DOMAINS" | tr -cs 'a-z0-9.-' ' ')"
+              ssh vps "sudo /usr/local/sbin/artisan-admin ssl $CLEAN" ;;
+            status|cron-on|cron-off|backup|restart)
+              ssh vps "sudo /usr/local/sbin/artisan-admin $ACTION" ;;
+          esac
+
+      - name: Убрать ключ
+        if: always()
+        run: rm -f ~/.ssh/id_ed25519
