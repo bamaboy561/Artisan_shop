@@ -185,9 +185,13 @@ export function canAccessAdminPath(roleCode: RoleCode, pathname: string) {
     return canManageStaff(roleCode);
   }
 
-  // Доска распила и смены цеха только для тех, кто управляет производством.
+  // Доску распила видят все станции: операторы двигают заявки своего этапа.
+  if (pathname === "/admin/production/board") {
+    return canAccessProduction(roleCode);
+  }
+
+  // Смены цеха и станки только для тех, кто управляет производством.
   if (
-    pathname === "/admin/production/board" ||
     pathname === "/admin/production/shifts" ||
     pathname === "/admin/production/machines" ||
     pathname.startsWith("/admin/production/machines/")

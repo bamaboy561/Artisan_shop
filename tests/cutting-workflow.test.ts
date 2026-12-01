@@ -43,9 +43,17 @@ test("board is a safe return target, other paths are not", () => {
   assert.equal(safeProductionReturn("https://evil.test"), "/admin/production");
 });
 
-test("only production managers open the board", () => {
+test("station operators open the board, shifts stay with managers", () => {
   const path = "/admin/production/board";
-  assert.equal(canAccessAdminPath(RoleCode.PRODUCTION_OPERATOR, path), false);
+  assert.equal(canAccessAdminPath(RoleCode.PRODUCTION_OPERATOR, path), true);
+  assert.equal(
+    canAccessAdminPath(
+      RoleCode.PRODUCTION_OPERATOR,
+      "/admin/production/shifts",
+    ),
+    false,
+  );
+  assert.equal(canAccessAdminPath(RoleCode.CUSTOMER, path), false);
   assert.equal(canAccessAdminPath(RoleCode.PRODUCTION_MANAGER, path), true);
   assert.equal(canAccessAdminPath(RoleCode.MANAGER, path), true);
   assert.equal(

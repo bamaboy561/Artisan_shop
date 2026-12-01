@@ -72,11 +72,9 @@ export function ProductionQueueView({
           <h1>{title}</h1>
         </div>
         <div className={styles.headingActions}>
-          {!operator ? (
-            <Link className={styles.boardLink} href="/admin/production/board">
-              <LayoutGrid size={16} /> Доска распила
-            </Link>
-          ) : null}
+          <Link className={styles.boardLink} href="/admin/production/board">
+            <LayoutGrid size={16} /> Доска распила
+          </Link>
           <span className={styles.total}>
             {queue.total}
             <span>заявок</span>
