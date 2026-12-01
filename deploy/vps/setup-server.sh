@@ -214,7 +214,8 @@ cat > /usr/local/sbin/artisan-db-reset <<'EOF'
 set -euo pipefail
 systemctl stop artisan || true
 if su - postgres -c "psql -tAc \"SELECT 1 FROM pg_database WHERE datname='artisan'\"" | grep -q 1; then
-  /usr/local/sbin/artisan-backup || true
+  # Без удачной копии базу не трогаем.
+  /usr/local/sbin/artisan-backup || { echo "Копия базы не удалась, база не тронута." >&2; systemctl start artisan || true; exit 1; }
 fi
 su - postgres -c "dropdb --if-exists --force artisan"
 su - postgres -c "createdb -O artisan artisan"

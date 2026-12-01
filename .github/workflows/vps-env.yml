@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       phase:
-        description: "test — проверка на копии (без Telegram и 1С); live — боевой режим"
+        description: "test — проверка на копии (без Telegram, писем, push и 1С); live — боевой режим"
         type: choice
         options: [test, live]
         default: test

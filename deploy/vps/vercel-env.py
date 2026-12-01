@@ -171,7 +171,18 @@ def main():
     values["ARTISAN_DEMO_MODE"] = "false"
 
     if args.phase == "test":
-        # Проверочный запуск на копии базы: не слать уведомления и не трогать 1С.
+        # Проверочный запуск на копии базы с настоящими клиентами: ничего не
+        # отправлять наружу. Флага TELEGRAM_NOTIFICATIONS_ENABLED мало: личные
+        # сообщения клиентам, письма и push идут мимо него, поэтому убираем ключи.
+        for key in (
+            "TELEGRAM_BOT_TOKEN",
+            "RESEND_API_KEY",
+            "FIREBASE_PRIVATE_KEY",
+            "ONE_C_WEBHOOK_URL",
+            "ONE_C_API_KEY",
+            "ONE_C_PASSWORD",
+        ):
+            values.pop(key, None)
         values["TELEGRAM_NOTIFICATIONS_ENABLED"] = "false"
         values["ONE_C_SYNC_ENABLED"] = "false"
         values["NEXT_PUBLIC_SITE_URL"] = args.site_url or "https://new.artisan.shop.kg"
