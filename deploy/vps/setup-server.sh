@@ -19,7 +19,6 @@ DB_NAME=artisan
 DB_USER=artisan
 PG_MAJOR=17
 NODE_MAJOR=22
-DOMAINS_DEFAULT="artisan.shop.kg www.artisan.shop.kg new.artisan.shop.kg"
 
 say() { printf '\n\033[1;33m==> %s\033[0m\n' "$*"; }
 
@@ -76,20 +75,32 @@ if ! command -v node >/dev/null || ! node -v | grep -q "^v${NODE_MAJOR}\."; then
 fi
 node -v
 
-say "PostgreSQL ${PG_MAJOR}"
-if [ ! -x "/usr/lib/postgresql/${PG_MAJOR}/bin/postgres" ]; then
-  install -d -m 0755 /etc/apt/keyrings
-  curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
-    | gpg --dearmor --yes -o /etc/apt/keyrings/postgresql.gpg
-  echo "deb [signed-by=/etc/apt/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
-    > /etc/apt/sources.list.d/pgdg.list
-  apt-get update -q
-  apt-get install -y -q "postgresql-${PG_MAJOR}" "postgresql-client-${PG_MAJOR}"
+say "PostgreSQL"
+# Если на сервере уже работает PostgreSQL на порту 5432 (например, для другой
+# программы), используем его: добавляем только свою базу и пользователя, его
+# настройки не трогаем и не перезапускаем.
+EXISTING_PG=""
+if command -v pg_lsclusters >/dev/null 2>&1; then
+  EXISTING_PG="$(pg_lsclusters --no-header 2>/dev/null | awk '$3==5432 && $4 ~ /online/ {print $1"/"$2; exit}')"
 fi
+if [ -n "$EXISTING_PG" ]; then
+  echo "Использую уже работающий PostgreSQL ${EXISTING_PG} (порт 5432)."
+else
+  if [ ! -x "/usr/lib/postgresql/${PG_MAJOR}/bin/postgres" ]; then
+    if ! grep -rqs "apt.postgresql.org" /etc/apt/sources.list /etc/apt/sources.list.d/; then
+      install -d -m 0755 /etc/apt/keyrings
+      curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+        | gpg --dearmor --yes -o /etc/apt/keyrings/postgresql.gpg
+      echo "deb [signed-by=/etc/apt/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+        > /etc/apt/sources.list.d/pgdg.list
+    fi
+    apt-get update -q
+    apt-get install -y -q "postgresql-${PG_MAJOR}" "postgresql-client-${PG_MAJOR}"
+  fi
 
-PG_CONF_DIR="/etc/postgresql/${PG_MAJOR}/main/conf.d"
-install -d "$PG_CONF_DIR"
-cat > "$PG_CONF_DIR/artisan.conf" <<'EOF'
+  PG_CONF_DIR="/etc/postgresql/${PG_MAJOR}/main/conf.d"
+  install -d "$PG_CONF_DIR"
+  cat > "$PG_CONF_DIR/artisan.conf" <<'PGCONF'
 # Настройки под VPS 3 vCPU / 2.5 ГБ, база и сайт на одной машине.
 listen_addresses = 'localhost'
 max_connections = 60
@@ -99,9 +110,10 @@ work_mem = 8MB
 maintenance_work_mem = 128MB
 random_page_cost = 1.1
 timezone = 'UTC'
-EOF
-systemctl enable --now "postgresql@${PG_MAJOR}-main" >/dev/null 2>&1 || systemctl enable --now postgresql
-systemctl restart postgresql
+PGCONF
+  systemctl enable --now "postgresql@${PG_MAJOR}-main" >/dev/null 2>&1 || systemctl enable --now postgresql
+  systemctl restart "postgresql@${PG_MAJOR}-main" 2>/dev/null || systemctl restart postgresql
+fi
 
 say "Пользователь ${APP_USER} и папки"
 id "$APP_USER" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$APP_USER"
@@ -228,25 +240,19 @@ cat > /usr/local/sbin/artisan-admin <<'EOF'
 set -euo pipefail
 case "${1:-status}" in
   status)
-    echo "--- сервисы"; systemctl is-active artisan nginx postgresql || true
+    echo "--- сервисы"; for svc in artisan caddy nginx postgresql; do printf "%s: " "$svc"; systemctl is-active "$svc" || true; done
     echo "--- сборка"; basename "$(readlink -f /srv/artisan/current 2>/dev/null)" 2>/dev/null || echo "нет"
     echo "--- диск"; df -h / | tail -1
     echo "--- память"; free -m | sed -n 2,3p
     echo "--- крон"; [ -f /srv/artisan/shared/cron-enabled ] && echo "включён" || echo "выключен"
     echo "--- копии базы"; ls -1t /srv/artisan/backups | head -3
     echo "--- ответ сайта"; curl -sS -o /dev/null -w "%{http_code}\n" --max-time 10 http://127.0.0.1:3000/ || true
-    echo "--- сертификаты"; certbot certificates 2>/dev/null | grep -E "Domains|Expiry" || echo "нет"
+    echo "--- домены"; cat /srv/artisan/shared/domains 2>/dev/null || echo "new.artisan.shop.kg"
     ;;
   ssl)
     shift
     [ "$#" -gt 0 ] || { echo "укажите домены" >&2; exit 1; }
-    args=()
-    for d in "$@"; do
-      case "$d" in *[!a-z0-9.-]*) echo "bad domain $d" >&2; exit 1;; esac
-      args+=(-d "$d")
-    done
-    certbot --nginx --non-interactive --agree-tos --register-unsafely-without-email \
-      --redirect --expand "${args[@]}"
+    /usr/local/sbin/artisan-web "$@"
     ;;
   cron-on) touch /srv/artisan/shared/cron-enabled; echo "Крон включён" ;;
   cron-off) rm -f /srv/artisan/shared/cron-enabled; echo "Крон выключен" ;;
@@ -302,7 +308,68 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 EOF
 chmod 644 /etc/cron.d/artisan
 
-say "nginx"
+say "Веб-сервер (Caddy, если уже стоит, иначе nginx)"
+cat > /usr/local/sbin/artisan-web <<'WEBEOF'
+#!/usr/bin/env bash
+# artisan-web [домены...]: настроить вход на сайт для этих доменов.
+# Без доменов берёт сохранённые в /srv/artisan/shared/domains.
+# Если на сервере работает Caddy (рядом другие программы), сайт добавляется
+# отдельным блоком в его Caddyfile, HTTPS Caddy получает сам. Иначе nginx + certbot.
+set -euo pipefail
+DOMAINS_FILE=/srv/artisan/shared/domains
+if [ "$#" -gt 0 ]; then
+  for d in "$@"; do
+    case "$d" in *[!a-z0-9.-]*|"") echo "bad domain $d" >&2; exit 1;; esac
+  done
+  echo "$*" > "$DOMAINS_FILE"
+fi
+DOMAINS="$(cat "$DOMAINS_FILE" 2>/dev/null || echo new.artisan.shop.kg)"
+
+if systemctl is-active --quiet caddy; then
+  CADDYFILE=/etc/caddy/Caddyfile
+  SNIPPET=/etc/caddy/artisan.caddy
+  SITES="$(echo "$DOMAINS" | sed 's/ \+/, /g')"
+  HTTP_SITES="$(for d in $DOMAINS; do printf 'http://%s, ' "$d"; done | sed 's/, $//')"
+  cat > "$SNIPPET.new" <<EOF
+# artisan.shop.kg (Next.js на 127.0.0.1:3000). Пишет /usr/local/sbin/artisan-web.
+# Явный http-блок, чтобы общий :80 другой программы не перехватывал эти домены.
+${HTTP_SITES} {
+	redir https://{host}{uri} permanent
+}
+
+${SITES} {
+	encode gzip
+	request_body {
+		max_size 500MB
+	}
+	handle_path /_next/static/* {
+		root * /srv/artisan/current/.next/static
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+	handle {
+		reverse_proxy 127.0.0.1:3000 {
+			transport http {
+				read_timeout 600s
+				write_timeout 600s
+			}
+		}
+	}
+}
+EOF
+  mv "$SNIPPET.new" "$SNIPPET"
+  if ! grep -qF "import $SNIPPET" "$CADDYFILE"; then
+    cp "$CADDYFILE" "$CADDYFILE.bak-artisan-$(date +%s)"
+    printf '\n# artisan.shop.kg\nimport %s\n' "$SNIPPET" >> "$CADDYFILE"
+  fi
+  # Caddy отдаёт статику сайта сам: ему нужен проход по папкам (без чтения чужого).
+  chmod o+x /srv/artisan /srv/artisan/releases
+  caddy validate --config "$CADDYFILE" --adapter caddyfile >/dev/null
+  systemctl reload caddy
+  echo "Caddy: сайт подключён для: $DOMAINS (HTTPS Caddy получит сам, когда домен смотрит на сервер)"
+  exit 0
+fi
+
 cat > /etc/nginx/sites-available/artisan <<EOF
 # Сайт работает на 127.0.0.1:3000, nginx принимает 80/443.
 map \$http_upgrade \$connection_upgrade {
@@ -313,7 +380,7 @@ map \$http_upgrade \$connection_upgrade {
 server {
   listen 80 default_server;
   listen [::]:80 default_server;
-  server_name ${DOMAINS_DEFAULT} _;
+  server_name ${DOMAINS} _;
 
   # Загрузка проектов Базиса, фото и файлов распила (как на сайте: до 500 МБ).
   client_max_body_size 500m;
@@ -351,6 +418,21 @@ rm -f /etc/nginx/sites-enabled/default
 nginx -t
 systemctl enable --now nginx >/dev/null 2>&1
 systemctl reload nginx
+if [ "$#" -gt 0 ]; then
+  args=()
+  for d in $DOMAINS; do args+=(-d "$d"); done
+  certbot --nginx --non-interactive --agree-tos --register-unsafely-without-email \
+    --redirect --expand "${args[@]}"
+fi
+echo "nginx: сайт подключён для: $DOMAINS"
+WEBEOF
+chmod 0755 /usr/local/sbin/artisan-web
+
+if systemctl is-active --quiet caddy; then
+  # Порт 80/443 уже у Caddy: свой nginx не запускаем.
+  systemctl disable --now nginx >/dev/null 2>&1 || true
+fi
+/usr/local/sbin/artisan-web
 
 say "Файрвол: открыты только SSH, 80, 443"
 ufw allow OpenSSH >/dev/null

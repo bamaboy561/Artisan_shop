@@ -1,7 +1,7 @@
 # Переезд artisan.shop.kg с Vercel на VPS Hoster
 
 Сервер: 3 vCPU, 2.5 ГБ, 60 ГБ SSD, Ubuntu 24.04 без панели.
-Сайт и PostgreSQL работают на одном сервере, nginx принимает 80/443.
+Сайт и PostgreSQL работают на одном сервере. Вход 80/443: если на сервере уже есть Caddy (у Султана рядом работает artdb), сайт добавляется в него блоком `/etc/caddy/artisan.caddy` и HTTPS Caddy получает сам; иначе ставится nginx + certbot. Уже работающий PostgreSQL на 5432 используется как есть (своя база artisan).
 
 ## Главная особенность Hoster
 
