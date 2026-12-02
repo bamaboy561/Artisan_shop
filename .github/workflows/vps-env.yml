@@ -49,7 +49,9 @@ jobs:
         run: |
           umask 077
           ssh vps 'cat /srv/artisan/shared/db.env' > db.env
-          printf '%s\n' "$VPS_ENV_EXTRA" > extra.env
+          # Скрытые настройки, полученные «скрытые настройки из Vercel», затем VPS_ENV_EXTRA.
+          ssh vps 'cat /srv/artisan/shared/vercel-secrets.env 2>/dev/null || true' > extra.env
+          printf '%s\n' "$VPS_ENV_EXTRA" >> extra.env
           python3 deploy/vps/vercel-env.py --db-env db.env --extra extra.env \
             --phase "$PHASE" --site-url "$SITE_URL" > server.env
           rm -f db.env extra.env

@@ -44,13 +44,14 @@ jobs:
           sudo apt-get install -y -q postgresql-client-17
           echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
 
-      - name: Адрес текущей базы (из Vercel или VPS_ENV_EXTRA)
+      - name: Адрес текущей базы (из Vercel / скрытых настроек)
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VPS_ENV_EXTRA: ${{ secrets.VPS_ENV_EXTRA }}
         run: |
           umask 077
-          printf '%s\n' "$VPS_ENV_EXTRA" > extra.env
+          ssh vps 'cat /srv/artisan/shared/vercel-secrets.env 2>/dev/null || true' > extra.env
+          printf '%s\n' "$VPS_ENV_EXTRA" >> extra.env
           python3 deploy/vps/vercel-env.py --source-db --extra extra.env > source.url
           rm -f extra.env
           VERSION="$(psql "$(cat source.url)" -tAc 'show server_version_num')"
