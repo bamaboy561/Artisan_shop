@@ -1,0 +1,113 @@
+name: "Сервер: скопировать базу"
+
+# Копирует текущую базу сайта (адрес берётся из Vercel) в PostgreSQL на VPS.
+# База на сервере ЗАМЕНЯЕТСЯ целиком (перед этим делается её копия в
+# /srv/artisan/backups). Старая база не меняется.
+# В лог идут только размер копии и итог сверки (без чисел строк).
+#
+# Секреты: VPS_HOST, VPS_SSH_KEY, VERCEL_TOKEN.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Напишите ДА: база на сервере будет заменена копией"
+        type: string
+        required: true
+
+concurrency:
+  group: vps-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  copy:
+    if: inputs.confirm == 'ДА'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: SSH к серверу
+        uses: ./.github/actions/vps-ssh
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+
+      - name: Клиент PostgreSQL 17
+        run: |
+          sudo install -d /etc/apt/keyrings
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor --yes -o /etc/apt/keyrings/postgresql.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -q
+          sudo apt-get install -y -q postgresql-client-17
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Адрес текущей базы (из Vercel)
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          umask 077
+          python3 deploy/vps/vercel-env.py --source-db > source.url
+          VERSION="$(psql "$(cat source.url)" -tAc 'show server_version_num')"
+          echo "Версия старой базы: $VERSION"
+          if [ "$VERSION" -ge 180000 ]; then echo "Старая база новее PostgreSQL 17, нужен другой клиент"; exit 1; fi
+
+      - name: Число строк до переноса
+        run: |
+          cat > counts.sql <<'SQL'
+          select table_name || ' ' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text
+          from information_schema.tables
+          where table_schema = 'public' and table_type = 'BASE TABLE'
+          order by table_name;
+          SQL
+          psql "$(cat source.url)" -tA -f counts.sql > counts-source.txt
+          echo "Таблиц: $(wc -l < counts-source.txt)"
+
+      - name: Выгрузить базу
+        run: |
+          umask 077
+          pg_dump "$(cat source.url)" -Fc -Z 9 --no-owner --no-privileges -f db.dump
+          ls -lh db.dump | awk '{print "Размер копии: " $5}'
+
+      - name: Пересоздать базу на сервере (сайт на сервере остановится)
+        run: ssh vps 'sudo /usr/local/sbin/artisan-admin db-reset'
+
+      - name: Отправить копию на сервер
+        run: |
+          # Входящий канал сервера ~1 Мбит/с: --partial позволяет докачать при обрыве.
+          for attempt in 1 2 3 4 5; do
+            if rsync -a --partial --timeout=120 db.dump vps:/srv/artisan/backups/import.dump; then break; fi
+            echo "Обрыв, повтор $attempt"; sleep 10
+            [ "$attempt" = 5 ] && exit 1
+          done
+
+      - name: Загрузить в базу на сервере
+        run: |
+          ssh vps 'set -a; . /srv/artisan/shared/db.env; set +a
+            URL="${DATABASE_URL%%\?*}"
+            pg_restore --no-owner --no-privileges -d "$URL" /srv/artisan/backups/import.dump 2> /tmp/restore.err || true
+            echo "Сообщений pg_restore: $(grep -c "error" /tmp/restore.err || true)"
+            grep -o "error: .*" /tmp/restore.err | cut -c1-160 | sort | uniq -c | head -20 || true
+            rm -f /srv/artisan/backups/import.dump /tmp/restore.err'
+
+      - name: Сверить число строк
+        run: |
+          scp -q counts.sql vps:/tmp/counts.sql
+          ssh vps 'set -a; . /srv/artisan/shared/db.env; set +a; psql "${DATABASE_URL%%\?*}" -tA -f /tmp/counts.sql; rm -f /tmp/counts.sql' > counts-target.txt
+          if diff counts-source.txt counts-target.txt > counts.diff; then
+            echo "Все таблицы совпадают: $(wc -l < counts-source.txt) таблиц"
+          else
+            # Репозиторий публичный: печатаем только имена таблиц, без чисел.
+            echo "Не совпадают таблицы:"; grep '^[<>]' counts.diff | awk '{print $2}' | sort -u; exit 1
+          fi
+
+      - name: Запустить сайт на сервере
+        if: always()
+        run: |
+          if ssh vps 'test -e /srv/artisan/current'; then ssh vps 'sudo /usr/local/sbin/artisan-admin restart'; fi
+
+      - name: Убрать ключ и копию
+        if: always()
+        run: rm -f ~/.ssh/id_ed25519 source.url db.dump
