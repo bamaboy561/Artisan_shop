@@ -123,8 +123,26 @@ def main():
             continue
         values[key] = value
 
+    # VPS_ENV_EXTRA: значения, которые Vercel не отдаёт (Sensitive). Перекрывают Vercel,
+    # в том числе адрес старой базы для копирования.
+    if args.extra and os.path.exists(args.extra):
+        with open(args.extra, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.rstrip("\r\n")
+                if line and not line.startswith("#") and "=" in line:
+                    key, value = line.split("=", 1)
+                    values[key.strip()] = value
+                    if key.strip() in empty:
+                        empty.remove(key.strip())
+
     if args.source_db:
-        url = values.get("DIRECT_URL") or values.get("DATABASE_URL")
+        url = (
+            values.get("SOURCE_DATABASE_URL")
+            or values.get("DIRECT_URL")
+            or values.get("DATABASE_URL_UNPOOLED")
+            or values.get("POSTGRES_URL_NON_POOLING")
+            or values.get("DATABASE_URL")
+        )
         if not url:
             log("На Vercel нет DATABASE_URL / DIRECT_URL.")
             sys.exit(1)
@@ -156,15 +174,10 @@ def main():
                 key, value = line.split("=", 1)
                 values[key] = value
 
-    if args.extra and os.path.exists(args.extra):
-        with open(args.extra, encoding="utf-8") as fh:
-            for line in fh:
-                line = line.rstrip("\r\n")
-                if line and not line.startswith("#") and "=" in line:
-                    key, value = line.split("=", 1)
-                    values[key.strip()] = value
-                    if key.strip() in empty:
-                        empty.remove(key.strip())
+    # Адреса старой базы (Neon) на сервере не нужны: сайт работает с локальной базой.
+    for key in list(values):
+        if key in ("SOURCE_DATABASE_URL", "DATABASE_URL_UNPOOLED", "NEON_PROJECT_ID") or key.startswith(("PG", "POSTGRES_")):
+            values.pop(key)
 
     # Код проверяет VERCEL_ENV === "production" (например, секрет вебхука Telegram).
     values["VERCEL_ENV"] = "production"
@@ -195,6 +208,12 @@ def main():
     sys.stdout.write("\n".join(out) + "\n")
 
     log("Переменные на сервере: " + ", ".join(sorted(values)))
+    empty = [
+        k for k in empty
+        if k not in ("DATABASE_URL", "DIRECT_URL", "DATABASE_URL_UNPOOLED", "NEON_PROJECT_ID")
+        and not k.startswith(("PG", "POSTGRES_"))
+        and k not in values
+    ]
     if empty:
         log(
             "Vercel не отдал значения (помечены Sensitive), их надо вписать вручную: "
