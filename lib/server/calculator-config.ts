@@ -30,6 +30,10 @@ export type CalculatorPresetDto = {
   materialName: string;
   materialId: string;
   sheetPresetId: string;
+  // Цена листа из карточки товара («Материалы» в админке). Если она есть,
+  // калькулятор считает материал по ней, а не по общей цене за м² из
+  // «Калькулятора». null — у товара нет цены или это общий материал.
+  sheetPrice?: number | null;
 };
 
 const DEFAULT_MATERIALS: CalculatorMaterialDto[] = [
@@ -922,6 +926,7 @@ export async function getCalculatorPresets(): Promise<CalculatorPresetDto[]> {
         slug: true,
         sku: true,
         name: true,
+        price: true,
         format: true,
         thicknessMm: true,
         calculatorMaterialId: true,
@@ -938,7 +943,7 @@ export async function getCalculatorPresets(): Promise<CalculatorPresetDto[]> {
 
         if (!materialId || !sheetPresetId) return null;
 
-        return {
+        const preset: CalculatorPresetDto = {
           id: row.slug,
           label: row.brand?.name ? `${row.brand.name} — ${row.name}` : row.name,
           brand: row.brand?.name ?? "",
@@ -946,7 +951,9 @@ export async function getCalculatorPresets(): Promise<CalculatorPresetDto[]> {
           materialName: row.name,
           materialId,
           sheetPresetId,
+          sheetPrice: row.price && row.price > 0 ? row.price : null,
         };
+        return preset;
       })
       .filter((preset): preset is CalculatorPresetDto => Boolean(preset));
   });
@@ -961,9 +968,21 @@ export async function getCalculatorBundle() {
   const materials = appendPresetMaterials(baseMaterials, presets);
   const sheets = appendPresetSheets(baseSheets, presets);
 
+  // Общие материалы («ЛДСП 16 мм · 2440 × 1220») показываем только в тех
+  // форматах, которые реально есть в продаже: тот же материал и тот же
+  // размер листа у опубликованного товара. Без каталога (нет базы) — все.
+  const soldCombos = new Set(
+    presets.map((preset) => `${preset.materialId}|${preset.sheetPresetId}`),
+  );
+  const manualPresets = getManualCalculatorPresets(materials, sheets).filter(
+    (preset) =>
+      soldCombos.size === 0 ||
+      soldCombos.has(`${preset.materialId}|${preset.sheetPresetId}`),
+  );
+
   return {
     materials,
     sheets,
-    presets: [...getManualCalculatorPresets(materials, sheets), ...presets],
+    presets: [...manualPresets, ...presets],
   };
 }

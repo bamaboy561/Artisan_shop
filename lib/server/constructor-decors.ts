@@ -2,6 +2,7 @@ import "server-only";
 
 import { CategoryKind, ProductStatus } from "@/generated/prisma";
 import { getDb, hasDatabaseUrl } from "@/lib/db";
+import { presetPricePerSqM } from "@/lib/calculator-preset-price";
 import { getCalculatorBundle } from "@/lib/server/calculator-config";
 
 // Плита для конструктора мебели: декор из каталога с фото и толщиной.
@@ -92,7 +93,12 @@ export async function getConstructorDecors(): Promise<ConstructorDecor[]> {
         thickness,
         imageUrl: extra?.url ?? null,
         slug: isCatalog ? preset.id : null,
-        pricePerSqM: priceById.get(preset.materialId) ?? 0,
+        // Цена листа из карточки товара, иначе общая цена материала.
+        pricePerSqM: presetPricePerSqM(
+          preset.sheetPrice,
+          sheetById.get(preset.sheetPresetId),
+          priceById.get(preset.materialId) ?? 0,
+        ),
         sheetWidth: sheetById.get(preset.sheetPresetId)?.width ?? 2800,
         sheetHeight: sheetById.get(preset.sheetPresetId)?.height ?? 2070,
       },
