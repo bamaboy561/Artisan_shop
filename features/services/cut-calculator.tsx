@@ -907,7 +907,9 @@ function findPresetByContext(
 ): CalculatorPreset | null {
   if (!productContext) return null;
 
+  // Сначала сам товар (id пресета = slug товара): у него своя цена листа.
   return (
+    presets.find((preset) => preset.id === productContext.slug) ??
     presets.find(
       (preset) =>
         preset.materialId === productContext.calculatorMaterialId &&
