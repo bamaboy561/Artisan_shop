@@ -1,3 +1,5 @@
+import { revalidatePath } from "next/cache";
+
 import {
   getOneCAuthError,
   getOneCDatabaseError,
@@ -58,6 +60,8 @@ export async function POST(request: Request) {
   }
 
   const result = await syncOneCProducts(parsed.data);
+  // Цены и остатки из 1С должны сразу попасть на витрину и в калькулятор.
+  revalidatePath("/", "layout");
 
   return Response.json({
     ok: true,

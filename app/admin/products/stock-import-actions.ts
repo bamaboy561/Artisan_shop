@@ -703,4 +703,6 @@ function revalidateCatalog() {
   revalidatePath("/product/[slug]", "page");
   revalidatePath("/catalog/[slug]", "page");
   revalidatePath("/brands/[slug]", "page");
+  // Калькулятор и конструктор берут цену листа из карточки товара.
+  revalidatePath("/", "layout");
 }

@@ -785,6 +785,9 @@ function revalidateAdminCatalog() {
   revalidatePath("/");
   revalidatePath("/brands");
   revalidatePath("/catalog");
+  // Цена товара видна не только в каталоге: калькулятор, конструктор,
+  // страницы товаров и брендов. Обновляем всю витрину.
+  revalidatePath("/", "layout");
 }
 
 function revalidateAdminOperations() {
@@ -834,6 +837,8 @@ function revalidateAdminUsers() {
 function revalidateCalculatorConfig() {
   revalidatePath("/admin/calculator");
   revalidatePath("/calculator");
+  // Цены материалов калькулятора идут и в конструктор (/konstruktor).
+  revalidatePath("/", "layout");
 }
 
 function getRequiredInt(formData: FormData, key: string) {

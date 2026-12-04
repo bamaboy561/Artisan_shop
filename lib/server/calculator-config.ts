@@ -30,6 +30,10 @@ export type CalculatorPresetDto = {
   materialName: string;
   materialId: string;
   sheetPresetId: string;
+  // Цена листа из карточки товара («Материалы» в админке). Если она есть,
+  // калькулятор считает материал по ней, а не по общей цене за м² из
+  // «Калькулятора». null — у товара нет цены или это общий материал.
+  sheetPrice?: number | null;
 };
 
 const DEFAULT_MATERIALS: CalculatorMaterialDto[] = [
@@ -922,6 +926,7 @@ export async function getCalculatorPresets(): Promise<CalculatorPresetDto[]> {
         slug: true,
         sku: true,
         name: true,
+        price: true,
         format: true,
         thicknessMm: true,
         calculatorMaterialId: true,
@@ -938,7 +943,7 @@ export async function getCalculatorPresets(): Promise<CalculatorPresetDto[]> {
 
         if (!materialId || !sheetPresetId) return null;
 
-        return {
+        const preset: CalculatorPresetDto = {
           id: row.slug,
           label: row.brand?.name ? `${row.brand.name} — ${row.name}` : row.name,
           brand: row.brand?.name ?? "",
@@ -946,7 +951,9 @@ export async function getCalculatorPresets(): Promise<CalculatorPresetDto[]> {
           materialName: row.name,
           materialId,
           sheetPresetId,
+          sheetPrice: row.price && row.price > 0 ? row.price : null,
         };
+        return preset;
       })
       .filter((preset): preset is CalculatorPresetDto => Boolean(preset));
   });

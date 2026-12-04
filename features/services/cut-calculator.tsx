@@ -97,6 +97,7 @@ import {
 } from "@/features/cutting/site-prices";
 import { useSiteCuttingPrices } from "@/features/cutting/site-prices-context";
 import { cn } from "@/lib/utils";
+import { presetPricePerSqM } from "@/lib/calculator-preset-price";
 import { withBazisAccept, withBazisExtensions } from "@/lib/bazis-file";
 
 type EdgeSide = "top" | "right" | "bottom" | "left";
@@ -1997,14 +1998,28 @@ export function CutCalculator({
   const activePreset =
     lockedPreset ??
     (manualPresetId ? findPresetById(presets, manualPresetId) : null);
-  const baseMaterial =
-    (activePreset
-      ? materials.find((item) => item.id === activePreset.materialId)
-      : null) ?? fallbackMaterial;
   const baseSheet =
     (activePreset
       ? sheets.find((item) => item.id === activePreset.sheetPresetId)
       : null) ?? fallbackSheet;
+  const presetMaterial = activePreset
+    ? materials.find((item) => item.id === activePreset.materialId)
+    : null;
+  const presetSheetPrice = activePreset?.sheetPrice ?? null;
+  // У товара из каталога материал считается по цене листа из его карточки
+  // («Материалы» в админке): поменяли цену там — меняется и здесь.
+  const baseMaterial = useMemo<MaterialOption>(() => {
+    if (!presetMaterial) return fallbackMaterial;
+    if (!presetSheetPrice) return presetMaterial;
+    return {
+      ...presetMaterial,
+      pricePerSqM: presetPricePerSqM(
+        presetSheetPrice,
+        baseSheet,
+        presetMaterial.pricePerSqM,
+      ),
+    };
+  }, [baseSheet, fallbackMaterial, presetMaterial, presetSheetPrice]);
   const manualSizingAvailable = isManualSizingMaterial(baseMaterial);
   const manualThicknessValue = manualSizingAvailable
     ? parseManualSize(manualThicknessMm)
