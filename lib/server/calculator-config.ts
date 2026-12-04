@@ -968,9 +968,21 @@ export async function getCalculatorBundle() {
   const materials = appendPresetMaterials(baseMaterials, presets);
   const sheets = appendPresetSheets(baseSheets, presets);
 
+  // Общие материалы («ЛДСП 16 мм · 2440 × 1220») показываем только в тех
+  // форматах, которые реально есть в продаже: тот же материал и тот же
+  // размер листа у опубликованного товара. Без каталога (нет базы) — все.
+  const soldCombos = new Set(
+    presets.map((preset) => `${preset.materialId}|${preset.sheetPresetId}`),
+  );
+  const manualPresets = getManualCalculatorPresets(materials, sheets).filter(
+    (preset) =>
+      soldCombos.size === 0 ||
+      soldCombos.has(`${preset.materialId}|${preset.sheetPresetId}`),
+  );
+
   return {
     materials,
     sheets,
-    presets: [...getManualCalculatorPresets(materials, sheets), ...presets],
+    presets: [...manualPresets, ...presets],
   };
 }
