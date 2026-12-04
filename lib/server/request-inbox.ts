@@ -1092,6 +1092,44 @@ export async function updateRequestCuttingDetails(input: {
   };
 }
 
+export async function updateRequestContact(input: {
+  id: string;
+  contactName: string;
+  contactPhone: string;
+  contactEmail: string | null;
+}) {
+  if (hasDatabaseUrl()) {
+    return getDb().request.update({
+      where: { id: input.id },
+      data: {
+        contactName: input.contactName,
+        contactPhone: input.contactPhone,
+        contactEmail: input.contactEmail,
+      },
+      select: { id: true },
+    });
+  }
+
+  if (!isDemoModeEnabled()) {
+    return null;
+  }
+
+  const requests = await readDemoRequests();
+  const request = requests.find((item) => item.id === input.id);
+
+  if (!request) {
+    return null;
+  }
+
+  request.contactName = input.contactName;
+  request.contactPhone = input.contactPhone;
+  request.contactEmail = input.contactEmail;
+  request.updatedAt = new Date().toISOString();
+  await writeDemoRequests(requests);
+
+  return { id: request.id };
+}
+
 export async function bulkUpdateRequestInboxItems(input: {
   requestIds: string[];
   status?: RequestStatus;

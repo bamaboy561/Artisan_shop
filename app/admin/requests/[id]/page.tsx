@@ -12,6 +12,7 @@ import {
   addRequestManagerNoteAction,
   createOrderFromRequestAction,
   updateRequestAction,
+  updateRequestContactAction,
   updateRequestCuttingDetailsAction,
   updateRequestCuttingProgressAction,
   updateRequestProductionResultAction,
@@ -69,7 +70,11 @@ import { getRequestMaterialLines } from "@/lib/server/request-material-lines";
 
 type AdminRequestDetailPageProps = {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ pricingError?: string; materialsError?: string }>;
+  searchParams: Promise<{
+    pricingError?: string;
+    materialsError?: string;
+    contactError?: string;
+  }>;
 };
 
 function formatBudget(value: number | null) {
@@ -200,7 +205,7 @@ export default async function AdminRequestDetailPage({
       ? (requestQuote?.extras ??
         (await bazisExtrasFromRequestFiles(request.files).catch(() => null)))
       : null;
-  const { pricingError, materialsError } = await searchParams;
+  const { pricingError, materialsError, contactError } = await searchParams;
   const materialLines =
     request.type === RequestType.CUTTING_SERVICE
       ? await getRequestMaterialLines(request.id)
@@ -315,6 +320,68 @@ export default async function AdminRequestDetailPage({
                     {request.contactEmail}
                   </p>
                 ) : null}
+                <details
+                  id="contact"
+                  className="mt-3"
+                  open={Boolean(contactError) || undefined}
+                >
+                  <summary className="cursor-pointer text-sm font-semibold text-[var(--accent)]">
+                    Изменить имя и телефон
+                  </summary>
+                  {contactError ? (
+                    <p
+                      role="alert"
+                      className="mt-3 border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700"
+                    >
+                      {contactError}
+                    </p>
+                  ) : null}
+                  <form
+                    action={updateRequestContactAction}
+                    className="mt-3 grid gap-3"
+                  >
+                    <input type="hidden" name="requestId" value={request.id} />
+                    <label className="grid gap-1 text-sm font-medium text-[var(--foreground)]">
+                      Имя клиента
+                      <Input
+                        name="contactName"
+                        defaultValue={request.contactName}
+                        required
+                        minLength={2}
+                        maxLength={200}
+                      />
+                    </label>
+                    <label className="grid gap-1 text-sm font-medium text-[var(--foreground)]">
+                      Телефон
+                      <Input
+                        name="contactPhone"
+                        type="tel"
+                        defaultValue={request.contactPhone}
+                        required
+                        minLength={5}
+                        maxLength={60}
+                      />
+                    </label>
+                    <label className="grid gap-1 text-sm font-medium text-[var(--foreground)]">
+                      Email
+                      <Input
+                        name="contactEmail"
+                        type="email"
+                        defaultValue={request.contactEmail ?? ""}
+                        maxLength={200}
+                      />
+                    </label>
+                    <div>
+                      <AdminSubmitButton
+                        type="submit"
+                        variant="secondary"
+                        size="sm"
+                        idleLabel="Сохранить контакты"
+                        pendingLabel="Сохраняем..."
+                      />
+                    </div>
+                  </form>
+                </details>
               </div>
 
               <div>

@@ -161,6 +161,7 @@ import {
   getRequestInboxItemById,
   isAllowedRequestFile,
   updateRequestCuttingDetails,
+  updateRequestContact,
   updateRequestInboxItem,
 } from "@/lib/server/request-inbox";
 import { getRequestsByIds } from "@/lib/server/request-list";
@@ -4700,6 +4701,65 @@ export async function createAdminCuttingRequestAction(
   revalidateAdminOperations();
   revalidatePath(`/admin/requests/${createdRequest.id}`);
   redirect(`/admin/requests/${createdRequest.id}`);
+}
+
+export async function updateRequestContactAction(formData: FormData) {
+  const requestId = getString(formData, "requestId");
+
+  if (!requestId) {
+    return;
+  }
+
+  const actor = await ensureRequestAdminAccess(requestId);
+  const contactName = getString(formData, "contactName").slice(0, 200);
+  const contactPhone = getString(formData, "contactPhone").slice(0, 60);
+  const contactEmail =
+    getOptionalString(formData, "contactEmail")?.slice(0, 200) ?? null;
+
+  if (contactName.length < 2 || contactPhone.length < 5) {
+    redirect(
+      `/admin/requests/${encodeURIComponent(requestId)}?contactError=${encodeURIComponent("Укажите имя (от 2 букв) и телефон.")}#contact`,
+    );
+  }
+
+  const previous = await getRequestInboxItemById(requestId);
+
+  if (!previous) {
+    return;
+  }
+
+  await updateRequestContact({
+    id: requestId,
+    contactName,
+    contactPhone,
+    contactEmail,
+  });
+
+  const changes = [
+    previous.contactName !== contactName
+      ? `имя: «${previous.contactName}» → «${contactName}»`
+      : null,
+    previous.contactPhone !== contactPhone
+      ? `телефон: ${previous.contactPhone} → ${contactPhone}`
+      : null,
+    (previous.contactEmail ?? null) !== contactEmail
+      ? `email: ${previous.contactEmail ?? "—"} → ${contactEmail ?? "—"}`
+      : null,
+  ].filter(Boolean);
+
+  if (changes.length) {
+    await logOperationEvent({
+      entityType: "request",
+      entityId: requestId,
+      eventType: "system",
+      title: "Контакты клиента обновлены",
+      description: changes.join("; "),
+      actor,
+    });
+  }
+
+  revalidateAdminOperations();
+  revalidatePath(`/admin/requests/${requestId}`);
 }
 
 export async function updateRequestCuttingDetailsAction(formData: FormData) {
