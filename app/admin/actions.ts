@@ -4756,6 +4756,11 @@ export async function updateRequestContactAction(formData: FormData) {
       description: changes.join("; "),
       actor,
     });
+
+    await syncRequestById(requestId, {
+      previousStatus: previous.status,
+      previousManager: previous.manager,
+    });
   }
 
   revalidateAdminOperations();
