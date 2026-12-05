@@ -14,6 +14,7 @@ import {
   type CabinetPart,
   type CabinetResult,
   type CabinetSpec,
+  type WardrobeSet,
 } from "@/features/services/cabinet-builder";
 import { hardwareHoles } from "../services/drilling-hardware";
 
@@ -101,6 +102,8 @@ export function buildCabinetModel(
   options: CabinetModelOptions,
 ): BazisViewerBox[] {
   const t = thickness > 0 ? thickness : 16;
+  if (result.set) return wardrobeSetModel(result.set, t, options);
+  if (spec.diagonal) return diagonalModel(spec, t, result, options);
   const W = spec.width;
   const H = spec.height;
   const D = spec.depth;
@@ -217,6 +220,21 @@ export function buildCabinetModel(
           TONE_BODY,
           info(shelf, "Полка", body),
         ),
+      );
+    }
+  }
+  // Штанга шкафа под шляпной полкой.
+  if (!kupe) {
+    for (const at of result.rods ?? []) {
+      const rodLength = W - 2 * t - 4;
+      boxes.push(
+        brick(t + 2, at - 12, D / 2 - 12, rodLength, 24, 24, TONE_ROD, {
+          name: `${spec.name || "Шкаф"}: штанга`,
+          material: "Фурнитура",
+          length: Math.round(rodLength),
+          width: 25,
+          thickness: 25,
+        }),
       );
     }
   }
@@ -427,15 +445,19 @@ export function buildCabinetModel(
 
   // Двери накладные, на петлях с краю. Открытая дверь повёрнута вокруг
   // вертикальной оси петель наружу.
-  const doors = kupe
+  const leaves = kupe
     ? []
-    : result.parts.filter((part) => /: дверь/.test(part.title));
+    : result.parts.filter((part) => /: дверь складная/.test(part.title));
+  const doors =
+    kupe || leaves.length
+      ? []
+      : result.parts.filter((part) => /: дверь/.test(part.title));
   const doorBottom = round(H - result.doorHeight);
   const angle =
     (Math.max(0, Math.min(1, options.doorOpen)) * OPEN_DOOR_ANGLE * Math.PI) /
     180;
   const singleRight =
-    doors.length === 1 &&
+    (leaves.length ? leaves.length === 2 : doors.length === 1) &&
     (spec.blind ? spec.blind.side === "left" : spec.hinge === "right");
   doors.forEach((door, index) => {
     const left =
@@ -500,6 +522,61 @@ export function buildCabinetModel(
       info: info(door, "Дверь", facade),
     });
   });
+  // Складные двери: внешняя створка поворачивается на петлях у боковины,
+  // внутренняя складывается к ней, её край едет по направляющей у фасада.
+  if (leaves.length && result.leafWidth) {
+    const count = leaves.length / 2;
+    const w = result.leafWidth;
+    const fold = Math.min(angle, (85 * Math.PI) / 180);
+    const cos = Math.cos(fold);
+    const sin = Math.sin(fold);
+    const y = doorBottom;
+    for (let index = 0; index < count; index += 1) {
+      const left =
+        (result.doorLeft ?? DOOR_GAP) + index * (result.doorWidth + DOOR_GAP);
+      const onRight = (count === 2 && index === 1) || singleRight;
+      // В деталях: у двух дверей левая (у боковины, средняя), правая
+      // (средняя, у боковины); у одной — у боковины, средняя.
+      const outer = count === 2 ? leaves[index === 0 ? 0 : 3] : leaves[0];
+      const inner = count === 2 ? leaves[index === 0 ? 1 : 2] : leaves[1];
+      const leafBox = (
+        x: number,
+        z: number,
+        c: number,
+        s: number,
+        part: CabinetPart,
+        from: number,
+      ): BazisViewerBox => ({
+        x: from,
+        y: 0,
+        sizeX: w,
+        sizeY: result.doorHeight,
+        thickness: t,
+        matrix: [c, 0, s, x, 0, 1, 0, y, -s, 0, c, z],
+        tone: TONE_FACADE,
+        info: info(part, "Створка", facade),
+      });
+      if (!onRight) {
+        boxes.push(leafBox(left, D, cos, -sin, outer, 0));
+        boxes.push(
+          leafBox(left + w * cos + DOOR_GAP, D + w * sin, cos, sin, inner, 0),
+        );
+      } else {
+        const hinge = left + result.doorWidth;
+        boxes.push(leafBox(hinge, D, cos, sin, outer, -w));
+        boxes.push(
+          leafBox(
+            hinge - w * cos - DOOR_GAP,
+            D + w * sin,
+            cos,
+            -sin,
+            inner,
+            -w,
+          ),
+        );
+      }
+    }
+  }
   const blindPart = byTitle("заглушка");
   if (blindPart && result.blindPanel) {
     boxes.push(
@@ -794,6 +871,264 @@ function kupeInterior(
         TONE_SLIDING,
         info(door, "Дверь купе", facade),
       ),
+    );
+  });
+  return boxes;
+}
+
+// Поворот и сдвиг модуля к своей стене: локальные x (вдоль ряда),
+// y (вверх), z (от стены к фасаду). Стена 0 — главная, 1 — боковая слева
+// (ряд идёт от угла по +z), 2 — боковая справа.
+function wallMatrix(wall: number, at: number, width: number, length: number) {
+  if (wall === 1) return [0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, at + width];
+  if (wall === 2) return [0, 0, -1, length, 0, 1, 0, 0, 1, 0, 0, at];
+  return [1, 0, 0, at, 0, 1, 0, 0, 0, 0, 1, 0];
+}
+
+function composeMatrix(outer: number[], inner: number[]) {
+  const out: number[] = [];
+  for (let row = 0; row < 3; row += 1) {
+    for (let col = 0; col < 4; col += 1) {
+      let value =
+        outer[row * 4] * inner[col] +
+        outer[row * 4 + 1] * inner[4 + col] +
+        outer[row * 4 + 2] * inner[8 + col];
+      if (col === 3) value += outer[row * 4 + 3];
+      out.push(value);
+    }
+  }
+  return out;
+}
+
+// Шкаф из модулей: каждый модуль своим корпусом на своём месте.
+function wardrobeSetModel(
+  set: WardrobeSet,
+  t: number,
+  options: CabinetModelOptions,
+): BazisViewerBox[] {
+  return set.modules.flatMap((item) => {
+    const outer = wallMatrix(item.wall, item.at, item.spec.width, set.length);
+    return buildCabinetModel(item.spec, t, item.result, options).map((box) => ({
+      ...box,
+      matrix: composeMatrix(outer, box.matrix),
+    }));
+  });
+}
+
+// Диагональный угловой модуль. Точки на полу (x, z): угол комнаты в
+// (0, 0), главная стена вдоль x, боковая вдоль z. Угол справа —
+// зеркально: x → S − x. Повёрнутые детали строим от отрезка a → b:
+// толщина откладывается в сторону toward.
+function diagonalModel(
+  spec: CabinetSpec,
+  t: number,
+  result: CabinetResult,
+  options: CabinetModelOptions,
+): BazisViewerBox[] {
+  const S = spec.width;
+  const H = spec.height;
+  const D = spec.depth;
+  const plinth = Math.max(0, spec.plinth);
+  const right = spec.diagonal?.side === "right";
+  const mx = (x: number) => (right ? S - x : x);
+  const boxes: BazisViewerBox[] = [];
+  const body = options.bodyMaterial;
+  const facade = options.facadeMaterial;
+  const find = (kind: string) =>
+    result.parts.find((part) =>
+      part.title.replace(/^[^:]*: /, "").startsWith(kind),
+    );
+  const info = (
+    part: CabinetPart | undefined,
+    fallback: string,
+    material: string,
+  ): BazisViewerBox["info"] => ({
+    name: part?.title ?? fallback,
+    material,
+    length: part?.length ?? 0,
+    width: part?.width ?? 0,
+    thickness: t,
+    ...(part ? { edges: edgeDescription(part.edgedSides) } : {}),
+  });
+
+  // Деталь от a до b (в плане), высотой sizeY от y, толщиной depth в
+  // сторону toward (вектор в плане, до зеркала).
+  const slab = (
+    a: [number, number],
+    b: [number, number],
+    y: number,
+    sizeY: number,
+    depth: number,
+    toward: [number, number],
+    tone: number,
+    boxInfo: BazisViewerBox["info"],
+  ) => {
+    let p0: [number, number] = [mx(a[0]), a[1]];
+    let p1: [number, number] = [mx(b[0]), b[1]];
+    const dir: [number, number] = [right ? -toward[0] : toward[0], toward[1]];
+    let ux = p1[0] - p0[0];
+    let uz = p1[1] - p0[1];
+    let n: [number, number] = [-uz, ux];
+    if (n[0] * dir[0] + n[1] * dir[1] < 0) {
+      [p0, p1] = [p1, p0];
+      ux = -ux;
+      uz = -uz;
+      n = [-uz, ux];
+    }
+    const length = Math.hypot(ux, uz);
+    if (length <= 0) return;
+    const u = [ux / length, uz / length];
+    const nn = [n[0] / length, n[1] / length];
+    boxes.push({
+      x: 0,
+      y: 0,
+      sizeX: length,
+      sizeY,
+      thickness: depth,
+      matrix: [u[0], 0, nn[0], p0[0], 0, 1, 0, y, u[1], 0, nn[1], p0[1]],
+      tone,
+      info: boxInfo,
+    });
+  };
+  const inward: [number, number] = [-1, -1];
+
+  // Боковины: у главного ряда (x = S − t) и у бокового (z = S − t).
+  const mainSide = find(right ? "боковина левая" : "боковина правая");
+  const sideSide = find(right ? "боковина правая" : "боковина левая");
+  slab(
+    [S - t, 0],
+    [S - t, D],
+    0,
+    H,
+    t,
+    [1, 0],
+    TONE_BODY,
+    info(mainSide, "Боковина", body),
+  );
+  slab(
+    [0, S - t],
+    [D, S - t],
+    0,
+    H,
+    t,
+    [0, 1],
+    TONE_BODY,
+    info(sideSide, "Боковина", body),
+  );
+
+  // Пятиугольник: два прямоугольника и треугольник у среза.
+  const pentagon = (
+    y: number,
+    front: number,
+    part: CabinetPart | undefined,
+    fallback: string,
+  ) => {
+    const edge = S - t;
+    const boxInfo = info(part, fallback, body);
+    slab([0, 0], [edge, 0], y, t, front, [0, 1], TONE_BODY, boxInfo);
+    slab([0, front], [0, edge], y, t, front, [1, 0], TONE_BODY, boxInfo);
+    const leg = edge - front;
+    if (leg > 0) {
+      slab(
+        [edge, front],
+        [front, edge],
+        y,
+        t,
+        leg / Math.SQRT2 + 1,
+        inward,
+        TONE_BODY,
+        boxInfo,
+      );
+    }
+  };
+  pentagon(plinth, D, find("дно"), "Дно");
+  pentagon(H - t, D, find("крыша"), "Крыша");
+  const shelf = find("полка");
+  for (const at of result.shelvesAt) {
+    pentagon(at, D - 20, shelf, "Полка");
+  }
+  if (plinth > 0) {
+    slab(
+      [S - t, D],
+      [D, S - t],
+      0,
+      plinth,
+      t,
+      inward,
+      TONE_BODY,
+      info(find("цоколь"), "Цоколь", body),
+    );
+  }
+  // Задние стенки ХДФ по обеим стенам.
+  const backInfo = {
+    name: `${spec.name || "Корпус"}: задняя стенка`,
+    material: "ХДФ",
+    length: result.diagonalBacks?.[0]?.length ?? 0,
+    width: result.diagonalBacks?.[0]?.width ?? 0,
+    thickness: BACK_THICKNESS,
+  };
+  slab(
+    [0, 0],
+    [S, 0],
+    plinth,
+    H - plinth,
+    BACK_THICKNESS,
+    [0, -1],
+    TONE_BACK,
+    backInfo,
+  );
+  slab(
+    [0, 0],
+    [0, S],
+    plinth,
+    H - plinth,
+    BACK_THICKNESS,
+    [-1, 0],
+    TONE_BACK,
+    backInfo,
+  );
+
+  // Двери по диагонали от боковины главного ряда (S, D) к боковине
+  // бокового (D, S). Открытая дверь повёрнута на петле наружу.
+  const doors = result.parts.filter((part) => /: дверь/.test(part.title));
+  const q1: [number, number] = [S, D];
+  const q2: [number, number] = [D, S];
+  const span = Math.hypot(q2[0] - q1[0], q2[1] - q1[1]);
+  const along: [number, number] = [
+    (q2[0] - q1[0]) / span,
+    (q2[1] - q1[1]) / span,
+  ];
+  const out: [number, number] = [Math.SQRT1_2, Math.SQRT1_2];
+  const angle =
+    (Math.max(0, Math.min(1, options.doorOpen)) * 100 * Math.PI) / 180;
+  const width = result.doorWidth;
+  const bottom = Math.round((H - result.doorHeight) * 10) / 10;
+  doors.forEach((door, index) => {
+    // Петли у q1 (первая дверь) или у q2 (вторая из двух).
+    const fromEnd = doors.length === 2 && index === 1;
+    const hinge: [number, number] = fromEnd
+      ? [q2[0] - along[0] * DOOR_GAP, q2[1] - along[1] * DOOR_GAP]
+      : [q1[0] + along[0] * DOOR_GAP, q1[1] + along[1] * DOOR_GAP];
+    const d: [number, number] = fromEnd ? [-along[0], -along[1]] : along;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const dir: [number, number] = [
+      cos * d[0] + sin * out[0],
+      cos * d[1] + sin * out[1],
+    ];
+    const normal: [number, number] = [
+      cos * out[0] - sin * d[0],
+      cos * out[1] - sin * d[1],
+    ];
+    slab(
+      hinge,
+      [hinge[0] + dir[0] * width, hinge[1] + dir[1] * width],
+      bottom,
+      result.doorHeight,
+      t,
+      normal,
+      TONE_FACADE,
+      info(door, "Дверь", facade),
     );
   });
   return boxes;
