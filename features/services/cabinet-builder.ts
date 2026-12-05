@@ -422,6 +422,50 @@ export type CabinetSpec = {
   // Высота открытой ниши над ящиками (openAbove), мм: ящики
   // ужимаются, чтобы ниша была не ниже.
   niche?: number;
+  // Распашные двери или складные (гармошка): каждая дверь из двух
+  // створок, внешняя на петлях к боковине, внутренняя на петлях к ней и
+  // на верхней направляющей.
+  doorStyle?: DoorStyle;
+  // Штанга для вешалок под верхней (шляпной) полкой вместо полок.
+  rod?: boolean;
+  // Шкаф из модулей (только kind "wardrobe"): модули вдоль главной
+  // стены слева направо и, у углового, вдоль боковой стены от угла.
+  shape?: WardrobeShape;
+  // Угол шкафа: глухой (Г-образный) или диагональный модуль.
+  cornerType?: WardrobeCorner;
+  // Сам диагональный угловой модуль: сторона квадрата и где угол.
+  diagonal?: { side: "left" | "right" };
+  modules?: WardrobeModule[];
+  sideModules?: WardrobeModule[];
+};
+
+export type DoorStyle = "hinged" | "folding";
+
+export const DOOR_STYLES: Record<DoorStyle, string> = {
+  hinged: "Распашные",
+  folding: "Складные",
+};
+
+// Прямой шкаф вдоль одной стены или угловой: боковая стена слева или
+// справа от главной.
+export type WardrobeShape = "line" | "cornerLeft" | "cornerRight";
+
+export type WardrobeFill = "shelves" | "rod";
+
+export type WardrobeCorner = "blind" | "diagonal";
+
+export const WARDROBE_CORNERS: Record<WardrobeCorner, string> = {
+  blind: "Г-образный",
+  diagonal: "Диагональный",
+};
+
+// Модуль шкафа: свой корпус. fill — полки или штанга под шляпной полкой.
+export type WardrobeModule = {
+  width: number;
+  doors: 0 | 1 | 2;
+  fill: WardrobeFill;
+  shelves: number;
+  drawers: number;
 };
 
 export const CABINET_KINDS: Record<
@@ -627,6 +671,9 @@ function zoneNaturalHeight(zone: KupeZone, t: number) {
 
 // Зазоры и отступы, принятые в мебельных программах по умолчанию.
 const DOOR_GAP = 3; // между дверями и по краям, мм
+export const FOLD_LEAF_MIN = 250;
+export const FOLD_LEAF_MAX = 600;
+const FOLD_MAX_HEIGHT = 2400;
 const RAIL_WIDTH = 100; // царга тумбы под мойку, мм
 const SHELF_SETBACK = 20; // полка короче глубины, мм
 const SHELF_CLEARANCE = 1; // зазор полки с каждой стороны, мм
@@ -794,6 +841,14 @@ function ledMilling(indent: number): PartMilling {
 // а детали — только менеджер.
 export function cabinetGroupLabel(spec: CabinetSpec) {
   const name = spec.name.trim() || CABINET_KINDS[spec.kind].label;
+  const side =
+    spec.kind === "wardrobe" &&
+    (spec.shape === "cornerLeft" || spec.shape === "cornerRight")
+      ? (spec.sideModules ?? []).reduce((sum, item) => sum + item.width, 0)
+      : 0;
+  if (side > 0) {
+    return `${name} угловой ${spec.width} + ${side}×${spec.height}×${spec.depth} мм`;
+  }
   return `${name} ${spec.width}×${spec.height}×${spec.depth} мм`;
 }
 
@@ -811,6 +866,33 @@ export type CabinetResult = {
   // заглушка: левый край и ширина.
   doorLeft?: number;
   blindPanel?: { left: number; width: number } | null;
+  // Штанги шкафа (не купе): высота оси от пола.
+  rods?: number[];
+  // Складные двери: ширина створки.
+  leafWidth?: number;
+  // Диагональный угловой модуль: две задние стенки ХДФ, по стенам.
+  diagonalBacks?: Array<{ length: number; width: number }>;
+  // Шкаф из модулей: каждый модуль со своим корпусом и местом.
+  set?: WardrobeSet;
+};
+
+export type WardrobePlaced = {
+  // «М1» — модуль главной стены, «Б1» — боковой.
+  code: string;
+  // 0 — главная стена, 1 — боковая слева, 2 — боковая справа.
+  wall: 0 | 1 | 2;
+  // Отступ вдоль стены от её начала (у боковой — от угла), мм.
+  at: number;
+  spec: CabinetSpec;
+  result: CabinetResult;
+};
+
+export type WardrobeSet = {
+  modules: WardrobePlaced[];
+  // Длина рядов: главной и боковой стены, мм.
+  length: number;
+  sideLength: number;
+  backs: Array<{ length: number; width: number; count: number }>;
 };
 
 export function hingeCount(doorHeight: number) {
@@ -824,7 +906,12 @@ const round = (value: number) => Math.round(value * 10) / 10;
 
 // Крепёж корпуса: отверстия в боковинах и в торцах крыши и дна под
 // выбранное соединение.
-function bodyJoints(joint: CabinetJoint, t: number, D: number, plinth: number) {
+export function bodyJoints(
+  joint: CabinetJoint,
+  t: number,
+  D: number,
+  plinth: number,
+) {
   // Шканты: два на стык (между эксцентриками), в неглубоком корпусе —
   // один посередине.
   const dowelPlaces =
@@ -1033,12 +1120,23 @@ export function buildCabinet(
 
   // Полки ровно делят пространство между дном (или полкой над ящиками) и
   // крышей. В тумбе, где ящики на всю высоту, полок нет.
-  const shelfCount = fill ? 0 : shelves;
+  // Штанга: шляпная полка в KUPE_HAT_SPACE под крышей, штанга под ней,
+  // ниже — место для одежды на вешалках до дна или полки над ящиками.
+  const rod = Boolean(spec.rod) && spec.kind === "wardrobe" && !fill;
+  const shelfCount = fill ? 0 : rod ? 1 : shelves;
   const shelvesFrom = fixedShelfAt !== null ? fixedShelfAt + t : bottomTop;
   const step = (roofBottom - shelvesFrom - shelfCount * t) / (shelfCount + 1);
-  const shelvesAt = Array.from({ length: shelfCount }, (_, index) =>
-    round(shelvesFrom + step * (index + 1) + t * index),
-  );
+  const shelvesAt = rod
+    ? [round(roofBottom - KUPE_HAT_SPACE - t)]
+    : Array.from({ length: shelfCount }, (_, index) =>
+        round(shelvesFrom + step * (index + 1) + t * index),
+      );
+  const rods = rod ? [round(shelvesAt[0] - KUPE_ROD_BELOW_SHELF)] : [];
+  if (rod && rods[0] - shelvesFrom < KUPE_HANGING_SHORT) {
+    problems.push(
+      `Под штангой ${Math.round(rods[0] - shelvesFrom)} мм — короткая одежда не поместится (нужно от ${KUPE_HANGING_SHORT} мм): уберите ящики или выберите полки.`,
+    );
+  }
   const pins = [
     ...(fixedShelfAt !== null ? [fixedShelfAt] : []),
     ...shelvesAt,
@@ -1216,7 +1314,58 @@ export function buildCabinet(
     const hingeProblem = hingeSystemProblem(hingeKind, t);
     if (hingeProblem) problems.push(hingeProblem);
   }
-  if (doors > 0) {
+  // Складные двери: створки вдвое уже двери, механизм (WingLine L или
+  // аналог) держит створку 250–600 мм и высотой до 2400 мм.
+  const folding = spec.doorStyle === "folding" && doors > 0 && !lift;
+  const leafWidth = folding ? round((doorWidth - DOOR_GAP) / 2) : 0;
+  if (folding && (leafWidth < FOLD_LEAF_MIN || leafWidth > FOLD_LEAF_MAX)) {
+    problems.push(
+      `Створка складной двери ${leafWidth} мм: механизм держит створки от ${FOLD_LEAF_MIN} до ${FOLD_LEAF_MAX} мм — ${leafWidth < FOLD_LEAF_MIN ? "сделайте одну дверь на модуль или модуль шире" : "сделайте две двери или модуль уже"}.`,
+    );
+  }
+  if (folding && doorHeight > FOLD_MAX_HEIGHT) {
+    problems.push(
+      `Складная дверь высотой ${doorHeight} мм: механизм — до ${FOLD_MAX_HEIGHT} мм.`,
+    );
+  }
+  if (doors > 0 && folding) {
+    // Внешняя створка — на петлях к боковине (чашки у края, как у
+    // двери). Внутренняя навешивается на внешнюю петлями механизма по его
+    // шаблону: их не сверлим.
+    const leaf = (label: string, hingeSide: "top" | "bottom" | null) => ({
+      title: `${name}: дверь складная${label}`,
+      length: doorHeight,
+      width: leafWidth,
+      quantity: 1,
+      edgedSides: [
+        "top",
+        "right",
+        "bottom",
+        "left",
+      ] as CabinetPart["edgedSides"],
+      fixedGrain: true,
+      hardware: hingeSide
+        ? [
+            {
+              ...createHardware("hinge", hingeSide),
+              count: hinges,
+              offset: HINGE_OFFSET,
+              holes: [{ diameter: 35, depth: hingeKind.cupDepth }],
+            },
+          ]
+        : [],
+    });
+    if (doors === 1) {
+      const side = hingeRight ? "top" : "bottom";
+      parts.push(leaf(", створка у боковины", side));
+      parts.push(leaf(", створка средняя", null));
+    } else {
+      parts.push(leaf(" левая, створка у боковины", "bottom"));
+      parts.push(leaf(" левая, створка средняя", null));
+      parts.push(leaf(" правая, створка средняя", null));
+      parts.push(leaf(" правая, створка у боковины", "top"));
+    }
+  } else if (doors > 0) {
     const door = (label: string, hingeSide: "top" | "bottom") => ({
       title: `${name}: дверь${label}`,
       length: doorHeight,
@@ -1327,6 +1476,8 @@ export function buildCabinet(
     drawers,
     kupe: null,
     doorLeft: blind?.side === "left" ? blind.width + DOOR_GAP : DOOR_GAP,
+    ...(rods.length ? { rods } : {}),
+    ...(folding ? { leafWidth } : {}),
     blindPanel: blind
       ? {
           left: blind.side === "left" ? DOOR_GAP : W - blind.width,

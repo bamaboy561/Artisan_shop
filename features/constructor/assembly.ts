@@ -27,6 +27,7 @@ export type FittingKey =
   | "confirmat"
   | "shelfPin"
   | "hinge"
+  | "hinge45"
   | "hingeScrew"
   | "hingePlate"
   | "handle"
@@ -44,6 +45,8 @@ export type FittingKey =
   | "topTrack"
   | "bottomTrack"
   | "kupeRoller"
+  | "foldingSet"
+  | "moduleTie"
   | "rod"
   | "rodHolder"
   | "rodScrew"
@@ -109,6 +112,11 @@ const FITTING_INFO: Record<
     label: "Петля накладная с монтажной планкой",
     note: "чашка Ø35 мм",
     search: /петл/i,
+  },
+  hinge45: {
+    label: "Петля угловая +45°",
+    note: "для двери углового модуля, чашка Ø35 мм",
+    search: /петл\S*.*45|45.*петл/i,
   },
   hingePlate: {
     label: "Монтажная планка петли",
@@ -184,6 +192,16 @@ const FITTING_INFO: Record<
     label: "Комплект ходовых и направляющих элементов TopLine L",
     note: "на 2 или 3 двери",
     search: /top\s?line.*(ролик|комплект)|(ролик|комплект).*top\s?line/i,
+  },
+  foldingSet: {
+    label: "Механизм складной двери",
+    note: "комплект на дверь из 2 створок: направляющая, каретки, петли между створками",
+    search: /складн|wing\s?line|гармошк/i,
+  },
+  moduleTie: {
+    label: "Стяжка межсекционная",
+    note: "соединяет боковины соседних модулей",
+    search: /межсекц|стяжк\S* секц/i,
   },
   rod: {
     label: "Штанга для одежды",
@@ -280,6 +298,9 @@ const FITTING_INFO: Record<
 
 // Распашные двери: на петлях и с ручкой. Двери-купе — отдельно.
 const isDoor = (title: string) => /: дверь(?! купе)/.test(title);
+// Ручка складной двери — на средней створке, у боковины ручки нет.
+const hasHandle = (title: string) =>
+  isDoor(title) && !/створка у боковины/.test(title);
 const isPartition = (title: string) => /: перегородка/.test(title);
 // Вид детали без секции купе: «полка, секция 2» → «полка».
 export const baseKind = (kind: string) => kind.replace(/, секция \d+$/, "");
@@ -306,6 +327,7 @@ const FITTING_ORDER: FittingKey[] = [
   "dowel",
   "shelfPin",
   "hinge",
+  "hinge45",
   "hingePlate",
   "hingeScrew",
   "slide",
@@ -320,11 +342,13 @@ const FITTING_ORDER: FittingKey[] = [
   "topTrack",
   "bottomTrack",
   "kupeRoller",
+  "foldingSet",
   "rod",
   "rodHolder",
   "rodScrew",
   "trousers",
   "hanger",
+  "moduleTie",
   "backNail",
   "ledProfile",
   "ledStrip",
@@ -453,6 +477,7 @@ export function cabinetFittings(
   result: CabinetResult,
   thickness: number,
 ): FittingLine[] {
+  if (result.set) return wardrobeFittings(spec, result, thickness);
   const counts = new Map<FittingKey, number>();
   const add = (key: FittingKey, count: number) => {
     if (count > 0) counts.set(key, (counts.get(key) ?? 0) + count);
@@ -493,7 +518,7 @@ export function cabinetFittings(
           break;
       }
     }
-    if (isDoor(part.title) || isDrawerFront(part.title)) {
+    if (hasHandle(part.title) || isDrawerFront(part.title)) {
       add("handle", part.quantity);
       add("handleScrew", part.quantity * 2);
     }
@@ -518,8 +543,9 @@ export function cabinetFittings(
     }
   }
 
-  if (result.back) {
-    const perimeter = 2 * (result.back.length + result.back.width);
+  for (const back of result.diagonalBacks ??
+    (result.back ? [result.back] : [])) {
+    const perimeter = 2 * (back.length + back.width);
     add("backNail", Math.ceil(perimeter / BACK_NAIL_STEP));
   }
   if (spec.kind === "wall") add("hanger", 2);
@@ -558,6 +584,17 @@ export function cabinetFittings(
     );
   }
 
+  // Штанга шкафа (не купе): по ширине корпуса внутри.
+  const rods = kupe ? 0 : (result.rods?.length ?? 0);
+  add("rod", rods);
+  add("rodHolder", rods * 2);
+  add("rodScrew", rods * 4);
+  // Складные двери: механизм на каждую дверь из двух створок.
+  const leaves = result.leafWidth
+    ? result.parts.filter((part) => /: дверь складная/.test(part.title)).length
+    : 0;
+  add("foldingSet", leaves / 2);
+
   // Подсветка: длина пазов под профиль, с запасом до целого метра.
   let ledLength = 0;
   for (const part of result.parts) {
@@ -580,6 +617,16 @@ export function cabinetFittings(
     : "";
   const notes: Partial<Record<FittingKey, string>> = {
     ...(slideNote ? { slide: slideNote } : {}),
+    ...(rods > 0
+      ? {
+          rod: `Ø25 мм, отрезать ${Math.round(spec.width - 2 * thickness - 4)} мм`,
+        }
+      : {}),
+    ...(leaves > 0
+      ? {
+          foldingSet: `створки ${result.leafWidth} × ${result.doorHeight} мм, направляющая ${Math.round(result.doorWidth)} мм; WingLine L или аналог`,
+        }
+      : {}),
     ...(kupe
       ? {
           kupeRoller: kupeRollerNote(kupe.doors.count, thickness),
@@ -597,12 +644,82 @@ export function cabinetFittings(
         }
       : {}),
   };
+  // Дверь диагонального модуля стоит под 45° к боковине: петли +45°.
+  if (spec.diagonal && counts.has("hinge")) {
+    counts.set("hinge45", counts.get("hinge")!);
+    counts.delete("hinge");
+  }
   return splitHanded(
     FITTING_ORDER.filter((key) => counts.has(key)).map((key) => ({
       key,
       ...FITTING_INFO[key],
       ...hardwareInfo(key, spec.hardware),
       ...(notes[key] ? { note: notes[key] } : {}),
+      count: counts.get(key)!,
+    })),
+    spec.hardware,
+  );
+}
+
+// Фурнитура шкафа из модулей: сумма по модулям, разные размеры одной
+// строки — через запятую, плюс межсекционные стяжки между соседними
+// модулями одного ряда (по 4 на стык).
+function wardrobeFittings(
+  spec: CabinetSpec,
+  result: CabinetResult,
+  thickness: number,
+): FittingLine[] {
+  const set = result.set!;
+  const counts = new Map<FittingKey, number>();
+  const notes = new Map<FittingKey, Map<string, number>>();
+  const base = new Map<FittingKey, FittingLine>();
+  for (const item of set.modules) {
+    for (const line of cabinetFittings(item.spec, item.result, thickness)) {
+      if (line.key === "slideRight" || line.key === "drawerCatchRight") {
+        continue;
+      }
+      const key = line.key;
+      // Левые/правые строки собирает splitHanded ниже заново.
+      if (!base.has(key) && key !== "slide" && key !== "drawerCatch") {
+        base.set(key, line);
+      }
+      counts.set(key, (counts.get(key) ?? 0) + line.count);
+      const byNote = notes.get(key) ?? new Map<string, number>();
+      const note = key === "slide" ? line.note.replace(/,.*$/, "") : line.note;
+      byNote.set(note, (byNote.get(note) ?? 0) + line.count);
+      notes.set(key, byNote);
+    }
+  }
+  const rows = [0, 1, 2].map(
+    (wall) => set.modules.filter((item) => item.wall === wall).length,
+  );
+  // Диагональный угловой модуль стягивается и с главным, и с боковым рядом.
+  const joins =
+    rows.reduce((sum, count) => sum + Math.max(0, count - 1), 0) +
+    (spec.cornerType === "diagonal" && rows[1] + rows[2] > 0 ? 1 : 0);
+  if (joins > 0) counts.set("moduleTie", joins * 4);
+  const noteFor = (key: FittingKey) => {
+    const byNote = notes.get(key);
+    if (!byNote || byNote.size === 0) return null;
+    const all = [...byNote];
+    if (key === "slide") {
+      const kind = slideNoteFor(spec.hardware);
+      return all.length === 1
+        ? `${all[0][0]}, ${kind}`
+        : `${kind}: ${all.map(([length, count]) => `${length} — ${count}`).join(", ")}`;
+    }
+    if (all.length === 1) return all[0][0];
+    return all.map(([note, count]) => `${note} (${count})`).join("; ");
+  };
+  return splitHanded(
+    FITTING_ORDER.filter((key) => counts.has(key)).map((key) => ({
+      ...(base.get(key) ?? {
+        key,
+        ...FITTING_INFO[key],
+        ...hardwareInfo(key, spec.hardware),
+      }),
+      key,
+      ...(noteFor(key) ? { note: noteFor(key)! } : {}),
       count: counts.get(key)!,
     })),
     spec.hardware,
@@ -620,8 +737,10 @@ export type AssemblyStep = {
   doorsOpen?: boolean;
 };
 
+// Вид детали без имени шкафа и пометки в скобках: «крыша (срез угла…)»
+// → «крыша».
 export function partKind(title: string) {
-  return title.replace(/^[^:]*: /, "");
+  return title.replace(/^[^:]*: /, "").replace(/ \(.*\)$/, "");
 }
 
 export function cabinetAssembly(
@@ -790,7 +909,16 @@ export function cabinetAssembly(
   if (result.back) {
     steps.push({
       title: "Прибейте заднюю стенку",
-      text: `Положите корпус на переднюю кромку и проверьте диагонали — они должны быть равны, тогда корпус ровный. Прибейте ХДФ ${result.back.length} × ${result.back.width} мм гладкой стороной внутрь, шаг ${BACK_NAIL_STEP} мм.`,
+      text: `Положите корпус на переднюю кромку и проверьте диагонали — они должны быть равны, тогда корпус ровный. Прибейте ХДФ ${
+        result.set && result.set.backs.length > 0
+          ? result.set.backs
+              .map(
+                (back) =>
+                  `${back.length} × ${back.width} мм${result.set!.backs.length > 1 || back.count > 1 ? ` (${back.count} шт.)` : ""}`,
+              )
+              .join(", ")
+          : `${result.back.length} × ${result.back.width} мм`
+      } гладкой стороной внутрь, шаг ${BACK_NAIL_STEP} мм.`,
       shown: [...framed, "задняя стенка"],
       added: ["задняя стенка"],
       fittings: item("backNail", count("backNail") - drawerNails),
@@ -828,7 +956,23 @@ export function cabinetAssembly(
     ? kupe.sections
         .filter((section) => section.rods.length > 0)
         .map((section) => `штанга${sectionSuffix(section.index)}`)
-    : [];
+    : result.rods?.length
+      ? ["штанга"]
+      : [];
+  if (!kupe && rodKinds.length > 0) {
+    const heights = [...new Set(result.rods!.map((at) => Math.round(at)))];
+    steps.push({
+      title: count("rod") === 1 ? "Повесьте штангу" : "Повесьте штанги",
+      text: `Прикрутите штангодержатели к боковинам под шляпной полкой, по 2 самореза: ось штанги на ${heights.join(", ")} мм от пола. Отрежьте штангу по ширине внутри корпуса минус 4 мм и вставьте в держатели.`,
+      shown: [...withBack, ...shelfKinds, "штанга"],
+      added: ["штанга"],
+      fittings: [
+        ...item("rod", count("rod")),
+        ...item("rodHolder", count("rodHolder")),
+        ...item("rodScrew", count("rodScrew")),
+      ],
+    });
+  }
   if (kupe && rodKinds.length > 0) {
     const heights = [
       ...new Set(
@@ -996,7 +1140,45 @@ export function cabinetAssembly(
       ],
     });
   }
-  if (doors.length > 0) {
+  const set = result.set;
+  if (set && count("moduleTie") > 0) {
+    steps.push({
+      title: "Поставьте модули рядом и стяните",
+      text: `Поставьте модули на место: ${set.modules.map((module) => module.code).join(", ")}${set.sideLength ? ". Ряд боковой стены ставится перед угловым модулем: его глухая часть с заглушкой уходит за боковой ряд" : ""}. Выровняйте по передней кромке и по верху, просверлите соседние боковины насквозь Ø5 и стяните межсекционными стяжками — по 4 на стык.`,
+      shown: inside,
+      added: [],
+      fittings: item("moduleTie", count("moduleTie")),
+    });
+  }
+  const folding = doors.some((door) => /дверь складная/.test(door.title));
+  if (doors.length > 0 && folding) {
+    const doorKinds = doors.map((door) => partKind(door.title));
+    const sets = count("foldingSet");
+    steps.push({
+      title: "Навесьте складные двери",
+      text: `Прикрутите верхнюю направляющую механизма под крышу у передней кромки. Створку у боковины навесьте на петли, как обычную дверь: монтажные планки на боковину по отверстиям Ø3, петли в чашки Ø35. Среднюю створку соедините с ней петлями из комплекта механизма по его шаблону и вставьте каретку в направляющую. Отрегулируйте зазор 3 мм между створками.`,
+      shown: [...inside, ...doorKinds],
+      added: doorKinds,
+      fittings: [
+        ...item("foldingSet", sets),
+        ...item("hinge", count("hinge")),
+        ...item("hingePlate", count("hingePlate")),
+        ...item("hingeScrew", count("hingeScrew")),
+      ],
+      doorsOpen: true,
+    });
+    const handles = doors.filter((door) => hasHandle(door.title)).length;
+    steps.push({
+      title: "Поставьте ручки",
+      text: "Ручка складной двери — на средней створке у свободного края. Разметьте по шаблону, просверлите Ø5 насквозь и прикрутите винтами изнутри.",
+      shown: [...inside, ...doorKinds],
+      added: [],
+      fittings: [
+        ...item("handle", handles),
+        ...item("handleScrew", handles * 2),
+      ],
+    });
+  } else if (doors.length > 0) {
     const doorKinds = doors.map((door) => partKind(door.title));
     steps.push({
       title: "Навесьте двери",
@@ -1009,6 +1191,7 @@ export function cabinetAssembly(
       added: doorKinds,
       fittings: [
         ...item("hinge", count("hinge")),
+        ...item("hinge45", count("hinge45")),
         ...item("hingePlate", count("hingePlate")),
         ...item("hingeScrew", count("hingeScrew")),
       ],
@@ -1040,6 +1223,12 @@ export function cabinetAssembly(
         ...item("kupeRoller", count("kupeRoller")),
       ],
     });
+  }
+  if (set && set.modules.length > 1 && steps.length > 0) {
+    steps[0] = {
+      ...steps[0],
+      text: `Шкаф из ${set.modules.length} модулей: каждый — отдельный корпус, собирайте их по очереди одинаково.${set.modules.some((module) => module.spec.diagonal) ? " Угловой диагональный модуль — на конфирматах: крыша и дно у него со срезанным углом, отверстия Ø5 в их торцах сверлите по месту через отверстия Ø7 боковин." : ""} ${steps[0].text}`,
+    };
   }
   if (spec.kind === "wall") {
     steps.push({
