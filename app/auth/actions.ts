@@ -30,6 +30,12 @@ import {
   verifyRegistrationChallengeCode,
 } from "@/lib/auth/registration-challenge";
 import { sendRegistrationVerificationCode } from "@/lib/server/registration-verification";
+import {
+  clearLoginFailures,
+  isLoginLocked,
+  loginLockMinutes,
+  recordLoginFailure,
+} from "@/lib/server/login-throttle";
 
 const loginSchema = z.object({
   email: z.email("Введите корректный email").trim(),
@@ -107,6 +113,12 @@ export async function signInAction(
   let credentials: AuthCredentials | null = null;
   let databaseUnavailable = false;
 
+  if (hasDatabaseUrl() && (await isLoginLocked(email))) {
+    return {
+      message: `Слишком много неверных паролей. Подождите ${loginLockMinutes} минут или восстановите пароль.`,
+    };
+  }
+
   if (hasDatabaseUrl()) {
     try {
       credentials = await verifyCredentials(email, password);
@@ -117,6 +129,10 @@ export async function signInAction(
 
   if (!credentials && matchesDemoAdminCredentials(email, password)) {
     credentials = getDemoAdminSession();
+  }
+
+  if (!credentials && !databaseUnavailable) {
+    await recordLoginFailure(email);
   }
 
   if (!credentials) {
@@ -141,6 +157,8 @@ export async function signInAction(
         : "Неверный email или пароль.",
     };
   }
+
+  await clearLoginFailures(email);
 
   try {
     await createSession(credentials);
