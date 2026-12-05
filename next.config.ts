@@ -31,6 +31,14 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },
+      // Технический адрес Vercel (artisan-shop-vercel.vercel.app и превью
+      // веток) Яндекс начал показывать в поиске как второй сайт. Закрываем
+      // его от индексации: в поиске должен быть только artisan.shop.kg.
+      {
+        source: "/:path*",
+        has: [{ type: "host", value: "(?<vercelHost>.*\\.vercel\\.app)" }],
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
       {
         source: "/sw.js",
         headers: [
