@@ -19,14 +19,23 @@ function throttleKey(email: string) {
   return `login-throttle:${digest}`;
 }
 
-type ThrottleValue = { windowStart: number; count: number };
+type ThrottleValue = {
+  windowStart: number;
+  count: number;
+  lockedUntil: number | null;
+};
 
 function parseValue(value: unknown): ThrottleValue | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
   return typeof record.windowStart === "number" &&
     typeof record.count === "number"
-    ? { windowStart: record.windowStart, count: record.count }
+    ? {
+        windowStart: record.windowStart,
+        count: record.count,
+        lockedUntil:
+          typeof record.lockedUntil === "number" ? record.lockedUntil : null,
+      }
     : null;
 }
 
@@ -38,11 +47,8 @@ export async function isLoginLocked(email: string) {
       select: { value: true },
     });
     const value = parseValue(row?.value);
-    return Boolean(
-      value &&
-        value.count >= maxLoginFailures &&
-        Date.now() - value.windowStart < windowMilliseconds,
-    );
+    // Пауза считается от последней (десятой) ошибки, а не от первой.
+    return Boolean(value?.lockedUntil && value.lockedUntil > Date.now());
   } catch (error) {
     console.error("[login-throttle:read-failed]", error);
     return false;
@@ -61,15 +67,25 @@ export async function recordLoginFailure(email: string) {
     if (!user) return;
     const now = Date.now();
     const windowStart = now - windowMilliseconds;
-    // Одним запросом: новое окно, если старое истекло, иначе +1.
+    const lockedUntil = now + windowMilliseconds;
+    // Одним запросом: новое окно, если старое истекло, иначе +1. Как только
+    // ошибок стало 10, ставим паузу на 15 минут от этой ошибки.
     await db.$executeRaw`
       INSERT INTO "SiteSetting" ("id", "key", "value", "createdAt", "updatedAt")
       VALUES (${randomUUID()}, ${throttleKey(normalized)},
         jsonb_build_object('windowStart', ${now}::bigint, 'count', 1), NOW(), NOW())
       ON CONFLICT ("key") DO UPDATE SET
         "value" = CASE
+          WHEN COALESCE(("SiteSetting"."value"->>'lockedUntil')::bigint, 0) > ${now}::bigint
+          THEN "SiteSetting"."value"
           WHEN ("SiteSetting"."value"->>'windowStart')::bigint < ${windowStart}::bigint
+            OR "SiteSetting"."value"->>'lockedUntil' IS NOT NULL
           THEN jsonb_build_object('windowStart', ${now}::bigint, 'count', 1)
+          WHEN COALESCE(("SiteSetting"."value"->>'count')::int, 0) + 1 >= ${maxLoginFailures}::int
+          THEN jsonb_build_object(
+            'windowStart', ("SiteSetting"."value"->>'windowStart')::bigint,
+            'count', COALESCE(("SiteSetting"."value"->>'count')::int, 0) + 1,
+            'lockedUntil', ${lockedUntil}::bigint)
           ELSE jsonb_build_object(
             'windowStart', ("SiteSetting"."value"->>'windowStart')::bigint,
             'count', COALESCE(("SiteSetting"."value"->>'count')::int, 0) + 1)

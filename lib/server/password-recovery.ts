@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { hash } from "bcryptjs";
 import { z } from "zod";
 import { getDb, hasDatabaseUrl } from "@/lib/db";
+import { clearLoginFailures } from "@/lib/server/login-throttle";
 
 const resetRecordSchema = z.object({
   tokenHash: z.string().length(64),
@@ -125,6 +126,9 @@ export async function resetRecoveredPassword(token: string, password: string, co
     return user.email;
   });
   if (!email) return false;
+  // The new password must work right away, even if the account was locked
+  // after too many wrong passwords.
+  await clearLoginFailures(email);
   // A notification failure must not roll back a successful password change.
   try {
     await sendRecoveryEmail(email, "Пароль Artisan изменён",

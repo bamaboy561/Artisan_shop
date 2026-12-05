@@ -10,7 +10,7 @@ import { loadAction } from "./load-action.mjs";
 function fixture() {
   const settings = new Map();
   const user = { id: "client1", email: "client@example.test", hashedPassword: "old-hash", isActive: true, loyaltyPointsBalance: 123, role: { code: "CUSTOMER" } };
-  const sent = [], writes = [];
+  const sent = [], writes = [], cleared = [];
   let configured = true, allow = true, tail = Promise.resolve();
   const db = {
     $queryRaw: async () => allow ? [{ id: "counter" }] : [],
@@ -45,8 +45,9 @@ function fixture() {
   const recovery = loadAction("../lib/server/password-recovery.ts", {
     "server-only": {}, "node:crypto": crypto, bcryptjs: bcrypt, zod,
     "@/lib/db": { getDb: () => db, hasDatabaseUrl: () => configured },
+    "@/lib/server/login-throttle": { clearLoginFailures: async (email) => { cleared.push(email); } },
   });
-  return { recovery, db, settings, user, sent, writes, disable: () => { configured = false; }, limit: () => { allow = false; } };
+  return { recovery, db, settings, user, sent, writes, cleared, disable: () => { configured = false; }, limit: () => { allow = false; } };
 }
 
 async function withEmail(callback) {
@@ -96,6 +97,7 @@ test("successful recovery changes only password, consumes token, revokes session
   assert.equal(f.user.loyaltyPointsBalance, 123);
   assert.equal(f.settings.has("password-reset:client1"), false);
   assert.ok(f.settings.get("session-revocation:client1").revokedBefore);
+  assert.deepEqual(f.cleared, [f.user.email]);
   assert.equal(sent.length, 2);
   assert.equal(JSON.stringify(sent).includes("new-password123"), false);
   assert.equal(await f.recovery.resetRecoveredPassword(token, "other-password", "other-password"), false);
