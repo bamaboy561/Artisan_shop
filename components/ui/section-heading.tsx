@@ -6,6 +6,8 @@ type SectionHeadingProps = {
   className?: string;
   titleClassName?: string;
   descriptionClassName?: string;
+  /** Уровень заголовка; на отдельной странице без своего H1 — "h1". */
+  as?: "h1" | "h2";
 };
 
 export function SectionHeading({
@@ -14,17 +16,18 @@ export function SectionHeading({
   className,
   titleClassName,
   descriptionClassName,
+  as: Heading = "h2",
 }: SectionHeadingProps) {
   return (
     <div className={cn("space-y-2", className)}>
-      <h2
+      <Heading
         className={cn(
           "text-3xl font-semibold text-[var(--foreground)] sm:text-4xl",
           titleClassName,
         )}
       >
         {title}
-      </h2>
+      </Heading>
       {description ? (
         <p
           className={cn("text-base text-[var(--muted)]", descriptionClassName)}

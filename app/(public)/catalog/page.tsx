@@ -23,20 +23,27 @@ import {
   getPublicProducts,
 } from "@/lib/server/catalog-public";
 import { getCurrentFavoriteProductSlugs } from "@/lib/server/favorites";
-import { collectionJsonLd, createSeoMetadata } from "@/lib/seo";
+import { collectionJsonLd, createListingSeoMetadata } from "@/lib/seo";
 import { isPremiumStorefront } from "@/features/storefront/config";
 import { StorefrontCatalog } from "@/features/storefront/catalog";
-
-export const metadata: Metadata = createSeoMetadata({
-  title: "Каталог ЛДСП, МДФ, панелей и мебельной фурнитуры",
-  description:
-    "Каталог Artisan в Бишкеке: ЛДСП, МДФ панели, мебельные декоры, кромка и фурнитура. EXTRAVERT, SWISS KRONO, AGT, Albero, фильтры и запрос цены.",
-  path: "/catalog",
-});
 
 type CatalogPageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
+
+export async function generateMetadata({
+  searchParams,
+}: CatalogPageProps): Promise<Metadata> {
+  return createListingSeoMetadata(
+    {
+      title: "Каталог ЛДСП, МДФ, кромки и мебельной фурнитуры в Бишкеке",
+      description:
+        "Каталог Artisan в Бишкеке: ЛДСП, МДФ, столешницы, HPL, кромка и мебельная фурнитура Hettich, Samet, Nuomi. Цены, наличие на складе, распил и кромление в своём цехе.",
+      path: "/catalog",
+    },
+    await searchParams,
+  );
+}
 
 export default async function CatalogPage({ searchParams }: CatalogPageProps) {
   const [

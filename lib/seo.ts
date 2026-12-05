@@ -9,6 +9,7 @@ import {
   companyBranches,
   companyContacts,
   companyName,
+  companySocialProfiles,
   primaryNavigation,
 } from "@/lib/site-config";
 
@@ -126,6 +127,41 @@ export function createSeoMetadata({
   };
 }
 
+type ListingParams = Record<string, string | string[] | undefined>;
+
+// Списки каталога: страница 2, 3… — отдельная страница со своим canonical
+// (так Google доходит до товаров в глубине списка). Фильтры, сортировка
+// и поиск дают тысячи копий одного списка: их не индексируем, но ссылки
+// на товары с них поисковик проходит (follow).
+export function createListingSeoMetadata(
+  input: SeoMetadataInput,
+  params: ListingParams = {},
+): Metadata {
+  const first = (value: string | string[] | undefined) =>
+    (Array.isArray(value) ? value[0] : value)?.trim() ?? "";
+  const page = Math.max(1, Math.floor(Number(first(params.page)) || 1));
+  const filtered = Object.entries(params).some(
+    ([key, value]) => key !== "page" && first(value) !== "",
+  );
+
+  if (filtered) {
+    return createSeoMetadata({
+      ...input,
+      robots: { index: false, follow: true },
+    });
+  }
+
+  if (page > 1) {
+    return createSeoMetadata({
+      ...input,
+      title: `${input.title} — страница ${page}`,
+      path: `${canonicalPath(input.path)}?page=${page}`,
+    });
+  }
+
+  return createSeoMetadata(input);
+}
+
 function normalizeText(value: string | null | undefined, fallback: string) {
   const text = value?.replace(/\s+/g, " ").trim();
   return text && text.length > 0 ? text : fallback;
@@ -186,6 +222,7 @@ export function organizationJsonLd(): JsonLdData {
         "@id": `${getSiteUrl()}/#organization`,
         name: companyName,
         url: getSiteUrl(),
+        sameAs: companySocialProfiles,
         logo: logoUrl,
         image: logoUrl,
         email: companyContacts.email,
@@ -243,7 +280,9 @@ export function organizationJsonLd(): JsonLdData {
         image: logoUrl,
         telephone: companyContacts.phone,
         email: companyContacts.email,
-        priceRange: "KGS",
+        priceRange: "сом",
+        currenciesAccepted: "KGS",
+        paymentAccepted: "Наличные, перевод",
         address: {
           "@type": "PostalAddress",
           addressLocality: "Бишкек",
@@ -326,6 +365,20 @@ export function productJsonLd(product: FeaturedProduct): JsonLdData {
   return data;
 }
 
+export function faqJsonLd(
+  items: Array<{ question: string; answer: string }>,
+): JsonLdData {
+  return {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: items.map((item) => ({
+      "@type": "Question",
+      name: item.question,
+      acceptedAnswer: { "@type": "Answer", text: item.answer },
+    })),
+  };
+}
+
 export function collectionJsonLd({
   name,
   description,
@@ -390,7 +443,11 @@ function usableSeoTitle(value?: string | null) {
 
 function usableSeoDescription(value?: string | null) {
   const trimmed = value?.trim();
-  return trimmed && !isKeywordList(trimmed) ? trimmed : "";
+  // Описание-набор слов («ЛДСП Бишкек большой формат акция дешево
+  // выгодно») Google заменяет своим куском текста: берём сгенерированное.
+  return trimmed && !isKeywordList(trimmed) && !isSpammySeoTitle(trimmed)
+    ? trimmed
+    : "";
 }
 
 export function categorySeoTitle(category: CatalogCategory) {
@@ -417,6 +474,27 @@ export function productDescription(product: FeaturedProduct) {
   );
 }
 
+// «KÖPRÜ AKS:192MM РУЧКА ЧЕРНЫЙ МАТОВЫЙ» в выдаче выглядит как крик и
+// хуже кликается. Русские слова капсом переводим в строчные, латиницу
+// (артикулы, бренды) не трогаем, первую букву делаем заглавной.
+const keptAbbreviations = new Set(["ЛДСП", "ДСП", "МДФ", "ХДФ", "ДВП", "ПВХ"]);
+
+export function readableProductName(name: string) {
+  const letters = name.match(/\p{L}/gu) ?? [];
+  const upper = letters.filter(
+    (ch) => ch === ch.toUpperCase() && ch !== ch.toLowerCase(),
+  );
+
+  if (letters.length < 6 || upper.length / letters.length < 0.7) {
+    return name;
+  }
+
+  const lowered = name.replace(/[А-ЯЁ]+/gu, (word) =>
+    keptAbbreviations.has(word) ? word : word.toLowerCase(),
+  );
+  return lowered.replace(/\p{L}/u, (ch) => ch.toUpperCase());
+}
+
 export function productSeoTitle(product: FeaturedProduct) {
   const seoTitle = usableSeoTitle(product.seoTitle);
 
@@ -424,11 +502,23 @@ export function productSeoTitle(product: FeaturedProduct) {
     return seoTitle;
   }
 
-  const core = [product.name, product.brand, product.categoryName]
+  const name = readableProductName(product.name);
+  const full = [name, product.brand, product.categoryName]
     .filter(Boolean)
     .join(" — ");
+  // Google показывает ~60 символов заголовка: длинное название — без раздела.
+  const core =
+    full.length > 62 ? [name, product.brand].filter(Boolean).join(" — ") : full;
 
   return `${core} в ${localMarket}`;
+}
+
+// Служебная приписка из карточек поставщика не должна быть первой фразой
+// сниппета в Google.
+function stripSupplierDisclaimer(value: string) {
+  return value
+    .replace(/^\s*обратите внимание[:!.]?[^.!?…]*[.!?…]?\s*/iu, "")
+    .trim();
 }
 
 export function productSeoDescription(product: FeaturedProduct) {
@@ -439,8 +529,8 @@ export function productSeoDescription(product: FeaturedProduct) {
   }
 
   const base = normalizeText(
-    product.summary || product.description,
-    `${product.name} ${product.brand}: характеристики, формат и наличие.`,
+    stripSupplierDisclaimer(product.summary || product.description || ""),
+    `${readableProductName(product.name)} ${product.brand}: характеристики, формат и наличие.`,
   );
   const conciseBase = sentencePreview(base);
   const separator = /[.!?…]$/u.test(conciseBase) ? " " : ". ";

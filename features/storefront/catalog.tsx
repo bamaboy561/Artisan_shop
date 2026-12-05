@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { ArrowUpRight, Scissors } from "lucide-react";
+import { CategorySeoText } from "@/components/seo/category-seo-text";
 import { StructuredData } from "@/components/seo/structured-data";
+import { getCategorySeoContent } from "@/features/catalog/category-seo-content";
 import { Pagination } from "@/components/ui/pagination";
 import type {
   CatalogCategory,
@@ -34,6 +36,14 @@ export async function StorefrontCatalog({
   const basePath = category ? `/catalog/${category.slug}` : "/catalog";
   const currentHref = buildStorefrontHref(basePath, state);
   const title = category?.name ?? "Каталог";
+  // Текст о разделе — только на чистой первой странице: у страниц 2, 3…
+  // и у фильтров свой адрес, и одинаковый текст там был бы копией.
+  const isCleanFirstPage = Object.values(searchParams).every(
+    (value) => !(Array.isArray(value) ? value.join("") : value),
+  );
+  const seoContent = isCleanFirstPage
+    ? getCategorySeoContent(category?.slug)
+    : undefined;
   const cutOffer = buildCuttingSiteIncentive(await getSiteCuttingPrices())
     ?.offers[0];
   const categoryCounts = new Map<string, number>();
@@ -68,9 +78,10 @@ export async function StorefrontCatalog({
       </nav>
       <div className={s.catalogHeading}>
         <div>
-          <h1>
+          {/* Число товаров рисует CSS (::after), чтобы поисковик видел в H1
+              только название раздела, а не «ЛДСП204». */}
+          <h1 className={s.headingWithCount} data-count={pagination.totalItems}>
             {title}
-            <span className={s.headingCount}>{pagination.totalItems}</span>
           </h1>
           <p className={s.catalogLead}>
             {category?.summary ||
@@ -159,6 +170,9 @@ export async function StorefrontCatalog({
           </div>
         )}
       </CatalogControls>
+      {seoContent && (
+        <CategorySeoText content={seoContent} className={s.seoText} />
+      )}
     </div>
   );
 }
