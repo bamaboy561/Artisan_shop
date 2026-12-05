@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { registerAction, type RegisterFormState } from "@/app/auth/actions";
@@ -16,6 +16,8 @@ type RegisterFormProps = {
 
 export function RegisterForm({ next }: RegisterFormProps) {
   const router = useRouter();
+  // По телефону — без письма, кабинет открывается сразу; по почте — с кодом.
+  const [method, setMethod] = useState<"phone" | "email">("phone");
   const [state, formAction, pending] = useActionState(
     registerAction,
     initialState,
@@ -80,6 +82,39 @@ export function RegisterForm({ next }: RegisterFormProps) {
         </>
       ) : (
         <>
+          <div
+            role="tablist"
+            aria-label="Способ регистрации"
+            className="grid grid-cols-2 gap-1 rounded-2xl border border-[color:var(--line)] bg-[var(--surface)] p-1"
+          >
+            {(
+              [
+                ["phone", "По телефону"],
+                ["email", "По почте"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={method === value}
+                onClick={() => setMethod(value)}
+                className={`rounded-xl px-3 py-2 text-sm font-medium transition ${
+                  method === value
+                    ? "bg-[var(--surface-strong)] text-[var(--foreground)] shadow-sm"
+                    : "text-[var(--muted)] hover:text-[var(--foreground)]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="text-sm leading-6 text-[var(--muted)]">
+            {method === "phone"
+              ? "Входить будете по номеру телефона и паролю."
+              : "Пришлём 6-значный код на почту. Входить можно по почте и паролю или по коду из письма."}
+          </p>
+
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="grid gap-2 text-sm text-[var(--foreground)]">
               Имя
@@ -102,12 +137,13 @@ export function RegisterForm({ next }: RegisterFormProps) {
 
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="grid gap-2 text-sm text-[var(--foreground)]">
-              Телефон
+              {method === "phone" ? "Номер телефона" : "Телефон"}
               <Input
                 name="phone"
                 type="tel"
-                placeholder="+996 700 000 000"
+                placeholder="0700 123 456"
                 autoComplete="tel"
+                required={method === "phone"}
               />
             </label>
             <label className="grid gap-2 text-sm text-[var(--foreground)]">
@@ -120,16 +156,18 @@ export function RegisterForm({ next }: RegisterFormProps) {
             </label>
           </div>
 
-          <label className="grid gap-2 text-sm text-[var(--foreground)]">
-            Email
-            <Input
-              name="email"
-              type="email"
-              placeholder="project@artisan.shop.kg"
-              autoComplete="email"
-              required
-            />
-          </label>
+          {method === "email" ? (
+            <label className="grid gap-2 text-sm text-[var(--foreground)]">
+              Email
+              <Input
+                name="email"
+                type="email"
+                placeholder="name@example.com"
+                autoComplete="email"
+                required
+              />
+            </label>
+          ) : null}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="grid gap-2 text-sm text-[var(--foreground)]">
@@ -196,6 +234,16 @@ export function RegisterForm({ next }: RegisterFormProps) {
             Изменить данные регистрации
           </button>
         </div>
+      ) : method === "phone" ? (
+        <Button
+          type="submit"
+          name="intent"
+          value="register-phone"
+          variant="accent"
+          disabled={pending}
+        >
+          {pending ? "Создаём кабинет..." : "Зарегистрироваться"}
+        </Button>
       ) : (
         <Button
           type="submit"

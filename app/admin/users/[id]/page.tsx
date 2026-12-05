@@ -57,7 +57,7 @@ const noticeMessages: Record<string, { ok: boolean; text: string }> = {
   },
   "password-saved": {
     ok: true,
-    text: "Новый пароль задан. Сообщите его клиенту: он входит на сайт со своей почтой и этим паролем. Старые входы на других устройствах завершены.",
+    text: "Новый пароль задан. Сообщите его клиенту: он входит на сайт по своей почте или номеру телефона и этому паролю. Старые входы на других устройствах завершены.",
   },
   "password-invalid": {
     ok: false,
@@ -65,7 +65,7 @@ const noticeMessages: Record<string, { ok: boolean; text: string }> = {
   },
   "password-no-email": {
     ok: false,
-    text: "Пароль не изменён: у клиента нет почты. Сначала впишите его почту в «Контакты» и сохраните.",
+    text: "Пароль не изменён: у клиента нет ни почты, ни телефона. Сначала впишите их в «Контакты» и сохраните.",
   },
   "email-taken": {
     ok: false,
@@ -257,9 +257,9 @@ export default async function AdminUserProfilePage({
         </form>
         {isTechnicalClientEmail(user.email) ? (
           <p className="mt-2 text-xs leading-5 text-[var(--muted)]">
-            Клиент заведён по телефону, почты нет. В личный кабинет на сайте он
-            сможет войти после того, как здесь укажут его настоящую почту и он
-            задаст пароль через «Забыли пароль?».
+            Клиент заведён по телефону, почты нет. Чтобы он входил в личный
+            кабинет по номеру телефона, задайте ему пароль ниже. Если впишете
+            почту, он сможет входить и по ней.
           </p>
         ) : null}
       </section>
@@ -269,17 +269,20 @@ export default async function AdminUserProfilePage({
           <h2 className="text-lg font-semibold text-[var(--foreground)]">
             Пароль для входа
           </h2>
-          {isTechnicalClientEmail(user.email) ? (
+          {isTechnicalClientEmail(user.email) && !user.phone ? (
             <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
-              У клиента нет почты, поэтому войти на сайт он пока не может.
-              Впишите его почту в «Контакты» выше и сохраните, после этого здесь
-              можно будет задать пароль.
+              У клиента нет ни почты, ни телефона, поэтому войти на сайт он пока
+              не может. Впишите их в «Контакты» выше и сохраните.
             </p>
           ) : (
             <>
               <p className="mt-1 text-sm leading-6 text-[var(--muted)]">
                 Если клиент забыл пароль, задайте новый и сообщите его клиенту.
-                Вход: почта {user.email} и этот пароль.
+                Вход:{" "}
+                {isTechnicalClientEmail(user.email)
+                  ? `телефон ${user.phone}`
+                  : `почта ${user.email}${user.phone ? ` или телефон ${user.phone}` : ""}`}{" "}
+                и этот пароль.
               </p>
               <form
                 action={setClientPasswordAction}
