@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
-import { RoleCode } from "@/generated/prisma";
+import { type ProductionStation, RoleCode } from "@/generated/prisma";
 import {
   getDemoAdminSession,
   isDemoAdminEnabled,
@@ -36,6 +36,16 @@ import {
   loginLockMinutes,
   recordLoginFailure,
 } from "@/lib/server/login-throttle";
+import {
+  cancelLoginTwoFactor,
+  startLoginTwoFactor,
+  verifyLoginTwoFactor,
+} from "@/lib/server/login-two-factor";
+import {
+  isRateLimited,
+  rateLimitMessage,
+  takeRateLimit,
+} from "@/lib/server/request-rate-limit";
 
 const loginSchema = z.object({
   email: z.email("Введите корректный email").trim(),
@@ -70,6 +80,7 @@ const registerVerificationSchema = z.object({
 
 export type LoginFormState = {
   message?: string;
+  step?: "code";
   success?: boolean;
   redirectTo?: string;
 };
@@ -90,6 +101,7 @@ type AuthCredentials = {
   email: string;
   firstName?: string | null;
   lastName?: string | null;
+  productionStation?: ProductionStation | null;
 };
 
 export async function signInAction(
@@ -113,6 +125,10 @@ export async function signInAction(
   let credentials: AuthCredentials | null = null;
   let databaseUnavailable = false;
 
+  if (await isRateLimited("login")) {
+    return { message: rateLimitMessage };
+  }
+
   if (hasDatabaseUrl() && (await isLoginLocked(email))) {
     return {
       message: `Слишком много неверных паролей. Подождите ${loginLockMinutes} минут или восстановите пароль.`,
@@ -133,6 +149,7 @@ export async function signInAction(
 
   if (!credentials && !databaseUnavailable) {
     await recordLoginFailure(email);
+    await takeRateLimit("login");
   }
 
   if (!credentials) {
@@ -160,6 +177,41 @@ export async function signInAction(
 
   await clearLoginFailures(email);
 
+  if (credentials.userId !== "demo-super-admin") {
+    let twoFactor: Awaited<ReturnType<typeof startLoginTwoFactor>>;
+    try {
+      twoFactor = await startLoginTwoFactor({
+        userId: credentials.userId,
+        roleCode: credentials.roleCode,
+        next,
+      });
+    } catch (error) {
+      console.error("[login-2fa:start-failed]", error);
+      twoFactor = { status: "send-failed" };
+    }
+
+    if (twoFactor.status === "code-sent") {
+      return {
+        step: "code",
+        message: "Мы отправили код в Telegram. Введите его ниже.",
+      };
+    }
+
+    if (twoFactor.status === "send-failed") {
+      return {
+        message:
+          "Пароль верный, но код в Telegram отправить не удалось. Попробуйте ещё раз через минуту.",
+      };
+    }
+  }
+
+  return finishSignIn(credentials, next);
+}
+
+async function finishSignIn(
+  credentials: AuthCredentials,
+  next: string | undefined,
+): Promise<LoginFormState> {
   try {
     await createSession(credentials);
   } catch {
@@ -193,6 +245,69 @@ export async function signInAction(
   };
 }
 
+// Второй шаг входа: код из Telegram.
+export async function verifyLoginCodeAction(
+  _prevState: LoginFormState,
+  formData: FormData,
+): Promise<LoginFormState> {
+  if (formData.get("intent") === "cancel") {
+    await cancelLoginTwoFactor();
+    return {};
+  }
+
+  const code = String(formData.get("code") ?? "").trim();
+  if (!/^\d{6}$/.test(code)) {
+    return { step: "code", message: "Введите 6 цифр из Telegram." };
+  }
+
+  const result = await verifyLoginTwoFactor(code);
+
+  if (result.status === "invalid") {
+    return {
+      step: "code",
+      message: `Неверный код. Осталось попыток: ${result.attemptsLeft}.`,
+    };
+  }
+
+  if (result.status !== "ok") {
+    return {
+      message:
+        result.status === "locked"
+          ? "Слишком много неверных кодов. Войдите заново, придёт новый код."
+          : "Код устарел. Войдите заново, придёт новый код.",
+    };
+  }
+
+  const user = await getDb().user.findUnique({
+    where: { id: result.userId },
+    select: {
+      id: true,
+      email: true,
+      firstName: true,
+      lastName: true,
+      productionStation: true,
+      isActive: true,
+      role: { select: { code: true } },
+    },
+  });
+
+  if (!user?.isActive) {
+    return { message: "Учётная запись недоступна." };
+  }
+
+  return finishSignIn(
+    {
+      userId: user.id,
+      email: user.email,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      productionStation: user.productionStation,
+      roleCode: user.role.code as RoleCode,
+    },
+    result.next || undefined,
+  );
+}
+
 export async function registerAction(
   _prevState: RegisterFormState,
   formData: FormData,
@@ -224,6 +339,13 @@ export async function registerAction(
   }
 
   const db = getDb();
+
+  if (
+    intent !== "verify-code" &&
+    !(await takeRateLimit("register"))
+  ) {
+    return { tone: "error", message: rateLimitMessage };
+  }
 
   if (intent === "resend-code") {
     const challenge = await readRegistrationChallenge();

@@ -1,5 +1,10 @@
 "use server";
 
+import {
+  rateLimitMessage,
+  takeRateLimit,
+} from "@/lib/server/request-rate-limit";
+
 import { revalidatePath } from "next/cache";
 
 import { parseCuttingExtras } from "@/features/cutting/quote";
@@ -77,6 +82,10 @@ export async function submitCuttingRequestAction(
       ok: false,
       message: "Заполните контактные данные и добавьте хотя бы одну деталь.",
     };
+  }
+
+  if (!(await takeRateLimit("cutting"))) {
+    return { ok: false, message: rateLimitMessage };
   }
 
   if (files.length > MAX_ATTACHMENTS) {
