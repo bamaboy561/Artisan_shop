@@ -1,8 +1,6 @@
 import "server-only";
 
-import { createHash, randomInt } from "node:crypto";
-
-import { compare, hash } from "bcryptjs";
+import { createHash, createHmac, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { RoleCode } from "@/generated/prisma";
 import { isTechnicalClientEmail } from "@/features/admin/client-identity";
@@ -67,8 +65,25 @@ function parseStored(value: unknown): StoredLoginCode | null {
   };
 }
 
-function codePayload(email: string, code: string) {
-  return `${email.trim().toLowerCase()}:${code.trim()}`;
+// HMAC, а не bcrypt: bcrypt читает только первые 72 байта, и у длинной
+// почты код бы отбрасывался. Код живёт 10 минут и даёт 5 попыток, так что
+// медленный хеш здесь не нужен.
+function codeHashFor(email: string, code: string) {
+  const secret = process.env.SESSION_SECRET;
+
+  if (!secret) {
+    throw new Error("SESSION_SECRET is not set. Login codes need it.");
+  }
+
+  return createHmac("sha256", `login-code:${secret}`)
+    .update(`${email.trim().toLowerCase()}:${code.trim()}`)
+    .digest("hex");
+}
+
+function sameHash(a: string, b: string) {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 function isDebugCodeEnabled() {
@@ -203,37 +218,51 @@ export async function requestLoginCode(
   const db = getDb();
   const key = storageKey(email);
   const now = Date.now();
-  const stored = parseStored(
-    (await db.siteSetting.findUnique({ where: { key }, select: { value: true } }))
-      ?.value,
-  );
-
-  if (stored && now - stored.lastSentAt < resendCooldownSeconds * 1000) {
-    return { ok: false, reason: "cooldown" };
-  }
-
-  const windowFresh = stored ? now - stored.windowStart < hourMs : false;
-
-  if (stored && windowFresh && stored.sentCount >= maxCodesPerHour) {
-    return { ok: false, reason: "too-many" };
-  }
-
   const code = String(randomInt(100000, 1000000));
+  const codeHash = codeHashFor(email, code);
   const expiresAt = now + loginCodeTtlMinutes * 60 * 1000;
-  const value: StoredLoginCode = {
-    codeHash: await hash(codePayload(email, code), 10),
+  const fresh: StoredLoginCode = {
+    codeHash,
     expiresAt,
     attempts: 0,
-    windowStart: stored && windowFresh ? stored.windowStart : now,
-    sentCount: (stored && windowFresh ? stored.sentCount : 0) + 1,
+    windowStart: now,
+    sentCount: 1,
     lastSentAt: now,
   };
+  // Одним запросом проверяем паузу и часовой лимит и сразу занимаем
+  // отправку: параллельные запросы не обойдут ограничения.
+  const reserved = await db.$queryRaw<Array<{ id: string }>>`
+    INSERT INTO "SiteSetting" ("id", "key", "value", "createdAt", "updatedAt")
+    VALUES (${randomUUID()}, ${key}, ${JSON.stringify(fresh)}::jsonb, NOW(), NOW())
+    ON CONFLICT ("key") DO UPDATE SET
+      "value" = CASE
+        WHEN ("SiteSetting"."value"->>'windowStart')::bigint > ${now - hourMs}::bigint
+        THEN EXCLUDED."value" || jsonb_build_object(
+          'windowStart', ("SiteSetting"."value"->>'windowStart')::bigint,
+          'sentCount', COALESCE(("SiteSetting"."value"->>'sentCount')::int, 0) + 1)
+        ELSE EXCLUDED."value"
+      END,
+      "updatedAt" = NOW()
+    WHERE COALESCE(("SiteSetting"."value"->>'lastSentAt')::bigint, 0)
+        <= ${now - resendCooldownSeconds * 1000}::bigint
+      AND (COALESCE(("SiteSetting"."value"->>'windowStart')::bigint, 0) <= ${now - hourMs}::bigint
+        OR COALESCE(("SiteSetting"."value"->>'sentCount')::int, 0) < ${maxCodesPerHour}::int)
+    RETURNING "id"
+  `;
 
-  await db.siteSetting.upsert({
-    where: { key },
-    create: { key, value },
-    update: { value },
-  });
+  if (!reserved.length) {
+    const stored = parseStored(
+      (await db.siteSetting.findUnique({ where: { key }, select: { value: true } }))
+        ?.value,
+    );
+    return {
+      ok: false,
+      reason:
+        stored && now - stored.lastSentAt < resendCooldownSeconds * 1000
+          ? "cooldown"
+          : "too-many",
+    };
+  }
 
   if (isLoginCodeEmailConfigured()) {
     try {
@@ -250,10 +279,11 @@ export async function requestLoginCode(
       if (!debug) {
         // Письмо не ушло — код недействителен, а отправка в счётчике
         // остаётся, чтобы поломка почты не открыла бесконечные попытки.
-        await db.siteSetting.update({
-          where: { key },
-          data: { value: { ...value, codeHash: null } },
-        });
+        await db.$executeRaw`
+          UPDATE "SiteSetting"
+          SET "value" = jsonb_set("value", '{codeHash}', 'null'::jsonb), "updatedAt" = NOW()
+          WHERE "key" = ${key} AND "value"->>'codeHash' = ${codeHash}
+        `;
         return { ok: false, reason: "send-failed" };
       }
     }
@@ -309,17 +339,23 @@ export async function verifyLoginCode(
 
   const attemptsLeft = Math.max(0, maxLoginCodeAttempts - stored.attempts);
 
-  if (!(await compare(codePayload(email, code), stored.codeHash))) {
+  if (!sameHash(codeHashFor(email, code), stored.codeHash)) {
     return attemptsLeft > 0
       ? { ok: false, reason: "invalid", attemptsLeft }
       : { ok: false, reason: "locked", attemptsLeft: 0 };
   }
 
-  // Код одноразовый: гасим его, счётчик отправок оставляем.
-  await getDb().siteSetting.update({
-    where: { key },
-    data: { value: { ...stored, codeHash: null } },
-  });
+  // Код одноразовый: гасим именно этот код, счётчик отправок оставляем.
+  // Из двух одновременных верных запросов войдёт только один.
+  const consumed = await getDb().$executeRaw`
+    UPDATE "SiteSetting"
+    SET "value" = jsonb_set("value", '{codeHash}', 'null'::jsonb), "updatedAt" = NOW()
+    WHERE "key" = ${key} AND "value"->>'codeHash' = ${stored.codeHash}
+  `;
+
+  if (consumed !== 1) {
+    return { ok: false, reason: "expired" };
+  }
 
   const user = await findCodeLoginUser(email);
   return user ? { ok: true, user } : { ok: false, reason: "expired" };
