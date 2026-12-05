@@ -6,7 +6,9 @@ import {
   CatalogSidebar,
   CatalogToolbar,
 } from "@/components/catalog/catalog-filters";
+import { CategorySeoText } from "@/components/seo/category-seo-text";
 import { StructuredData } from "@/components/seo/structured-data";
+import { getCategorySeoContent } from "@/features/catalog/category-seo-content";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { ProductCard } from "@/components/ui/cards";
 import { Pagination } from "@/components/ui/pagination";
@@ -33,7 +35,9 @@ import {
   categorySeoDescription,
   categorySeoTitle,
   collectionJsonLd,
+  createListingSeoMetadata,
   createSeoMetadata,
+  requestedListingPage,
 } from "@/lib/seo";
 
 type CategoryPageProps = {
@@ -43,6 +47,7 @@ type CategoryPageProps = {
 
 export async function generateMetadata({
   params,
+  searchParams,
 }: CategoryPageProps): Promise<Metadata> {
   const { slug } = await params;
   const category = await getPublicCategoryBySlug(slug);
@@ -55,12 +60,22 @@ export async function generateMetadata({
     });
   }
 
-  return createSeoMetadata({
-    title: categorySeoTitle(category),
-    description: categorySeoDescription(category),
-    path: `/catalog/${category.slug}`,
-    images: category.coverImage ? [category.coverImage] : undefined,
-  });
+  const query = await searchParams;
+  const totalItems =
+    requestedListingPage(query) > 1
+      ? (await getPublicProductsByCategory(category.slug)).length
+      : undefined;
+
+  return createListingSeoMetadata(
+    {
+      title: categorySeoTitle(category),
+      description: categorySeoDescription(category),
+      path: `/catalog/${category.slug}`,
+      images: category.coverImage ? [category.coverImage] : undefined,
+    },
+    query,
+    totalItems,
+  );
 }
 
 export default async function CategoryPage({
@@ -216,6 +231,15 @@ export default async function CategoryPage({
             >
               Назад ко всему каталогу
             </Link>
+
+            {pagination.currentPage === 1 &&
+            currentHref === basePath &&
+            getCategorySeoContent(category.slug) ? (
+              <CategorySeoText
+                content={getCategorySeoContent(category.slug)!}
+                className="max-w-3xl space-y-3 border-t border-[color:var(--line)] pt-8 text-sm leading-7 text-[var(--muted)] [&_details]:border-b [&_details]:border-[color:var(--line)] [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:text-[var(--foreground)] [&_h3]:pt-4 [&_h3]:font-semibold [&_h3]:text-[var(--foreground)] [&_summary]:cursor-pointer [&_summary]:py-2 [&_summary]:font-medium [&_summary]:text-[var(--foreground)]"
+              />
+            ) : null}
           </div>
         </div>
       </section>

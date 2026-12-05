@@ -3,17 +3,20 @@ import Link from "next/link";
 
 import { Container } from "@/components/ui/container";
 import { SectionHeading } from "@/components/ui/section-heading";
+import { createSeoMetadata } from "@/lib/seo";
 import { companyName } from "@/lib/site-config";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = createSeoMetadata({
   title: "Пользовательское соглашение",
   description: `Пользовательское соглашение ${companyName}. Условия использования сайта и сервисов.`,
-};
+  path: "/terms",
+});
 
 export default function TermsPage() {
   return (
     <Container className="max-w-3xl space-y-8 py-10 sm:py-14">
       <SectionHeading
+        as="h1"
         title="Пользовательское соглашение"
         description="Условия использования сайта, сервисов и материалов."
       />

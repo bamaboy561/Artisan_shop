@@ -876,7 +876,7 @@ export function DrillingEditor({
                 role={role}
               />
             </div>
-            <div className="flex items-center gap-1 overflow-x-auto text-[12px] [scrollbar-width:none]">
+            <div className="flex [scrollbar-width:none] items-center gap-1 overflow-x-auto text-[12px]">
               <span className="shrink-0 pr-1 text-[var(--muted)]">
                 Сторона:
               </span>

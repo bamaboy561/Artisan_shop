@@ -23,6 +23,22 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "monthly" as const,
     },
     { path: "/services", priority: 0.88, changeFrequency: "monthly" as const },
+    {
+      path: "/services/raspil-ldsp",
+      priority: 0.9,
+      changeFrequency: "monthly" as const,
+    },
+    {
+      path: "/services/kromlenie",
+      priority: 0.85,
+      changeFrequency: "monthly" as const,
+    },
+    {
+      path: "/services/prisadka",
+      priority: 0.85,
+      changeFrequency: "monthly" as const,
+    },
+    { path: "/bazis", priority: 0.8, changeFrequency: "monthly" as const },
     { path: "/brands", priority: 0.84, changeFrequency: "weekly" as const },
     { path: "/about", priority: 0.72, changeFrequency: "monthly" as const },
     { path: "/contacts", priority: 0.78, changeFrequency: "monthly" as const },

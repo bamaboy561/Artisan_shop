@@ -13,6 +13,19 @@ export function StorefrontFooter() {
             <ArtisanLogo className={s.logo} variant="horizontal" />
           </Link>
           <p>Материалы. Фурнитура. Возможности.</p>
+          {/* Ссылки на главные разделы и услуги с каждой страницы: по ним
+              поисковик находит страницы под запросы «распил лдсп» и т. п. */}
+          <nav className={s.footerLinks} aria-label="Разделы и услуги">
+            <Link href="/catalog/ldsp">ЛДСП</Link>
+            <Link href="/catalog/mdf">МДФ</Link>
+            <Link href="/catalog/kromka">Кромка</Link>
+            <Link href="/catalog/furnitura">Фурнитура</Link>
+            <Link href="/catalog/stoleshnicy">Столешницы</Link>
+            <Link href="/services/raspil-ldsp">Распил ЛДСП</Link>
+            <Link href="/services/kromlenie">Кромление</Link>
+            <Link href="/services/prisadka">Присадка</Link>
+            <Link href="/konstruktor">Конструктор мебели</Link>
+          </nav>
           <div className={s.footerLinks}>
             <Link href="/about">О компании</Link>
             <Link href="/contacts">Контакты</Link>

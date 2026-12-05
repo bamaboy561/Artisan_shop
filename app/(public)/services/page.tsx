@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import Image from "next/image";
+import Link from "next/link";
 import { ArrowDown, Drill, Ruler, Scissors } from "lucide-react";
 
 import { ButtonLink } from "@/components/ui/button-link";
@@ -9,9 +10,9 @@ import { getSiteCuttingPrices } from "@/lib/server/cutting-pricing";
 import { createSeoMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = createSeoMetadata({
-  title: "Распил ЛДСП и МДФ в Бишкеке",
+  title: "Услуги цеха в Бишкеке: распил, кромление, присадка",
   description:
-    "Распил ЛДСП и МДФ в Бишкеке: расчет по файлу, кромка 1 мм, карта раскроя, ведомость, онлайн-калькулятор и заявка на производство.",
+    "Распил ЛДСП и МДФ, кромление на PUR-клей и присадка под фурнитуру в своём цехе в Бишкеке. Расчёт по файлу Базиса, онлайн-калькулятор, оплата при получении.",
   path: "/services",
 });
 
@@ -19,17 +20,20 @@ const services = [
   {
     icon: Scissors,
     name: "Распил",
+    href: "/services/raspil-ldsp",
     detail:
       "Форматно-раскроечные HOMAG и ALTENDORF. Карту раскроя покажем до запуска.",
   },
   {
     icon: Ruler,
     name: "Кромление",
+    href: "/services/kromlenie",
     detail: "Кромка 1 мм на PUR-клей: шов тоньше и не боится влаги.",
   },
   {
     icon: Drill,
     name: "Присадка",
+    href: "/services/prisadka",
     detail: "Отверстия под петли, конфирматы и полкодержатели по вашему файлу.",
   },
 ];
@@ -151,10 +155,20 @@ export default async function ServicesPage() {
                 className="border-t border-[#1b1c19] pt-5"
               >
                 <Icon className="size-6 text-[#c4532b]" strokeWidth={1.6} />
-                <h3 className="mt-4 text-lg font-semibold">{service.name}</h3>
+                <h3 className="mt-4 text-lg font-semibold">
+                  <Link href={service.href} className="hover:text-[#c4532b]">
+                    {service.name}
+                  </Link>
+                </h3>
                 <p className="mt-2 max-w-[30ch] text-[15px] leading-6 text-[#6e6b63]">
                   {service.detail}
                 </p>
+                <Link
+                  href={service.href}
+                  className="mt-3 inline-flex border-b border-[#1b1c1959] pb-0.5 text-sm font-semibold text-[#1b1c19] hover:border-[#1b1c19]"
+                >
+                  Цены и подробности
+                </Link>
               </article>
             );
           })}
