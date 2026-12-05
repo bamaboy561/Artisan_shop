@@ -28,6 +28,22 @@ test("labor only: sheet count and fractional edge meters", () => {
   assert.equal(calculate(price, 4, 0, "ABS"), 1200);
   assert.equal(calculate(price, 4, null, null), 1200);
 });
+test("«Без кромки» without meters is 0 m, not a missing quantity", () => {
+  assert.equal(calculate(price, 6, null, "Без кромки"), 1800);
+  assert.equal(calculate(price, 6, null, "  без кромки "), 1800);
+  assert.equal(
+    quote.buildCuttingQuote(
+      { ...price, drilling: {}, milling: 0, bevel: 0, groove: 0 },
+      {
+        cuttingSheetCount: 6,
+        cuttingEdgeMeters: null,
+        edgeOption: "Без кромки",
+      },
+      null,
+    )?.total,
+    1800,
+  );
+});
 test("missing quantities never turn into a misleading partial total", () => {
   assert.equal(calculate(price, null, 10), null);
   assert.equal(calculate(price, 3, null, "ABS"), null);
