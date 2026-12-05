@@ -282,6 +282,8 @@ export function cornerModuleWidth(depth: number, thickness: number) {
 // пятиугольников — по месту, через боковину.
 export const DIAGONAL_SETBACK = 20;
 const DIAGONAL_MIN_DOOR = 300;
+// Меньшая сторона листа: квадратная заготовка не больше её.
+const DIAGONAL_MAX_PART = 1830;
 const DOOR_GAP = 3;
 const HINGE_OFFSET = 100;
 const PIN_BELOW_SHELF = 8;
@@ -310,8 +312,12 @@ export function buildDiagonalCorner(
       `Диагональный модуль ${S} мм при глубине ${D} мм: на дверь остаётся ${Math.max(0, Math.round(doorWidth))} мм. Сделайте его от ${Math.ceil(D + t + (DIAGONAL_MIN_DOOR + 3 * DOOR_GAP) / Math.SQRT2)} мм.`,
     );
   }
-  if (inner > 1830 && inner > 2750) {
-    problems.push("Крыша углового модуля больше листа.");
+  // Крыша, дно и полки — квадратные заготовки (S − t) × (S − t): обе
+  // стороны должны влезть в лист 2750 × 1830, то есть не больше 1830.
+  if (inner > DIAGONAL_MAX_PART) {
+    problems.push(
+      `Диагональный модуль ${S} мм: крыша и дно ${Math.round(inner)} × ${Math.round(inner)} мм не помещаются в лист 2750 × 1830 мм. Сделайте модуль не шире ${Math.floor(DIAGONAL_MAX_PART + t)} мм.`,
+    );
   }
   const { sideHardware } = bodyJoints("confirmat", t, D, plinth);
   const hingeKind = hingeSystem(spec.hardware?.hinges);

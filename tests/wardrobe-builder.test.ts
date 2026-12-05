@@ -150,6 +150,26 @@ test("diagonal corner: pentagon parts, two backs, +45° hinges", () => {
   const fittings = cabinetFittings(spec, result, 16);
   assert.equal(fittings.find((line) => line.key === "hinge45")?.count, 5);
   assert.equal(fittings.find((line) => line.key === "moduleTie")?.count, 8);
+  // Конфирматы ручной сборки: 2 боковины × (крыша, дно по 2 + цоколь 1).
+  const corneredFittings = cabinetFittings(corner.spec, corner.result, 16);
+  assert.equal(
+    corneredFittings.find((line) => line.key === "confirmat")?.count,
+    10,
+  );
+  // Модуль 2 м: крыша 1984 × 1984 не влезает в лист.
+  const wide = buildWardrobe(
+    {
+      ...spec,
+      modules: [
+        { ...DEFAULT_MODULE, width: 800 },
+        { ...DEFAULT_MODULE, width: 2000 },
+      ],
+    },
+    16,
+  );
+  assert.ok(
+    wide.problems.some((problem) => /не помещаются в лист/.test(problem)),
+  );
   assert.equal(
     result.set!.backs.reduce((sum, back) => sum + back.count, 0),
     4,
