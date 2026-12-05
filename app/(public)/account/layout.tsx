@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { signOutAction } from "@/app/auth/actions";
 import { DashboardFrame } from "@/components/layout/dashboard-frame";
 import { Button } from "@/components/ui/button";
+import { isTechnicalClientEmail } from "@/features/admin/client-identity";
 import { verifySession } from "@/lib/auth/dal";
 import { noIndexRobots } from "@/lib/seo";
 import { accountNavigation } from "@/lib/site-config";
@@ -20,6 +21,9 @@ export default async function AccountLayout({
   const accountName =
     [session.firstName, session.lastName].filter(Boolean).join(" ") ||
     session.email;
+  const accountContact = isTechnicalClientEmail(session.email)
+    ? "Вход по номеру телефона"
+    : session.email;
 
   return (
     <DashboardFrame
@@ -35,7 +39,7 @@ export default async function AccountLayout({
               {accountName}
             </p>
             <p className="truncate text-[13px] text-[var(--muted)]">
-              {session.email}
+              {accountContact}
             </p>
           </div>
           <form action={signOutAction} className="shrink-0">

@@ -6611,14 +6611,15 @@ export async function setClientPasswordAction(formData: FormData) {
       id,
       role: { code: { in: [RoleCode.CUSTOMER, RoleCode.DEALER] } },
     },
-    select: { id: true, email: true },
+    select: { id: true, email: true, phone: true },
   });
 
   if (!client) {
     return;
   }
 
-  if (isTechnicalClientEmail(client.email)) {
+  // Клиент без почты входит по номеру телефона и паролю — номер нужен.
+  if (isTechnicalClientEmail(client.email) && !normalizeClientPhone(client.phone)) {
     redirect(back("password-no-email"));
   }
 
