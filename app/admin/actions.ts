@@ -165,6 +165,7 @@ import {
   updateRequestInboxItem,
 } from "@/lib/server/request-inbox";
 import { getRequestsByIds } from "@/lib/server/request-list";
+import { clearLoginFailures } from "@/lib/server/login-throttle";
 import { ADMIN_CREATED_REQUEST_MARKER } from "@/features/admin/request-origin";
 import {
   addRequestManagerNote,
@@ -6647,6 +6648,9 @@ export async function setClientPasswordAction(formData: FormData) {
     }),
   ]);
 
+  // Новый пароль работает сразу, даже если вход был закрыт после подбора.
+  await clearLoginFailures(client.email);
+
   revalidateAdminUsers();
   redirect(back("password-saved"));
 }
@@ -7695,7 +7699,7 @@ export async function resetCuttingManagerPasswordAction(formData: FormData) {
         },
       },
     },
-    select: { id: true },
+    select: { id: true, email: true },
   });
 
   if (!manager) {
@@ -7708,6 +7712,7 @@ export async function resetCuttingManagerPasswordAction(formData: FormData) {
     where: { id },
     data: { hashedPassword: await hash(password, 10) },
   });
+  await clearLoginFailures(manager.email);
 
   revalidatePath("/admin/staff");
   redirect("/admin/staff?notice=password-updated");

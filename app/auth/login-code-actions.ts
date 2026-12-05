@@ -11,6 +11,10 @@ import {
   requestLoginCode,
   verifyLoginCode,
 } from "@/lib/server/login-code";
+import {
+  rateLimitMessage,
+  takeRateLimit,
+} from "@/lib/server/request-rate-limit";
 
 export type LoginCodeFormState = {
   step?: "email" | "code";
@@ -105,6 +109,15 @@ export async function loginCodeAction(
     return {
       success: true,
       redirectTo: redirectTo.startsWith("/admin") ? "/account" : redirectTo,
+    };
+  }
+
+  if (!(await takeRateLimit("loginCode"))) {
+    return {
+      step: intent === "resend-code" ? "code" : "email",
+      email,
+      tone: "error",
+      message: rateLimitMessage,
     };
   }
 

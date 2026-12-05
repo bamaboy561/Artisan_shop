@@ -1,5 +1,10 @@
 "use server";
 
+import {
+  rateLimitMessage,
+  takeRateLimit,
+} from "@/lib/server/request-rate-limit";
+
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
@@ -122,6 +127,10 @@ export async function submitServiceRequestAction(
       message:
         validated.error.issues[0]?.message ?? "Проверьте корректность данных.",
     };
+  }
+
+  if (!(await takeRateLimit("service"))) {
+    return { message: rateLimitMessage };
   }
 
   const files = await withBazisExtensions(

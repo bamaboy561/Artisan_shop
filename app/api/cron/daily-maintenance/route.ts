@@ -1,10 +1,12 @@
 import { buildStaffDigest } from "@/features/admin/attention";
+import { getDb, hasDatabaseUrl } from "@/lib/db";
 import { getSiteUrl } from "@/lib/seo";
 import { getAttentionSummary } from "@/lib/server/attention";
 import { cleanupBazisTempFiles } from "@/lib/server/bazis-temp-files";
 import { sendStaffNotice } from "@/lib/server/commercial-integrations";
 import { sendPickupReminders } from "@/lib/server/pickup-reminders";
 import { getProductionDigest } from "@/lib/server/production-digest";
+import { rateLimitKeyPrefix } from "@/lib/server/request-rate-limit";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -46,6 +48,25 @@ export async function GET(request: Request) {
     deletedBazisFiles = await cleanupBazisTempFiles();
   } catch (error) {
     console.error("[cron:daily] bazis cleanup failed", error);
+  }
+
+  // Счётчики защиты (лимиты форм, неверные пароли, коды входа) старше суток
+  // больше не нужны.
+  try {
+    if (hasDatabaseUrl()) {
+      await getDb().siteSetting.deleteMany({
+        where: {
+          updatedAt: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+          OR: [
+            { key: { startsWith: rateLimitKeyPrefix } },
+            { key: { startsWith: "login-throttle:" } },
+            { key: { startsWith: "login-code:" } },
+          ],
+        },
+      });
+    }
+  } catch (error) {
+    console.error("[cron:daily] security counters cleanup failed", error);
   }
 
   try {

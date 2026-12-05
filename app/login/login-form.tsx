@@ -1,10 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useActionState, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { signInAction, type LoginFormState } from "@/app/auth/actions";
+import {
+  signInAction,
+  verifyLoginCodeAction,
+  type LoginFormState,
+} from "@/app/auth/actions";
 import {
   loginCodeAction,
   type LoginCodeFormState,
@@ -30,10 +34,23 @@ const feedbackTone = {
 export function LoginForm({ next }: LoginFormProps) {
   const router = useRouter();
   const [method, setMethod] = useState<LoginMethod>("password");
-  const [state, formAction, pending] = useActionState(
+  const [passwordState, formAction, pending] = useActionState(
     signInAction,
     initialState,
   );
+  // Второй шаг входа для админки: код из Telegram.
+  const [tfaState, tfaAction, tfaPending] = useActionState(
+    verifyLoginCodeAction,
+    initialState,
+  );
+  // Ответ на код из Telegram новее ответа на пароль, если он уже был.
+  const [tfaRound, setTfaRound] = useState(0);
+  const [seenPasswordState, setSeenPasswordState] = useState(passwordState);
+  if (seenPasswordState !== passwordState) {
+    setSeenPasswordState(passwordState);
+    setTfaRound(0);
+  }
+  const state = tfaRound > 0 ? tfaState : passwordState;
   const [codeState, codeFormAction, codePending] = useActionState(
     loginCodeAction,
     initialCodeState,
@@ -49,6 +66,47 @@ export function LoginForm({ next }: LoginFormProps) {
       router.refresh();
     }
   }, [router, redirectTo]);
+
+  if (state.step === "code") {
+    return (
+      <form
+        action={(formData) => {
+          setTfaRound((value) => value + 1);
+          return tfaAction(formData);
+        }}
+        className="mt-6 grid gap-4"
+      >
+        <p className="rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800">
+          {state.message ?? "Введите код из Telegram."}
+        </p>
+        <label className="grid gap-2 text-sm text-[var(--foreground)]">
+          Код из Telegram
+          <Input
+            name="code"
+            inputMode="numeric"
+            pattern="[0-9]{6}"
+            maxLength={6}
+            placeholder="6 цифр"
+            autoComplete="one-time-code"
+            autoFocus
+            required
+          />
+        </label>
+        <Button type="submit" variant="accent" disabled={tfaPending}>
+          {tfaPending ? "Проверяем..." : "Войти"}
+        </Button>
+        <button
+          type="submit"
+          name="intent"
+          value="cancel"
+          formNoValidate
+          className="justify-self-start text-sm font-medium text-[var(--muted)] hover:text-[var(--accent)]"
+        >
+          Войти заново
+        </button>
+      </form>
+    );
+  }
 
   return (
     <div className="mt-6 grid gap-4">
