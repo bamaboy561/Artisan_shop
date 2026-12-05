@@ -22,6 +22,15 @@ export function parseCuttingLaborPrice(
   return { sheetRate, edgeRate };
 }
 
+// «Без кромки» (калькулятор, форма услуг) — кромки нет, это 0 м, а не
+// «кромка выбрана, метраж забыли».
+export function isNoEdgeOption(edgeOption: string | null | undefined) {
+  const value = edgeOption?.trim().toLocaleLowerCase("ru-RU") ?? "";
+  return (
+    !value || value === "без кромки" || value === "нет" || value === "не нужна"
+  );
+}
+
 export function calculateCuttingLaborTotal(
   price: CuttingLaborPrice,
   sheets: number | null | undefined,
@@ -31,7 +40,7 @@ export function calculateCuttingLaborTotal(
   if (!Number.isInteger(sheets) || !sheets || sheets < 1 || sheets > 10000)
     return null;
   // A named edge without measured length is incomplete, not free work.
-  const meters = edgeMeters ?? (edgeOption?.trim() ? null : 0);
+  const meters = edgeMeters ?? (isNoEdgeOption(edgeOption) ? 0 : null);
   if (
     meters === null ||
     !Number.isFinite(meters) ||
