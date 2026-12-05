@@ -37,6 +37,7 @@ import {
   collectionJsonLd,
   createListingSeoMetadata,
   createSeoMetadata,
+  requestedListingPage,
 } from "@/lib/seo";
 
 type CategoryPageProps = {
@@ -59,6 +60,12 @@ export async function generateMetadata({
     });
   }
 
+  const query = await searchParams;
+  const totalItems =
+    requestedListingPage(query) > 1
+      ? (await getPublicProductsByCategory(category.slug)).length
+      : undefined;
+
   return createListingSeoMetadata(
     {
       title: categorySeoTitle(category),
@@ -66,7 +73,8 @@ export async function generateMetadata({
       path: `/catalog/${category.slug}`,
       images: category.coverImage ? [category.coverImage] : undefined,
     },
-    await searchParams,
+    query,
+    totalItems,
   );
 }
 

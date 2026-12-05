@@ -37,13 +37,7 @@ export type KitchenBaseType =
   | "fridge";
 
 export type KitchenTopType =
-  | "doors"
-  | "lift"
-  | "dryer"
-  | "hood"
-  | "open"
-  | "corner"
-  | "none";
+  "doors" | "lift" | "dryer" | "hood" | "open" | "corner" | "none";
 
 export const KITCHEN_LAYOUTS: Record<KitchenLayout, string> = {
   line: "Прямая",

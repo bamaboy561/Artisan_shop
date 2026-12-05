@@ -14,12 +14,7 @@ import {
 } from "./drilling-hardware";
 
 export type PartRole =
-  | "side"
-  | "roof"
-  | "shelf"
-  | "door"
-  | "drawerFront"
-  | "other";
+  "side" | "roof" | "shelf" | "door" | "drawerFront" | "other";
 
 export const PART_ROLES: PartRole[] = [
   "side",

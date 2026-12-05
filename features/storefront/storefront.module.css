@@ -4603,3 +4603,6 @@
     font-size: 20px;
   }
 }
+.footerLinks + .footerLinks {
+  margin-top: 10px;
+}

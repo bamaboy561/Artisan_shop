@@ -133,18 +133,35 @@ type ListingParams = Record<string, string | string[] | undefined>;
 // (так Google доходит до товаров в глубине списка). Фильтры, сортировка
 // и поиск дают тысячи копий одного списка: их не индексируем, но ссылки
 // на товары с них поисковик проходит (follow).
+const listingPageSize = 12; // = CATALOG_PAGE_SIZE в features/catalog/filters.ts
+
+function firstParam(value: string | string[] | undefined) {
+  return (Array.isArray(value) ? value[0] : value)?.trim() ?? "";
+}
+
+/** Номер страницы списка из адреса (?page=N), как его понял бы каталог. */
+export function requestedListingPage(params: ListingParams = {}) {
+  const page = Math.floor(Number(firstParam(params.page)));
+  return Number.isFinite(page) && page > 1 ? page : 1;
+}
+
 export function createListingSeoMetadata(
   input: SeoMetadataInput,
   params: ListingParams = {},
+  // Сколько товаров в списке: нужно только для ?page=N > 1, чтобы
+  // ?page=9999 (каталог покажет последнюю страницу) не стал копией.
+  totalItems?: number,
 ): Metadata {
-  const first = (value: string | string[] | undefined) =>
-    (Array.isArray(value) ? value[0] : value)?.trim() ?? "";
-  const page = Math.max(1, Math.floor(Number(first(params.page)) || 1));
+  const page = requestedListingPage(params);
   const filtered = Object.entries(params).some(
-    ([key, value]) => key !== "page" && first(value) !== "",
+    ([key, value]) => key !== "page" && firstParam(value) !== "",
   );
+  const totalPages =
+    typeof totalItems === "number"
+      ? Math.max(1, Math.ceil(totalItems / listingPageSize))
+      : Number.POSITIVE_INFINITY;
 
-  if (filtered) {
+  if (filtered || page > totalPages) {
     return createSeoMetadata({
       ...input,
       robots: { index: false, follow: true },

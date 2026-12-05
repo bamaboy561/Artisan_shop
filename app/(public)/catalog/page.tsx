@@ -23,7 +23,11 @@ import {
   getPublicProducts,
 } from "@/lib/server/catalog-public";
 import { getCurrentFavoriteProductSlugs } from "@/lib/server/favorites";
-import { collectionJsonLd, createListingSeoMetadata } from "@/lib/seo";
+import {
+  collectionJsonLd,
+  createListingSeoMetadata,
+  requestedListingPage,
+} from "@/lib/seo";
 import { isPremiumStorefront } from "@/features/storefront/config";
 import { StorefrontCatalog } from "@/features/storefront/catalog";
 
@@ -34,6 +38,12 @@ type CatalogPageProps = {
 export async function generateMetadata({
   searchParams,
 }: CatalogPageProps): Promise<Metadata> {
+  const query = await searchParams;
+  const totalItems =
+    requestedListingPage(query) > 1
+      ? (await getPublicProducts()).length
+      : undefined;
+
   return createListingSeoMetadata(
     {
       title: "Каталог ЛДСП, МДФ, кромки и мебельной фурнитуры в Бишкеке",
@@ -41,7 +51,8 @@ export async function generateMetadata({
         "Каталог Artisan в Бишкеке: ЛДСП, МДФ, столешницы, HPL, кромка и мебельная фурнитура Hettich, Samet, Nuomi. Цены, наличие на складе, распил и кромление в своём цехе.",
       path: "/catalog",
     },
-    await searchParams,
+    query,
+    totalItems,
   );
 }
 

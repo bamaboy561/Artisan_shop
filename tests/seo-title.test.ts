@@ -54,4 +54,9 @@ test("catalog pages: page 2 gets own canonical, filters are noindex", async () =
   const filtered = createListingSeoMetadata(input, { thickness: "16" });
   assert.equal(filtered.alternates?.canonical, "/catalog/ldsp");
   assert.deepEqual(filtered.robots, { index: false, follow: true });
+  const beyond = createListingSeoMetadata(input, { page: "9999" }, 30);
+  assert.equal(beyond.alternates?.canonical, "/catalog/ldsp");
+  assert.deepEqual(beyond.robots, { index: false, follow: true });
+  const last = createListingSeoMetadata(input, { page: "3" }, 30);
+  assert.equal(last.alternates?.canonical, "/catalog/ldsp?page=3");
 });

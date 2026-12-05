@@ -31,11 +31,7 @@ export type CabinetKind = "wardrobe" | "base" | "wall" | "kupe";
 
 // Наполнение секции шкафа-купе (над ящиками или полкой для обуви).
 export type KupeFill =
-  | "shelves"
-  | "rod"
-  | "twoRods"
-  | "rodShelves"
-  | "rodTrousers";
+  "shelves" | "rod" | "twoRods" | "rodShelves" | "rodTrousers";
 
 export const KUPE_FILLS: Record<KupeFill, string> = {
   shelves: "Полки",
