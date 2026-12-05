@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { isTechnicalClientEmail } from "@/features/admin/client-identity";
 import { CheckoutForm } from "@/app/(public)/checkout/checkout-form";
 import { getOptionalSession } from "@/lib/auth/dal";
 import { getDb, hasDatabaseUrl } from "@/lib/db";
@@ -55,7 +56,10 @@ export default async function CheckoutPage() {
       customer={
         customer
           ? {
-              email: customer.email,
+              // Клиент с кабинетом по телефону: технический адрес не подставляем.
+              email: isTechnicalClientEmail(customer.email)
+                ? ""
+                : customer.email,
               name:
                 [customer.firstName, customer.lastName]
                   .filter(Boolean)

@@ -166,6 +166,10 @@ export const companyContacts = {
   telegram: "",
 };
 
+// Профили компании в соцсетях и справочниках: попадают в разметку
+// Organization.sameAs, чтобы Google связал сайт с Instagram и картами.
+export const companySocialProfiles = ["https://www.instagram.com/artisan_kg/"];
+
 export type CompanyBranchSchedule = {
   // Days are 0-6 starting Sunday (matches Date.getDay()).
   days: number[];

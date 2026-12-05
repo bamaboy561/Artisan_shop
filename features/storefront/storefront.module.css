@@ -3703,8 +3703,9 @@
 /* Телефон: поиск, фильтры и сортировка одной строкой, число товаров —
    рядом с заголовком. Названия товаров целиком, до трёх строк. */
 .sortIcon,
-.headingCount {
+.headingWithCount::after {
   display: none;
+  content: attr(data-count);
 }
 .mobileFilterText {
   font-weight: inherit;
@@ -3766,7 +3767,7 @@
     height: 100%;
     opacity: 0;
   }
-  .headingCount {
+  .headingWithCount::after {
     display: inline;
     margin-left: 8px;
     color: #8a857d;
@@ -4553,4 +4554,55 @@
     width: auto;
     color: #393e46;
   }
+}
+
+/* Текст о разделе каталога и частые вопросы (SEO) */
+.seoText {
+  max-width: 860px;
+  margin: 64px 0 24px;
+  padding-top: 32px;
+  border-top: 1px solid var(--pv-line, #e3ddd2);
+  color: var(--pv-muted, #6e6b63);
+  font-size: 15px;
+  line-height: 1.65;
+}
+.seoText h2 {
+  margin-bottom: 14px;
+  color: var(--pv-ink, #1b1c19);
+  font-size: 24px;
+  line-height: 1.25;
+  font-weight: 600;
+}
+.seoText p + p {
+  margin-top: 10px;
+}
+.seoText h3 {
+  margin: 28px 0 8px;
+  color: var(--pv-ink, #1b1c19);
+  font-size: 17px;
+  font-weight: 600;
+}
+.seoText details {
+  border-bottom: 1px solid var(--pv-line, #e3ddd2);
+}
+.seoText summary {
+  cursor: pointer;
+  padding: 12px 0;
+  color: var(--pv-ink, #1b1c19);
+  font-weight: 500;
+}
+.seoText details p {
+  padding-bottom: 14px;
+}
+@media (max-width: 600px) {
+  .seoText {
+    margin-top: 40px;
+    font-size: 14px;
+  }
+  .seoText h2 {
+    font-size: 20px;
+  }
+}
+.footerLinks + .footerLinks {
+  margin-top: 10px;
 }

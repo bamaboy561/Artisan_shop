@@ -914,7 +914,8 @@ function findPresetByContext(
       (preset) =>
         preset.materialId === productContext.calculatorMaterialId &&
         preset.sheetPresetId === productContext.sheetPresetId,
-    ) ?? null
+    ) ??
+    null
   );
 }
 

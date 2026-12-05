@@ -46,9 +46,18 @@ import {
   rateLimitMessage,
   takeRateLimit,
 } from "@/lib/server/request-rate-limit";
+import { buildTechnicalClientEmail } from "@/features/admin/client-identity";
+import {
+  formatClientPhone,
+  parseLoginIdentifier,
+} from "@/features/auth/login-identifier";
+import {
+  findClientsByPhone,
+  resolveLoginEmail,
+} from "@/lib/server/client-phone-account";
 
 const loginSchema = z.object({
-  email: z.email("Введите корректный email").trim(),
+  login: z.string().trim().min(1, "Введите email или номер телефона"),
   password: z.string().min(8, "Введите пароль"),
   next: z.string().optional(),
 });
@@ -62,6 +71,28 @@ const registerDetailsSchema = z
     email: z.email("Введите корректный email").trim(),
     password: z.string().min(8, "Пароль должен содержать минимум 8 символов"),
     confirmPassword: z.string().min(8, "Подтвердите пароль"),
+    next: z.string().optional(),
+  })
+  .refine((values) => values.password === values.confirmPassword, {
+    message: "Пароли не совпадают",
+    path: ["confirmPassword"],
+  });
+
+const registerByPhoneSchema = z
+  .object({
+    firstName: z.string().trim().min(2, "Введите имя").max(80),
+    lastName: z.string().trim().max(80).optional().default(""),
+    phone: z.string().trim().min(1, "Введите номер телефона"),
+    companyName: z.string().trim().max(120).optional().default(""),
+    password: z
+      .string()
+      .min(8, "Пароль должен содержать минимум 8 символов")
+      .max(128, "Пароль слишком длинный")
+      .refine(
+        (value) => Buffer.byteLength(value, "utf8") <= 72,
+        "Пароль слишком длинный",
+      ),
+    confirmPassword: z.string().min(1, "Подтвердите пароль"),
     next: z.string().optional(),
   })
   .refine((values) => values.password === values.confirmPassword, {
@@ -89,6 +120,7 @@ export type RegisterFormState = {
   message?: string;
   tone?: "error" | "info" | "success";
   step?: "details" | "verify";
+  method?: "email" | "phone";
   email?: string;
   debugCode?: string;
   success?: boolean;
@@ -109,7 +141,8 @@ export async function signInAction(
   formData: FormData,
 ): Promise<LoginFormState> {
   const validated = loginSchema.safeParse({
-    email: formData.get("email"),
+    // «email» — старое имя поля: открытые до обновления страницы шлют его.
+    login: formData.get("login") ?? formData.get("email"),
     password: formData.get("password"),
     next: formData.get("next"),
   });
@@ -121,21 +154,49 @@ export async function signInAction(
     };
   }
 
-  const { email, password, next } = validated.data;
+  const { login, password, next } = validated.data;
+  const identifier = parseLoginIdentifier(login);
+
+  if (!identifier) {
+    return {
+      message:
+        "Введите email (name@example.com) или номер телефона (0700 123 456).",
+    };
+  }
+
   let credentials: AuthCredentials | null = null;
   let databaseUnavailable = false;
+  // Дальше вход проверяется по почте: по номеру находим почту клиента.
+  let email = identifier.kind === "email" ? identifier.email : "";
 
   if (await isRateLimited("login")) {
     return { message: rateLimitMessage };
   }
 
-  if (hasDatabaseUrl() && (await isLoginLocked(email))) {
+  if (identifier.kind === "phone" && hasDatabaseUrl()) {
+    try {
+      const resolved = await resolveLoginEmail(identifier);
+
+      if (!resolved.ok && resolved.reason === "ambiguous") {
+        return {
+          message:
+            "Этот номер указан у нескольких аккаунтов. Войдите по email или позвоните нам.",
+        };
+      }
+
+      email = resolved.ok ? resolved.email : "";
+    } catch {
+      databaseUnavailable = true;
+    }
+  }
+
+  if (email && hasDatabaseUrl() && (await isLoginLocked(email))) {
     return {
       message: `Слишком много неверных паролей. Подождите ${loginLockMinutes} минут или восстановите пароль.`,
     };
   }
 
-  if (hasDatabaseUrl()) {
+  if (hasDatabaseUrl() && email && !databaseUnavailable) {
     try {
       credentials = await verifyCredentials(email, password);
     } catch {
@@ -168,10 +229,15 @@ export async function signInAction(
       };
     }
 
+    const wrongLogin =
+      identifier.kind === "phone"
+        ? "Неверный номер телефона или пароль."
+        : "Неверный email или пароль.";
+
     return {
       message: isDemoAdminEnabled()
-        ? "Неверный email или пароль. Для быстрого входа можно использовать demo-аккаунт администратора."
-        : "Неверный email или пароль.",
+        ? `${wrongLogin} Для быстрого входа можно использовать demo-аккаунт администратора.`
+        : wrongLogin,
     };
   }
 
@@ -345,6 +411,10 @@ export async function registerAction(
     !(await takeRateLimit("register"))
   ) {
     return { tone: "error", message: rateLimitMessage };
+  }
+
+  if (intent === "register-phone") {
+    return registerByPhone(formData);
   }
 
   if (intent === "resend-code") {
@@ -591,6 +661,124 @@ export async function registerAction(
     email: normalizedEmail,
     debugCode: delivery.debugCode,
     message: delivery.message,
+  };
+}
+
+// Регистрация по номеру: без письма и SMS, кабинет открывается сразу.
+// Входить потом по номеру и паролю. Номер, который уже есть в базе (клиент
+// с сайта или заведённый в магазине), заново не регистрируем: иначе любой,
+// кто знает номер, открыл бы чужие заказы и бонусы.
+async function registerByPhone(formData: FormData): Promise<RegisterFormState> {
+  const validated = registerByPhoneSchema.safeParse({
+    firstName: formData.get("firstName"),
+    lastName: formData.get("lastName"),
+    phone: formData.get("phone"),
+    companyName: formData.get("companyName"),
+    password: formData.get("password"),
+    confirmPassword: formData.get("confirmPassword"),
+    next: formData.get("next"),
+  });
+
+  if (!validated.success) {
+    return {
+      step: "details",
+      method: "phone",
+      tone: "error",
+      message:
+        validated.error.issues[0]?.message ??
+        "Проверьте корректность данных регистрации.",
+    };
+  }
+
+  const identifier = parseLoginIdentifier(validated.data.phone);
+
+  if (identifier?.kind !== "phone") {
+    return {
+      step: "details",
+      method: "phone",
+      tone: "error",
+      message: "Введите номер телефона, например 0700 123 456.",
+    };
+  }
+
+  const existing = await findClientsByPhone(identifier.phone);
+  const db = getDb();
+  const email = buildTechnicalClientEmail(identifier.phone);
+  const emailTaken = await db.user.findUnique({
+    where: { email },
+    select: { id: true },
+  });
+
+  if (existing.length || emailTaken) {
+    return {
+      step: "details",
+      method: "phone",
+      tone: "error",
+      message:
+        "Этот номер уже зарегистрирован. Войдите по номеру и паролю. Если вы покупали у нас в магазине и пароля нет, попросите менеджера задать его.",
+    };
+  }
+
+  const { hash } = await import("bcryptjs");
+  const hashedPassword = await hash(validated.data.password, 10);
+
+  await db.role.upsert({
+    where: { code: RoleCode.CUSTOMER },
+    update: {},
+    create: {
+      code: RoleCode.CUSTOMER,
+      name: "Клиент",
+      description:
+        "Покупатель с доступом к личному кабинету, заказам и программе лояльности.",
+    },
+  });
+
+  let user: {
+    id: string;
+    email: string;
+    firstName: string | null;
+    lastName: string | null;
+  };
+
+  try {
+    user = await db.user.create({
+      data: {
+        email,
+        hashedPassword,
+        firstName: validated.data.firstName,
+        lastName: validated.data.lastName || null,
+        phone: formatClientPhone(identifier.phone),
+        companyName: validated.data.companyName || null,
+        isActive: true,
+        role: { connect: { code: RoleCode.CUSTOMER } },
+      },
+      select: { id: true, email: true, firstName: true, lastName: true },
+    });
+  } catch {
+    // Два одновременных запроса с одним номером: второй упрётся в почту.
+    return {
+      step: "details",
+      method: "phone",
+      tone: "error",
+      message: "Этот номер уже зарегистрирован. Войдите по номеру и паролю.",
+    };
+  }
+
+  await createSession({
+    userId: user.id,
+    roleCode: RoleCode.CUSTOMER,
+    email: user.email,
+    firstName: user.firstName,
+    lastName: user.lastName,
+  });
+
+  revalidatePath("/");
+  revalidatePath("/account");
+  revalidatePath("/checkout");
+
+  return {
+    success: true,
+    redirectTo: getSafeRedirectPath(validated.data.next, "/account"),
   };
 }
 

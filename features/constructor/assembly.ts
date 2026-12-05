@@ -644,6 +644,23 @@ export function cabinetFittings(
         }
       : {}),
   };
+  // Диагональный модуль на конфирматах: в торцах пятиугольников
+  // отверстий нет (сверлят по месту), считаем по сквозным Ø7 боковин.
+  if (spec.diagonal) {
+    for (const part of result.parts) {
+      if (!/: боковина/.test(part.title)) continue;
+      const through = (part.hardware ?? []).filter(
+        (item) =>
+          item.kind === "faceRow" &&
+          item.holes.some((hole) => hole.diameter === 7),
+      );
+      add(
+        "confirmat",
+        hardwareHoles(through, part.length, part.width, thickness).length *
+          part.quantity,
+      );
+    }
+  }
   // Дверь диагонального модуля стоит под 45° к боковине: петли +45°.
   if (spec.diagonal && counts.has("hinge")) {
     counts.set("hinge45", counts.get("hinge")!);

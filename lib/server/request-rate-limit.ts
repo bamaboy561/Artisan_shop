@@ -15,6 +15,7 @@ export const rateLimitKeyPrefix = "rate:";
 export const rateLimits = {
   login: 40,
   register: 10,
+  loginCode: 10,
   contact: 10,
   service: 10,
   cutting: 20,

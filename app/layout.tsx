@@ -42,9 +42,8 @@ export const metadata: Metadata = {
   applicationName: companyName,
   creator: companyName,
   publisher: companyName,
-  alternates: {
-    canonical: "/",
-  },
+  // canonical задаёт каждая страница сама (createSeoMetadata). Общий
+  // canonical "/" здесь делал «Политику» и другие страницы копией главной.
   robots: indexRobots,
   formatDetection: {
     email: false,

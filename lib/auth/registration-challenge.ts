@@ -63,8 +63,12 @@ function generateVerificationCode() {
   return String(randomInt(100000, 1000000));
 }
 
+// bcrypt читает только первые 72 байта: у длинной почты код бы отбросился,
+// поэтому хешируем короткий отпечаток всей строки.
 function getCodePayload(email: string, code: string) {
-  return `${email.toLowerCase()}:${code.trim()}`;
+  return createHash("sha256")
+    .update(`${email.toLowerCase()}:${code.trim()}`)
+    .digest("hex");
 }
 
 async function encryptChallenge(challenge: RegistrationChallenge) {

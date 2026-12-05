@@ -416,8 +416,7 @@ export function sanitizeHardware(value: unknown): HardwareItem[] | undefined {
     const holes = Array.isArray(item.holes)
       ? defaults.holes.map((spec, index) => {
           const hole = (item.holes as unknown[])[index] as
-            | Record<string, unknown>
-            | undefined;
+            Record<string, unknown> | undefined;
           return {
             diameter: number(hole?.diameter, spec.diameter),
             depth: number(hole?.depth, spec.depth),

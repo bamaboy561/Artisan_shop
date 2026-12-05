@@ -3,17 +3,20 @@ import Link from "next/link";
 
 import { Container } from "@/components/ui/container";
 import { SectionHeading } from "@/components/ui/section-heading";
+import { createSeoMetadata } from "@/lib/seo";
 import { companyName } from "@/lib/site-config";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = createSeoMetadata({
   title: "Политика конфиденциальности",
   description: `Политика конфиденциальности ${companyName}. Информация о сборе, использовании и защите персональных данных.`,
-};
+  path: "/privacy",
+});
 
 export default function PrivacyPage() {
   return (
     <Container className="max-w-3xl space-y-8 py-10 sm:py-14">
       <SectionHeading
+        as="h1"
         title="Политика конфиденциальности"
         description="Данная страница описывает правила обработки и защиты персональных данных пользователей сайта."
       />

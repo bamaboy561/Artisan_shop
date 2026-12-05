@@ -4,6 +4,7 @@ import { updateAccountProfileAction } from "@/app/(public)/account/profile/actio
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SectionHeading } from "@/components/ui/section-heading";
+import { isTechnicalClientEmail } from "@/features/admin/client-identity";
 import { getAccountUser } from "@/lib/server/account-data";
 
 export const dynamic = "force-dynamic";
@@ -28,6 +29,9 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
   if (!user) {
     return null;
   }
+
+  // Кабинет заведён по телефону: технический адрес клиенту не показываем.
+  const phoneAccount = isTechnicalClientEmail(user.email);
 
   return (
     <div className="space-y-4">
@@ -88,11 +92,11 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
             value={user.companyName}
           />
           <ProfileField
-            label="Email"
+            label={phoneAccount ? "Email (необязательно)" : "Email"}
             name="email"
-            value={user.email}
+            value={phoneAccount ? "" : user.email}
             type="email"
-            required
+            required={!phoneAccount}
             className="md:col-span-2"
           />
         </div>
