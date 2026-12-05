@@ -904,6 +904,35 @@ export function hingeCount(doorHeight: number) {
 
 const round = (value: number) => Math.round(value * 10) / 10;
 
+// Лист ЛДСП 2750 × 1830 мм. Деталь с текстурой режется длиной вдоль
+// 2750, без текстуры — как поместится.
+export const SHEET_LENGTH = 2750;
+export const SHEET_WIDTH = 1830;
+
+export function partFitsSheet(
+  part: Pick<CabinetPart, "length" | "width" | "fixedGrain">,
+) {
+  const { length, width } = part;
+  if (part.fixedGrain) return length <= SHEET_LENGTH && width <= SHEET_WIDTH;
+  return (
+    (length <= SHEET_LENGTH && width <= SHEET_WIDTH) ||
+    (width <= SHEET_LENGTH && length <= SHEET_WIDTH)
+  );
+}
+
+// Ошибка, если хоть одна деталь не помещается в лист: такой заказ
+// в распил не уходит.
+export function sheetProblem(parts: CabinetPart[]) {
+  const bad = parts.filter((part) => !partFitsSheet(part));
+  if (bad.length === 0) return null;
+  return `Не помещается в лист ${SHEET_LENGTH} × ${SHEET_WIDTH} мм (текстура вдоль ${SHEET_LENGTH}): ${bad
+    .map(
+      (part) =>
+        `${part.title.replace(/^[^:]*: /, "")} ${Math.round(part.length)} × ${Math.round(part.width)}`,
+    )
+    .join(", ")}. Уменьшите размер или ширину модуля.`;
+}
+
 // Крепёж корпуса: отверстия в боковинах и в торцах крыши и дна под
 // выбранное соединение.
 export function bodyJoints(
@@ -1059,9 +1088,6 @@ export function buildCabinet(
 
   if (!(W >= 2 * t + 100 && H >= 2 * t + plinth + 100 && D >= 100)) {
     problems.push("Слишком маленький корпус для такой толщины плиты.");
-  }
-  if (W > 2750 || H > 2750 || D > 1830) {
-    problems.push("Деталь больше листа 2750 × 1830 мм — проверьте размеры.");
   }
 
   const innerWidth = W - 2 * t;
@@ -1459,6 +1485,8 @@ export function buildCabinet(
     });
   }
 
+  const sheet = sheetProblem(parts);
+  if (sheet) problems.push(sheet);
   const back = spec.noBack
     ? null
     : {
@@ -1523,9 +1551,6 @@ function buildKupe(spec: CabinetSpec, t: number): CabinetResult {
   }
   if (H < 2 * t + plinth + 600 || D < 350) {
     problems.push("Слишком маленький шкаф-купе: высота или глубина.");
-  }
-  if (W > 2750 || H > 2750 || D > 1830) {
-    problems.push("Деталь больше листа 2750 × 1830 мм — проверьте размеры.");
   }
 
   const joint: CabinetJoint = spec.joint ?? "minifix";
@@ -2142,6 +2167,8 @@ function buildKupe(spec: CabinetSpec, t: number): CabinetResult {
     edgedSides: ["top", "right", "bottom", "left"],
     fixedGrain: true,
   });
+  const sheet = sheetProblem(parts);
+  if (sheet) problems.push(sheet);
 
   return {
     parts,
