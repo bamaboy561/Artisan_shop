@@ -137,6 +137,8 @@ test("ХДФ из конструктора находит любой ХДФ ка
   assert.equal(plan.groups.length, 2);
   assert.equal(plan.groups[1].hdf, true);
   assert.equal(plan.keyByPreset.get("net-takoj-plity"), MAIN_MATERIAL_GROUP);
+  // Ненайденная плита помечается: калькулятор не даст отправить заявку.
+  assert.deepEqual(plan.missing, ["net-takoj-plity"]);
 });
 
 test("заготовка 1984 × 1984: проходит на 2800 × 2070, не проходит на 2750 × 1830", () => {

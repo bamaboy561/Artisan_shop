@@ -32,6 +32,7 @@ export function materialGroupIdentity(input: {
 
 // Материал из ссылки детали: точный выбор из каталога, а ХДФ из
 // конструктора — любой ХДФ калькулятора, если ручного ХДФ нет.
+// Ненайденная плита попадает в missing у planMaterialGroups.
 export function resolveMaterialPresetId<
   Preset extends { id: string; materialId: string; label: string },
 >(
@@ -136,6 +137,9 @@ export function planMaterialGroups<
     },
   ];
   const keyByPreset = new Map<string, string>();
+  // Выборы, для которых в калькуляторе нет плиты: заявку с ними не
+  // отправить, иначе деталь ушла бы в распил из чужого материала.
+  const missing: string[] = [];
   const keyByIdentity = new Map([
     [
       materialGroupIdentity({
@@ -155,6 +159,7 @@ export function planMaterialGroups<
       : undefined;
     if (!preset) {
       keyByPreset.set(raw, MAIN_MATERIAL_GROUP);
+      missing.push(raw);
       continue;
     }
     const sheet =
@@ -184,5 +189,5 @@ export function planMaterialGroups<
       hdf: isHdfMaterial(material),
     });
   }
-  return { groups, keyByPreset };
+  return { groups, keyByPreset, missing };
 }

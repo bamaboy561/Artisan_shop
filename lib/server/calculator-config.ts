@@ -994,7 +994,10 @@ export async function getCalculatorBundle() {
   const manualPresets = getManualCalculatorPresets(materials, sheets).filter(
     (preset) =>
       soldCombos.size === 0 ||
-      soldCombos.has(`${preset.materialId}|${preset.sheetPresetId}`),
+      soldCombos.has(`${preset.materialId}|${preset.sheetPresetId}`) ||
+      // ХДФ задних стенок и днищ ящиков из конструктора нужен всегда,
+      // даже если ХДФ нет в каталоге товаров.
+      preset.materialId === "hdf-3",
   );
 
   return {

@@ -2447,7 +2447,23 @@ export function CutCalculator({
       }),
     ];
   });
-  const sheetBlockerText =
+  // Деталь с плитой, которой нет в калькуляторе (например, ХДФ из
+  // конструктора убрали из материалов): не режем её из основного материала.
+  const missingMaterialRows = details.filter(
+    (row) => row.presetId && materialGroups.missing.includes(row.presetId),
+  );
+  const missingMaterialText =
+    missingMaterialRows.length > 0
+      ? `Нет материала для деталей: ${missingMaterialRows
+          .map((row) =>
+            row.group ? `${row.group.label}: ${row.title}` : row.title,
+          )
+          .join(
+            ", ",
+          )}. Выберите им материал в таблице деталей или напишите менеджеру.`
+      : "";
+  const sheetBlockerText = [
+    missingMaterialText,
     sheetBlockers.length > 0
       ? `Не помещается в лист (за вычетом торцовки ${basisSettings.edgeTrim} мм с каждой стороны${sheetBlockers.some((item) => item.grain !== "free") ? ", с учётом текстуры" : ""}): ${sheetBlockers
           .map(
@@ -2457,7 +2473,10 @@ export function CutCalculator({
           .join(
             "; ",
           )}. Уменьшите деталь, разрешите поворот или выберите плиту с большим листом.`
-      : "";
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   const estimate = useMemo(() => {
     const sheetCount = cutGroups.reduce(
@@ -2677,12 +2696,20 @@ export function CutCalculator({
   }, [calculation.totalEdgeMeters, edgeSizeLabel, edgingAvailable]);
 
   const requestPayload = useMemo<SubmitCuttingRequestInput>(() => {
-    const mainLabel = getCuttingRequestMaterialLabel({
-      productContext,
-      activePreset,
-      material,
-      sheet,
-    });
+    // Все детали ушли на другой материал: заявка — про него, а не про
+    // основной выбор.
+    const onlyGroup =
+      cutGroups.length === 1 && cutGroups[0].key !== MAIN_MATERIAL_GROUP
+        ? cutGroups[0]
+        : null;
+    const mainLabel = onlyGroup
+      ? onlyGroup.label
+      : getCuttingRequestMaterialLabel({
+          productContext,
+          activePreset,
+          material,
+          sheet,
+        });
     // ЛДСП и МДФ — «Листов» заявки по цене распила, ХДФ — «Распил ХДФ».
     const plateSheets = cutGroups
       .filter((group) => !group.hdf)
@@ -2690,11 +2717,13 @@ export function CutCalculator({
     return {
       subject: multiMaterial
         ? `Распил: ${cutGroups.length} материала — ${cutGroups.map((group) => group.material.label).join(", ")}`
-        : productContext
-          ? `Распил: ${productContext.name}`
-          : activePreset && !manualSizingCustomized
-            ? `Распил: ${activePreset.label}`
-            : `Распил: ${material.label}`,
+        : onlyGroup
+          ? `Распил: ${onlyGroup.material.label}`
+          : productContext
+            ? `Распил: ${productContext.name}`
+            : activePreset && !manualSizingCustomized
+              ? `Распил: ${activePreset.label}`
+              : `Распил: ${material.label}`,
       message: buildCuttingRequestMessage({
         materialLabel: multiMaterial
           ? cutGroups.map((group) => group.label).join("; ")
