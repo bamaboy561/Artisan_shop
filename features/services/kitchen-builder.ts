@@ -17,7 +17,9 @@ import {
   type CabinetPart,
   type CabinetResult,
   type CabinetSpec,
+  type CabinetSheets,
 } from "./cabinet-builder";
+import { FALLBACK_SHEET, usableSheet } from "./sheet-fit";
 import { liftSystemProblem, type CabinetHardware } from "./hardware-systems";
 
 export type KitchenLayout = "line" | "corner" | "u";
@@ -37,7 +39,13 @@ export type KitchenBaseType =
   | "fridge";
 
 export type KitchenTopType =
-  "doors" | "lift" | "dryer" | "hood" | "open" | "corner" | "none";
+  | "doors"
+  | "lift"
+  | "dryer"
+  | "hood"
+  | "open"
+  | "corner"
+  | "none";
 
 export const KITCHEN_LAYOUTS: Record<KitchenLayout, string> = {
   line: "Прямая",
@@ -164,6 +172,9 @@ export type KitchenSpec = {
   hoodHeight: number;
   // Системы фурнитуры на все модули: направляющие, петли, подъёмник.
   hardware?: CabinetHardware;
+  // Листы выбранных плит корпуса и фасадов: проверка деталей и длина
+  // кусков цоколя.
+  sheets?: CabinetSheets;
 };
 
 export const KITCHEN_DEFAULTS: KitchenSpec = {
@@ -395,7 +406,6 @@ export function kitchenCutoutSize(
 }
 
 const round = (value: number) => Math.round(value * 10) / 10;
-const SHEET = 2750; // длинная сторона листа, мм
 // Ниша под встраиваемую духовку высотой 595 мм (у духовок ниша
 // 585–595, фасад духовки перекрывает края), мм.
 export const OVEN_NICHE = 585;
@@ -469,6 +479,7 @@ export function buildKitchen(
     doors: width >= 500 ? 2 : 1,
     joint: "confirmat",
     ...(spec.hardware ? { hardware: spec.hardware } : {}),
+    ...(spec.sheets ? { sheets: spec.sheets } : {}),
     ...extra,
   });
 
@@ -889,7 +900,10 @@ export function buildKitchen(
   for (const piece of plinths) {
     let rest = piece.to - piece.from;
     while (rest > 0.5) {
-      const length = Math.min(rest, SHEET - 50);
+      const length = Math.min(
+        rest,
+        usableSheet(spec.sheets?.body ?? FALLBACK_SHEET).length - 50,
+      );
       plinthPieces.set(
         round(length),
         (plinthPieces.get(round(length)) ?? 0) + 1,

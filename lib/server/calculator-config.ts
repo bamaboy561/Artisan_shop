@@ -199,6 +199,18 @@ const DEFAULT_MATERIALS: CalculatorMaterialDto[] = [
     setupFee: 1300,
     thicknessMm: 4,
   },
+  // ХДФ для задних стенок и днищ ящиков: шкаф из конструктора уходит в
+  // одну заявку вместе с ЛДСП и МДФ. Цена листа — ориентир, менеджер
+  // меняет её в «Калькуляторе».
+  {
+    id: "hdf-3",
+    label: "ХДФ 3 мм",
+    pricePerSqM: 190,
+    cutRatePerMeter: 0,
+    edgeRatePerMeter: 0,
+    setupFee: 0,
+    thicknessMm: 3,
+  },
   {
     id: "hpl-6",
     label: "HPL panel 6 mm",
@@ -417,6 +429,10 @@ const MANUAL_PRESET_DEFINITIONS = [
     sheetIds: ["4100x600", "4100x1200", "4200x600", "4200x1200"],
   },
   {
+    materialId: "hdf-3",
+    sheetIds: ["2800x2070", "2440x1220"],
+  },
+  {
     materialId: "hpl-3",
     sheetIds: ["3050x1220", "3050x1300", "3050x1320", "3660x1320", "4200x1320"],
   },
@@ -625,6 +641,7 @@ function inferSheetPresetId(
     case "mdf-18":
     case "mdf-22":
     case "mdf-25":
+    case "hdf-3":
       return "2800x2070";
     default:
       return null;

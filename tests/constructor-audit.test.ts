@@ -1,7 +1,8 @@
 // Сквозная проверка конструктора: перебираем варианты шкафов, купе и кухонь
 // и проверяем, что
-// 1) любая деталь без ошибки в problems помещается в лист 2750 × 1830
-//    (с текстурой — длиной вдоль 2750);
+// 1) любая деталь без ошибки в problems помещается в лист 2800 × 2070
+//    за вычетом торцовки 5 мм (с текстурой — длиной вдоль листа); без
+//    плиты конструктор проверяет по листу 2750 × 1830, это строже;
 // 2) на каждое отверстие под крепёж есть фурнитура в списке: конфирматы
 //    на сквозные Ø7, эксцентрики на Ø15, петли на чашки Ø35, планки на
 //    петли, направляющие на ящики;
@@ -46,8 +47,9 @@ import {
   type FittingLine,
 } from "../features/constructor/assembly";
 
-const SHEET_LONG = 2750;
-const SHEET_SHORT = 1830;
+// Лист ЛДСП каталога 2800 × 2070 минус торцовка 5 мм с каждой стороны.
+const SHEET_LONG = 2790;
+const SHEET_SHORT = 2060;
 
 function fits(part: CabinetPart) {
   const { length, width } = part;
@@ -146,6 +148,7 @@ const DRAWERS = Object.keys(DRAWER_SYSTEMS) as DrawerSystemId[];
 const base: CabinetSpec = {
   kind: "wardrobe",
   ...CABINET_KINDS.wardrobe.defaults,
+  sheets: { body: { length: 2800, width: 2070 } },
 };
 
 function wardrobeVariants(): Array<[string, CabinetSpec]> {

@@ -13,6 +13,7 @@ import {
   bodyJoints,
   buildCabinet,
   hingeCount,
+  sheetProblem,
   type CabinetDrawers,
   type CabinetPart,
   type CabinetResult,
@@ -23,6 +24,7 @@ import {
 } from "./cabinet-builder";
 import { createHardware, type HardwareItem } from "./drilling-hardware";
 import { hingeSystem, hingeSystemProblem } from "./hardware-systems";
+import { emptyMilling, type PartMilling } from "./part-milling";
 
 export const WARDROBE_MAX_MODULES = 4;
 export const WARDROBE_MAX_SIDE_MODULES = 3;
@@ -135,6 +137,7 @@ export function buildWardrobe(
       joint: spec.joint,
       led: spec.led,
       hardware: spec.hardware,
+      sheets: spec.sheets,
       doorStyle: spec.doorStyle,
       ...(isCorner
         ? {
@@ -282,8 +285,6 @@ export function cornerModuleWidth(depth: number, thickness: number) {
 // пятиугольников — по месту, через боковину.
 export const DIAGONAL_SETBACK = 20;
 const DIAGONAL_MIN_DOOR = 300;
-// Меньшая сторона листа: квадратная заготовка не больше её.
-const DIAGONAL_MAX_PART = 1830;
 const DOOR_GAP = 3;
 const HINGE_OFFSET = 100;
 const PIN_BELOW_SHELF = 8;
@@ -312,13 +313,8 @@ export function buildDiagonalCorner(
       `Диагональный модуль ${S} мм при глубине ${D} мм: на дверь остаётся ${Math.max(0, Math.round(doorWidth))} мм. Сделайте его от ${Math.ceil(D + t + (DIAGONAL_MIN_DOOR + 3 * DOOR_GAP) / Math.SQRT2)} мм.`,
     );
   }
-  // Крыша, дно и полки — квадратные заготовки (S − t) × (S − t): обе
-  // стороны должны влезть в лист 2750 × 1830, то есть не больше 1830.
-  if (inner > DIAGONAL_MAX_PART) {
-    problems.push(
-      `Диагональный модуль ${S} мм: крыша и дно ${Math.round(inner)} × ${Math.round(inner)} мм не помещаются в лист 2750 × 1830 мм. Сделайте модуль не шире ${Math.floor(DIAGONAL_MAX_PART + t)} мм.`,
-    );
-  }
+  // Крыша, дно и полки — квадратные заготовки (S − t) × (S − t): они
+  // проверяются по листу выбранной плиты вместе с остальными деталями.
   const { sideHardware } = bodyJoints("confirmat", t, D, plinth);
   const hingeKind = hingeSystem(spec.hardware?.hinges);
   const hingeProblem = hingeSystemProblem(hingeKind, t);
@@ -370,33 +366,40 @@ export function buildDiagonalCorner(
       ],
     });
   }
-  const cutNote = (leg: number) =>
-    ` (срез угла ${Math.round(leg)}×${Math.round(leg)} мм, кромка по срезу ${Math.round(Math.SQRT2 * leg)} мм)`;
-  parts.push({
-    title: `${name}: крыша${cutNote(cut)}`,
-    length: inner,
-    width: inner,
-    quantity: 1,
-    edgedSides: [],
-    fixedGrain: true,
+  // Срез угла — операция распила (программа контура), а не текст в
+  // названии: по нему считается рез и кромка по срезу.
+  const cutCorner = (leg: number): PartMilling => ({
+    ...emptyMilling(),
+    chamfers: [{ corner: "topRight", leg: round(leg), edge: true }],
   });
   parts.push({
-    title: `${name}: дно${cutNote(cut)}`,
+    title: `${name}: крыша`,
     length: inner,
     width: inner,
     quantity: 1,
     edgedSides: [],
     fixedGrain: true,
+    milling: cutCorner(cut),
+  });
+  parts.push({
+    title: `${name}: дно`,
+    length: inner,
+    width: inner,
+    quantity: 1,
+    edgedSides: [],
+    fixedGrain: true,
+    milling: cutCorner(cut),
   });
   if (shelves > 0) {
     const shelfSide = round(inner - 2);
     parts.push({
-      title: `${name}: полка${cutNote(round(shelfSide - (D - DIAGONAL_SETBACK)))}`,
+      title: `${name}: полка`,
       length: shelfSide,
       width: shelfSide,
       quantity: shelves,
       edgedSides: [],
       fixedGrain: true,
+      milling: cutCorner(shelfSide - (D - DIAGONAL_SETBACK)),
     });
   }
   if (plinth > 0) {
@@ -431,6 +434,8 @@ export function buildDiagonalCorner(
     parts.push(door(" левая", "bottom"));
     parts.push(door(" правая", "top"));
   }
+  const sheet = sheetProblem(parts, spec.sheets);
+  if (sheet) problems.push(sheet);
   const backHeight = round(H - plinth - 4);
   const diagonalBacks = [
     { length: backHeight, width: round(S - 2) },

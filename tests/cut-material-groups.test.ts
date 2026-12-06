@@ -1,0 +1,232 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  CABINET_KINDS,
+  isFacadePart,
+  type CabinetSpec,
+} from "../features/services/cabinet-builder";
+import {
+  HDF_PRESET_ID,
+  MAIN_MATERIAL_GROUP,
+  planMaterialGroups,
+} from "../features/services/cut-material-groups";
+import { fitsSheet } from "../features/services/sheet-fit";
+import {
+  DEFAULT_MODULE,
+  ROD_MODULE,
+  buildWardrobe,
+} from "../features/services/wardrobe-builder";
+import {
+  describeChamfers,
+  millingMeters,
+  roundedContour,
+} from "../features/services/part-milling";
+import { estimateParts } from "../features/constructor/estimate";
+import { defaultSiteCuttingPrices } from "../features/cutting/site-prices";
+
+const materials = [
+  { id: "ldsp-16", label: "ЛДСП 16 мм", thicknessMm: 16, pricePerSqM: 610 },
+  { id: "mdf-18", label: "МДФ 18 мм", thicknessMm: 18, pricePerSqM: 900 },
+  { id: "hdf-3", label: "ХДФ 3 мм", thicknessMm: 3, pricePerSqM: 190 },
+];
+const sheets = [
+  { id: "2800x2070", label: "2800 × 2070 мм", width: 2800, height: 2070 },
+  { id: "2750x1830", label: "2750 × 1830 мм", width: 2750, height: 1830 },
+];
+const presets = [
+  {
+    id: "egger-belyj-16",
+    label: "Egger Белый W1000 16 мм",
+    sku: "W1000-16",
+    materialId: "ldsp-16",
+    sheetPresetId: "2800x2070",
+  },
+  {
+    id: "agt-mdf-18",
+    label: "AGT МДФ белый глянец 18 мм",
+    sku: "AGT-18",
+    materialId: "mdf-18",
+    sheetPresetId: "2800x2070",
+  },
+  {
+    id: HDF_PRESET_ID,
+    label: "Материал: ХДФ 3 мм · 2800 × 2070 мм",
+    sku: "",
+    materialId: "hdf-3",
+    sheetPresetId: "2800x2070",
+  },
+];
+
+const spec: CabinetSpec = {
+  kind: "wardrobe",
+  ...CABINET_KINDS.wardrobe.defaults,
+  modules: [{ ...DEFAULT_MODULE, drawers: 2 }, { ...ROD_MODULE }],
+  sheets: { body: { length: 2800, width: 2070 } },
+};
+
+test("шкаф: корпус ЛДСП 16, фасады МДФ 18, ХДФ 3 — три группы, одна заявка", () => {
+  const result = buildWardrobe(spec, 16);
+  assert.deepEqual(result.problems, []);
+  // Как «Весь шкаф в распил»: у каждой детали свой материал.
+  const body = result.parts.filter((part) => !isFacadePart(part));
+  const facades = result.parts.filter(isFacadePart);
+  const backs = result.set!.backs;
+  assert.ok(body.length > 0 && facades.length > 0 && backs.length > 0);
+  const rows = [
+    ...body.map(() => "egger-belyj-16"),
+    ...facades.map(() => "agt-mdf-18"),
+    ...backs.map(() => HDF_PRESET_ID),
+  ];
+  // Основной материал калькулятора — плита корпуса (передаётся
+  // конструктором), её детали сливаются с ним в одну группу.
+  const plan = planMaterialGroups({
+    main: {
+      material: materials[0],
+      sheet: sheets[0],
+      article: presets[0].sku,
+      label: presets[0].label,
+      presetId: presets[0].id,
+    },
+    wanted: rows,
+    presets,
+    materials,
+    sheets,
+    fallbackMaterial: materials[0],
+    fallbackSheet: sheets[0],
+  });
+  assert.equal(plan.groups.length, 3);
+  assert.equal(plan.keyByPreset.get("egger-belyj-16"), MAIN_MATERIAL_GROUP);
+  assert.deepEqual(
+    plan.groups.map((group) => [
+      group.material.thicknessMm,
+      group.sheet.width,
+      group.hdf,
+    ]),
+    [
+      [16, 2800, false],
+      [18, 2800, false],
+      [3, 2800, true],
+    ],
+  );
+});
+
+test("ХДФ из конструктора находит любой ХДФ калькулятора, неизвестная плита — основной материал", () => {
+  const plan = planMaterialGroups({
+    main: {
+      material: materials[0],
+      sheet: sheets[0],
+      article: "ldsp-16",
+      label: "ЛДСП 16 мм",
+      presetId: null,
+    },
+    wanted: [HDF_PRESET_ID, "net-takoj-plity"],
+    presets: [
+      presets[0],
+      {
+        ...presets[2],
+        id: "manual:hdf-3:2440x1220",
+        sheetPresetId: "2800x2070",
+      },
+    ],
+    materials,
+    sheets,
+    fallbackMaterial: materials[0],
+    fallbackSheet: sheets[0],
+  });
+  assert.equal(plan.groups.length, 2);
+  assert.equal(plan.groups[1].hdf, true);
+  assert.equal(plan.keyByPreset.get("net-takoj-plity"), MAIN_MATERIAL_GROUP);
+});
+
+test("заготовка 1984 × 1984: проходит на 2800 × 2070, не проходит на 2750 × 1830", () => {
+  const piece = { length: 1984, width: 1984, grain: "fixed" as const };
+  assert.equal(fitsSheet(piece, { length: 2800, width: 2070 }), true);
+  assert.equal(fitsSheet(piece, { length: 2750, width: 1830 }), false);
+  // Текстура: 2060 поперёк не встаёт вдоль длинной стороны.
+  assert.equal(
+    fitsSheet(
+      { length: 2065, width: 600, grain: "fixed" },
+      { length: 2800, width: 2070 },
+    ),
+    true,
+  );
+  assert.equal(
+    fitsSheet(
+      { length: 600, width: 2065, grain: "fixed" },
+      { length: 2800, width: 2070 },
+    ),
+    false,
+  );
+  assert.equal(
+    fitsSheet(
+      { length: 600, width: 2065, grain: "free" },
+      { length: 2800, width: 2070 },
+    ),
+    true,
+  );
+});
+
+test("диагональный модуль: срез угла — операция, рез и кромка по срезу считаются", () => {
+  const result = buildWardrobe(
+    {
+      ...spec,
+      shape: "cornerRight",
+      cornerType: "diagonal",
+      modules: [
+        { ...DEFAULT_MODULE, width: 800 },
+        { ...DEFAULT_MODULE, width: 1000 },
+      ],
+      sideModules: [{ ...ROD_MODULE, width: 800 }],
+    },
+    16,
+  );
+  const roof = result.parts.find((part) => /М2: крыша/.test(part.title))!;
+  assert.doesNotMatch(roof.title, /срез/);
+  const meters = millingMeters(roof.length, roof.width, roof.milling);
+  assert.ok(Math.abs(meters.chamfer - (Math.SQRT2 * 404) / 1000) < 0.001);
+  assert.equal(meters.chamferEdge, meters.chamfer);
+  assert.match(describeChamfers(roof.milling), /кромка по срезу 571 мм/);
+  // Контур для GibLab: прямая вместо угла.
+  const contour = roundedContour(roof.length, roof.width, roof.milling);
+  assert.ok(
+    contour.some(
+      (item) =>
+        item.type === 1 &&
+        item.x1 === roof.length &&
+        item.y2 === roof.width &&
+        item.x2 === roof.length - 404,
+    ),
+  );
+  // Смета конструктора: кромка по срезу входит в метраж.
+  const plate = { pricePerSqM: 600, sheetWidth: 2800, sheetHeight: 2070 };
+  const withCut = estimateParts([roof], 16, plate, defaultSiteCuttingPrices)!;
+  const plain = estimateParts(
+    [{ ...roof, milling: undefined }],
+    16,
+    plate,
+    defaultSiteCuttingPrices,
+  )!;
+  assert.ok(withCut.edgeMeters - plain.edgeMeters > 0.5);
+  assert.ok(withCut.milling > plain.milling);
+});
+
+test("смета конструктора не добавляет лист за деталь больше листа", () => {
+  const plate = { pricePerSqM: 600, sheetWidth: 2750, sheetHeight: 1830 };
+  const estimate = estimateParts(
+    [
+      {
+        title: "Шкаф: крыша",
+        length: 1984,
+        width: 1984,
+        quantity: 1,
+        edgedSides: [],
+        fixedGrain: true,
+      },
+    ],
+    16,
+    plate,
+    defaultSiteCuttingPrices,
+  )!;
+  assert.equal(estimate.sheets, 0);
+});

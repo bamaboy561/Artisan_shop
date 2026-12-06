@@ -26,12 +26,23 @@ import {
   type DrawerSystemId,
 } from "./hardware-systems";
 import { LED_GROOVE, type PartMilling } from "./part-milling";
+import {
+  FALLBACK_SHEET,
+  fitsSheet,
+  sheetLabel,
+  usableSheet,
+  type SheetSize,
+} from "./sheet-fit";
 
 export type CabinetKind = "wardrobe" | "base" | "wall" | "kupe";
 
 // Наполнение секции шкафа-купе (над ящиками или полкой для обуви).
 export type KupeFill =
-  "shelves" | "rod" | "twoRods" | "rodShelves" | "rodTrousers";
+  | "shelves"
+  | "rod"
+  | "twoRods"
+  | "rodShelves"
+  | "rodTrousers";
 
 export const KUPE_FILLS: Record<KupeFill, string> = {
   shelves: "Полки",
@@ -433,7 +444,12 @@ export type CabinetSpec = {
   diagonal?: { side: "left" | "right" };
   modules?: WardrobeModule[];
   sideModules?: WardrobeModule[];
+  // Листы выбранных плит: корпус и фасады. По ним проверяется, что каждая
+  // деталь помещается в лист за вычетом торцовки.
+  sheets?: CabinetSheets;
 };
+
+export type CabinetSheets = { body?: SheetSize; facade?: SheetSize };
 
 export type DoorStyle = "hinged" | "folding";
 
@@ -900,33 +916,61 @@ export function hingeCount(doorHeight: number) {
 
 const round = (value: number) => Math.round(value * 10) / 10;
 
-// Лист ЛДСП 2750 × 1830 мм. Деталь с текстурой режется длиной вдоль
-// 2750, без текстуры — как поместится.
-export const SHEET_LENGTH = 2750;
-export const SHEET_WIDTH = 1830;
+// Фасады: двери, фасады ящиков и заглушки — из плиты фасадов.
+export const isFacadePart = (part: Pick<CabinetPart, "title">) =>
+  /: (дверь|фасад ящика|заглушка)/.test(part.title);
 
-export function partFitsSheet(
-  part: Pick<CabinetPart, "length" | "width" | "fixedGrain">,
-) {
-  const { length, width } = part;
-  if (part.fixedGrain) return length <= SHEET_LENGTH && width <= SHEET_WIDTH;
+// Лист для детали: фасады — из листа фасадов, остальное — из листа
+// корпуса. Плита неизвестна — лист 2750 × 1830.
+export function partSheet(
+  part: Pick<CabinetPart, "title">,
+  sheets?: CabinetSheets,
+): SheetSize {
   return (
-    (length <= SHEET_LENGTH && width <= SHEET_WIDTH) ||
-    (width <= SHEET_LENGTH && length <= SHEET_WIDTH)
+    (isFacadePart(part) ? (sheets?.facade ?? sheets?.body) : sheets?.body) ??
+    FALLBACK_SHEET
   );
 }
 
-// Ошибка, если хоть одна деталь не помещается в лист: такой заказ
+// Деталь с текстурой режется длиной вдоль листа, без текстуры — как
+// поместится. Размер листа — выбранной плиты за вычетом торцовки.
+export function partFitsSheet(
+  part: Pick<CabinetPart, "length" | "width" | "fixedGrain" | "title">,
+  sheets?: CabinetSheets,
+) {
+  return fitsSheet(
+    {
+      length: part.length,
+      width: part.width,
+      grain: part.fixedGrain ? "fixed" : "free",
+    },
+    partSheet(part, sheets),
+  );
+}
+
+// Ошибка, если хоть одна деталь не помещается в свой лист: такой заказ
 // в распил не уходит.
-export function sheetProblem(parts: CabinetPart[]) {
-  const bad = parts.filter((part) => !partFitsSheet(part));
+export function sheetProblem(parts: CabinetPart[], sheets?: CabinetSheets) {
+  const bad = parts.filter((part) => !partFitsSheet(part, sheets));
   if (bad.length === 0) return null;
-  return `Не помещается в лист ${SHEET_LENGTH} × ${SHEET_WIDTH} мм (текстура вдоль ${SHEET_LENGTH}): ${bad
-    .map(
-      (part) =>
-        `${part.title.replace(/^[^:]*: /, "")} ${Math.round(part.length)} × ${Math.round(part.width)}`,
-    )
-    .join(", ")}. Уменьшите размер или ширину модуля.`;
+  const bySheet = new Map<string, CabinetPart[]>();
+  for (const part of bad) {
+    const sheet = partSheet(part, sheets);
+    const key = `${sheetLabel(sheet)}|${sheetLabel(usableSheet(sheet))}`;
+    bySheet.set(key, [...(bySheet.get(key) ?? []), part]);
+  }
+  return [...bySheet.entries()]
+    .map(([key, items]) => {
+      const [full, usable] = key.split("|");
+      return `Не помещается в лист ${full} (полезно ${usable} после торцовки, текстура вдоль длины): ${items
+        .map(
+          (part) =>
+            `${part.title.replace(/^[^:]*: /, "").replace(/ \(.*\)$/, "")} ${Math.round(part.length)} × ${Math.round(part.width)}`,
+        )
+        .join(", ")}.`;
+    })
+    .concat("Уменьшите размер или выберите плиту с большим листом.")
+    .join(" ");
 }
 
 // Крепёж корпуса: отверстия в боковинах и в торцах крыши и дна под
@@ -1481,7 +1525,7 @@ export function buildCabinet(
     });
   }
 
-  const sheet = sheetProblem(parts);
+  const sheet = sheetProblem(parts, spec.sheets);
   if (sheet) problems.push(sheet);
   const back = spec.noBack
     ? null
@@ -2163,7 +2207,7 @@ function buildKupe(spec: CabinetSpec, t: number): CabinetResult {
     edgedSides: ["top", "right", "bottom", "left"],
     fixedGrain: true,
   });
-  const sheet = sheetProblem(parts);
+  const sheet = sheetProblem(parts, spec.sheets);
   if (sheet) problems.push(sheet);
 
   return {
