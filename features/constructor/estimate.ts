@@ -56,9 +56,9 @@ export function estimateParts(
     plate.sheetHeight - 2 * EDGE_TRIM,
     KERF,
   );
-  // Деталь больше листа — считаем её отдельным листом, чтобы цена не
-  // оказалась ниже настоящей.
-  const sheets = packed.sheets.length + packed.unplacedIds.length;
+  // Деталь больше листа лишним листом в смету не добавляем: такой заказ
+  // конструктор не отправит в распил, пока деталь не уменьшат.
+  const sheets = packed.sheets.length;
   const sheetArea = (plate.sheetWidth * plate.sheetHeight) / 1_000_000;
 
   let edgeMeters = 0;
@@ -75,8 +75,11 @@ export function estimateParts(
       millingCost +=
         (meters.curve * prices.milling +
           meters.bevel * prices.bevel +
-          meters.groove * prices.groove) *
+          meters.groove * prices.groove +
+          meters.chamfer * prices.cornerCut) *
         part.quantity;
+      // Кромка по срезу угла — как обычная кромка.
+      edgeMeters += meters.chamferEdge * part.quantity;
     }
     if (!part.hardware?.length) return { quantity: part.quantity };
     return {

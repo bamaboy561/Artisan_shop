@@ -56,6 +56,10 @@ type CutDetailTableProps = {
   // Присадка детали: подпись «12 отв.» и открытие чертежа.
   drillingLabels?: Record<string, string>;
   onDrilling?: (id: string) => void;
+  // Несколько материалов в заявке: у каждой детали свой выбор материала.
+  materialOptions?: Array<{ value: string; label: string }>;
+  materialValues?: Record<string, string>;
+  onMaterial?: (id: string, value: string) => void;
 };
 
 const ALL_SIDES: EdgeSide[] = ["top", "right", "bottom", "left"];
@@ -208,6 +212,9 @@ export function CutDetailTable({
   onInsertDetails,
   drillingLabels = {},
   onDrilling,
+  materialOptions,
+  materialValues = {},
+  onMaterial,
 }: CutDetailTableProps) {
   const listRef = useRef<HTMLOListElement>(null);
   // Куда поставить курсор, когда новая строка появится на экране.
@@ -410,20 +417,41 @@ export function CutDetailTable({
                 {index + 1}
               </span>
 
-              <input
-                aria-label={`Название детали ${index + 1}`}
-                data-row={row.id}
-                data-col="title"
-                className={fieldClass}
-                value={row.title}
-                onChange={(event) =>
-                  onChange(row.id, { title: event.target.value })
-                }
-                onKeyDown={(event) => handleCellKeyDown(event, index, "title")}
-                enterKeyHint="next"
-                autoComplete="off"
-                placeholder="Деталь"
-              />
+              <div className="grid min-w-0 gap-1">
+                <input
+                  aria-label={`Название детали ${index + 1}`}
+                  data-row={row.id}
+                  data-col="title"
+                  className={fieldClass}
+                  value={row.title}
+                  onChange={(event) =>
+                    onChange(row.id, { title: event.target.value })
+                  }
+                  onKeyDown={(event) =>
+                    handleCellKeyDown(event, index, "title")
+                  }
+                  enterKeyHint="next"
+                  autoComplete="off"
+                  placeholder="Деталь"
+                />
+                {materialOptions && onMaterial ? (
+                  <select
+                    aria-label={`Материал детали ${index + 1}`}
+                    className={cn(
+                      fieldClass,
+                      "h-8 text-[12px] text-[var(--muted)] @min-[780px]:h-7 @min-[780px]:text-[11px]",
+                    )}
+                    value={materialValues[row.id] ?? ""}
+                    onChange={(event) => onMaterial(row.id, event.target.value)}
+                  >
+                    {materialOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+              </div>
 
               {/* Размеры и кромка идут в DOM раньше кнопок, чтобы Tab и
                   Enter шли по ним подряд; на телефоне кнопки остаются в

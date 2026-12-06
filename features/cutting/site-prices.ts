@@ -55,6 +55,16 @@ export const otherWorks = [
     group: "material",
     fallback: 60,
   },
+  // Срез угла по прямой (крыша, дно и полки диагонального модуля шкафа):
+  // метры реза. Кромка по срезу считается как обычная кромка.
+  {
+    key: "cornerCutMeters",
+    price: "cornerCut",
+    label: "Срез угла (прямой рез под углом)",
+    unit: "m",
+    group: "material",
+    fallback: 200,
+  },
   {
     key: "hdfGrooveMeters",
     price: "hdfGroove",

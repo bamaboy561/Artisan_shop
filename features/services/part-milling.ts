@@ -23,7 +23,33 @@ export type PartMilling = {
   // Скос торца, градусы; 0 — без скоса.
   bevels: Record<PartSide, number>;
   grooves?: PartGroove[];
+  // Срез угла по прямой (диагональный модуль шкафа): катет leg по обеим
+  // сторонам угла, edge — кромка по срезу.
+  chamfers?: PartChamfer[];
 };
+
+export type PartChamfer = { corner: PartCorner; leg: number; edge: boolean };
+
+// Срез, который можно сделать: катет больше нуля и меньше сторон детали.
+export function validChamfers(
+  milling: PartMilling | undefined,
+  length = Infinity,
+  width = Infinity,
+) {
+  return (milling?.chamfers ?? []).filter(
+    (item) =>
+      CORNERS.includes(item.corner) &&
+      Number.isFinite(item.leg) &&
+      item.leg > 0 &&
+      item.leg < length &&
+      item.leg < width,
+  );
+}
+
+// Длина среза угла, мм: гипотенуза по катетам.
+export function chamferLength(chamfer: Pick<PartChamfer, "leg">) {
+  return Math.SQRT2 * chamfer.leg;
+}
 
 // Паз под LED-профиль 10 × 10 мм.
 export const LED_GROOVE = { width: 10, depth: 10 };
@@ -56,7 +82,8 @@ export function hasMilling(milling: PartMilling | undefined) {
     milling &&
     (Object.values(milling.corners).some((radius) => radius > 0) ||
       Object.values(milling.bevels).some((angle) => angle > 0) ||
-      (milling.grooves?.length ?? 0) > 0),
+      (milling.grooves?.length ?? 0) > 0 ||
+      (milling.chamfers?.length ?? 0) > 0),
   );
 }
 
@@ -110,6 +137,19 @@ export function sanitizeMilling(value: unknown): PartMilling | undefined {
       })
     : [];
   if (grooves.length > 0) milling.grooves = grooves;
+  const rawChamfers = (value as { chamfers?: unknown }).chamfers;
+  const chamfers = Array.isArray(rawChamfers)
+    ? rawChamfers.slice(0, 4).flatMap((item): PartChamfer[] => {
+        if (!item || typeof item !== "object") return [];
+        const raw = item as Record<string, unknown>;
+        const corner = raw.corner as PartCorner;
+        if (!CORNERS.includes(corner)) return [];
+        const leg = Math.min(number(raw.leg), 5000);
+        if (!(leg > 0)) return [];
+        return [{ corner, leg, edge: raw.edge === true }];
+      })
+    : [];
+  if (chamfers.length > 0) milling.chamfers = chamfers;
   return hasMilling(milling) ? milling : undefined;
 }
 
@@ -142,6 +182,12 @@ export function rotateMilling(milling: PartMilling): PartMilling {
       side: ROTATED_SIDE[groove.side],
     }));
   }
+  if (milling.chamfers?.length) {
+    rotated.chamfers = milling.chamfers.map((chamfer) => ({
+      ...chamfer,
+      corner: ROTATED_CORNER[chamfer.corner],
+    }));
+  }
   return rotated;
 }
 
@@ -152,8 +198,17 @@ export function roundedContour(
   width: number,
   milling: PartMilling | undefined,
 ): GibLabContourElement[] {
+  // Срез угла — прямая между точками на сторонах; скругление на том же
+  // углу не делается.
+  const chamferLeg = new Map(
+    validChamfers(milling, length, width).map((item) => [
+      item.corner,
+      item.leg,
+    ]),
+  );
   const r = (corner: PartCorner) =>
-    cornerRadius(milling, corner, length, width);
+    chamferLeg.get(corner) ?? cornerRadius(milling, corner, length, width);
+  const isChamfer = (corner: PartCorner) => chamferLeg.has(corner);
   const bl = r("bottomLeft");
   const br = r("bottomRight");
   const tr = r("topRight");
@@ -174,14 +229,25 @@ export function roundedContour(
   ) => elements.push({ type: 2, cx, cy, x1, y1, x2, y2, flag: 1 });
 
   line(bl, 0, length - br, 0);
-  if (br > 0) arc(length - br, br, length - br, 0, length, br);
+  if (br > 0) {
+    if (isChamfer("bottomRight")) line(length - br, 0, length, br);
+    else arc(length - br, br, length - br, 0, length, br);
+  }
   line(length, br, length, width - tr);
-  if (tr > 0)
-    arc(length - tr, width - tr, length, width - tr, length - tr, width);
+  if (tr > 0) {
+    if (isChamfer("topRight")) line(length, width - tr, length - tr, width);
+    else arc(length - tr, width - tr, length, width - tr, length - tr, width);
+  }
   line(length - tr, width, tl, width);
-  if (tl > 0) arc(tl, width - tl, tl, width, 0, width - tl);
+  if (tl > 0) {
+    if (isChamfer("topLeft")) line(tl, width, 0, width - tl);
+    else arc(tl, width - tl, tl, width, 0, width - tl);
+  }
   line(0, width - tl, 0, bl);
-  if (bl > 0) arc(bl, bl, 0, bl, bl, 0);
+  if (bl > 0) {
+    if (isChamfer("bottomLeft")) line(0, bl, bl, 0);
+    else arc(bl, bl, 0, bl, bl, 0);
+  }
 
   return elements;
 }
@@ -209,7 +275,10 @@ export function contourMillingProgram(
   milling: PartMilling | undefined,
 ) {
   if (
-    !CORNERS.some((corner) => cornerRadius(milling, corner, length, width) > 0)
+    !CORNERS.some(
+      (corner) => cornerRadius(milling, corner, length, width) > 0,
+    ) &&
+    validChamfers(milling, length, width).length === 0
   ) {
     return null;
   }
@@ -349,10 +418,19 @@ export function millingMeters(
   milling: PartMilling | undefined,
 ) {
   if (!milling || !(length > 0 && width > 0))
-    return { curve: 0, bevel: 0, groove: 0 };
+    return { curve: 0, bevel: 0, groove: 0, chamfer: 0, chamferEdge: 0 };
+  const chamfers = validChamfers(milling, length, width);
+  const chamferCorners = new Set(chamfers.map((item) => item.corner));
   const curve = CORNERS.reduce(
     (sum, corner) =>
-      sum + (Math.PI * cornerRadius(milling, corner, length, width)) / 2,
+      chamferCorners.has(corner)
+        ? sum
+        : sum + (Math.PI * cornerRadius(milling, corner, length, width)) / 2,
+    0,
+  );
+  const chamfer = chamfers.reduce((sum, item) => sum + chamferLength(item), 0);
+  const chamferEdge = chamfers.reduce(
+    (sum, item) => (item.edge ? sum + chamferLength(item) : sum),
     0,
   );
   const bevel = (Object.keys(milling.bevels) as PartSide[]).reduce(
@@ -367,12 +445,37 @@ export function millingMeters(
       sum + (item.side === "top" || item.side === "bottom" ? length : width),
     0,
   );
-  return { curve: curve / 1000, bevel: bevel / 1000, groove: groove / 1000 };
+  return {
+    curve: curve / 1000,
+    bevel: bevel / 1000,
+    groove: groove / 1000,
+    chamfer: chamfer / 1000,
+    chamferEdge: chamferEdge / 1000,
+  };
 }
 
+// Срезы углов для цеха: «срез угла 1592×1592 мм правый верхний, кромка
+// по срезу 2251 мм».
+export function describeChamfers(milling: PartMilling | undefined) {
+  return validChamfers(milling)
+    .map(
+      (item) =>
+        `срез угла ${Math.round(item.leg)}×${Math.round(item.leg)} мм ${CORNER_LABELS[item.corner].toLowerCase()}${item.edge ? `, кромка по срезу ${Math.round(chamferLength(item))} мм` : ""}`,
+    )
+    .join("; ");
+}
+
+// Обработка, которая не идёт программой станка (скосы торцов), и пазы со
+// скруглениями для справки. Срезы углов идут программой контура и
+// описываются отдельно: describeChamfers.
 export function describeMilling(milling: PartMilling | undefined) {
   if (!milling) return "";
-  const corners = CORNERS.filter((corner) => milling.corners[corner] > 0).map(
+  const chamferCorners = new Set(
+    validChamfers(milling).map((item) => item.corner),
+  );
+  const corners = CORNERS.filter(
+    (corner) => milling.corners[corner] > 0 && !chamferCorners.has(corner),
+  ).map(
     (corner) =>
       `R${milling.corners[corner]} ${CORNER_LABELS[corner].toLowerCase()}`,
   );
