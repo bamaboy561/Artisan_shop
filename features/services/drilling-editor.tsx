@@ -53,14 +53,11 @@ import {
   hingeCountHint,
   hingeSummary,
   roleWarnings,
+  isDrillingError,
   type DrillingWarning,
 } from "./drilling-insights";
 import { CONNECTOR_MODELS, connectorModel } from "./connector-models";
-import {
-  HINGE_MODELS,
-  HINGE_MOUNT_LABELS,
-  hingeModel,
-} from "./hinge-models";
+import { HINGE_MODELS, HINGE_MOUNT_LABELS, hingeModel } from "./hinge-models";
 import {
   PART_ROLES,
   PART_ROLE_HINTS,
@@ -130,9 +127,7 @@ function HingeModelPicker({
       </label>
       {model ? (
         <>
-          <p className="leading-5 text-[var(--muted)]">
-            {hingeSummary(item)}
-          </p>
+          <p className="leading-5 text-[var(--muted)]">{hingeSummary(item)}</p>
           <label className="flex items-center gap-1.5">
             <input
               type="checkbox"
@@ -231,8 +226,8 @@ function LinkPlates({
         ))}
       </div>
       <p className="leading-5 text-[var(--muted)]">
-        Планки встанут на передний край, на тех же местах, что петли. Если
-        дверь ниже или выше боковины — поправьте «от угла» на боковине.
+        Планки встанут на передний край, на тех же местах, что петли. Если дверь
+        ниже или выше боковины — поправьте «от угла» на боковине.
       </p>
       <div className="flex gap-2">
         <button
@@ -1069,6 +1064,33 @@ export type DrillingCopyTarget = {
   role?: PartRole;
 };
 
+// Три уровня проверки: ошибка — так сверлить нельзя, «проверьте» — можно,
+// но лучше посмотреть, совет — подсказка по типовой сборке.
+const WARNING_ORDER = { error: 0, check: 1, hint: 2 } as const;
+const WARNING_LOOK = {
+  error: {
+    icon: "⛔",
+    label: "Ошибка.",
+    box: "bg-[#fef3f2] text-[#912018]",
+    ghost: "border-[#f3c7c1] text-[#912018] hover:bg-white",
+    button: "bg-[#b42318] hover:bg-[#912018]",
+  },
+  check: {
+    icon: "⚠",
+    label: "Проверьте.",
+    box: "bg-[#fef3c7] text-[#7c3a06]",
+    ghost: "border-[#f2d49a] text-[#7c3a06] hover:bg-white",
+    button: "bg-[#7c3a06] hover:bg-[#5c2b05]",
+  },
+  hint: {
+    icon: "💡",
+    label: "Совет.",
+    box: "bg-[var(--surface)] text-[var(--foreground)]",
+    ghost: "border-[color:var(--line)] text-[var(--foreground)]",
+    button: "bg-[var(--foreground)] hover:opacity-90",
+  },
+} as const;
+
 export function DrillingEditor({
   title,
   length,
@@ -1283,10 +1305,20 @@ export function DrillingEditor({
     for (const warning of [...list, ...hints]) {
       map.set(warning.itemId, [...(map.get(warning.itemId) ?? []), warning]);
     }
-    // Ошибки в размерах; подсказки «не та деталь» сюда не входят.
-    map.errors = list.length;
+    // Только то, что сверлить нельзя; «проверить» и советы сюда не входят.
+    map.errors = list.filter(isDrillingError).length;
     return map;
   }, [byItem, length, role, thickness, value, width]);
+  // «Показать на чертеже»: выбираем фурнитуру и мигаем её отверстиями.
+  const [flash, setFlash] = useState<{ id: string; key: number } | null>(null);
+  const showOnDrawing = (id: string) => {
+    setSelected(id);
+    setFlash((current) => ({ id, key: (current?.key ?? 0) + 1 }));
+    drawingPanel.current?.scrollIntoView({
+      block: "nearest",
+      behavior: "smooth",
+    });
+  };
   // «Исправить»: открываем фурнитуру и ставим курсор в поле с ошибкой.
   const fixWarning = (id: string, field: DrillingWarning["field"]) => {
     setSelected(id);
@@ -1577,6 +1609,7 @@ export function DrillingEditor({
                     markDragHintSeen();
                   }}
                   dragHint={!dragHintSeen}
+                  flash={flash}
                   side={side}
                   onSide={setSide}
                   milling={milling}
@@ -1808,8 +1841,16 @@ export function DrillingEditor({
                           <span className="ml-1.5 font-normal text-[var(--muted)]">
                             {count} отв.
                           </span>
-                          {itemWarnings.length > 0 ? (
+                          {itemWarnings.some(isDrillingError) ? (
+                            <span className="ml-1.5 text-[#b42318]">⚠</span>
+                          ) : itemWarnings.some(
+                              (warning) => warning.level === "check",
+                            ) ? (
                             <span className="ml-1.5 text-[#b45309]">⚠</span>
+                          ) : itemWarnings.length > 0 ? (
+                            <span className="ml-1.5 text-[var(--muted)]">
+                              💡
+                            </span>
                           ) : null}
                         </span>
                         <span className="block text-[12px] leading-5 text-[var(--muted)]">
@@ -1824,25 +1865,62 @@ export function DrillingEditor({
                         )}
                       />
                     </button>
-                    {itemWarnings.map((warning) => (
-                      <div
-                        key={warning.text}
-                        role="alert"
-                        className="mx-3 mb-2 flex items-start gap-1.5 rounded-lg bg-[#fef3c7] px-2.5 py-1.5 text-[12px] leading-5 text-[#7c3a06]"
-                      >
-                        <span aria-hidden>⚠</span>
-                        <span className="min-w-0 flex-1">{warning.text}</span>
-                        {warning.field ? (
-                          <button
-                            type="button"
-                            onClick={() => fixWarning(item.id, warning.field)}
-                            className="shrink-0 rounded-md bg-[#7c3a06] px-2 py-0.5 text-[12px] font-semibold text-white hover:bg-[#5c2b05]"
+                    {[...itemWarnings]
+                      .sort(
+                        (a, b) =>
+                          WARNING_ORDER[a.level ?? "error"] -
+                          WARNING_ORDER[b.level ?? "error"],
+                      )
+                      .map((warning) => {
+                        const level = warning.level ?? "error";
+                        const look = WARNING_LOOK[level];
+                        return (
+                          <div
+                            key={warning.text}
+                            role={level === "hint" ? "note" : "alert"}
+                            className={cn(
+                              "mx-3 mb-2 grid gap-1 rounded-lg px-2.5 py-1.5 text-[12px] leading-5",
+                              look.box,
+                            )}
                           >
-                            Исправить
-                          </button>
-                        ) : null}
-                      </div>
-                    ))}
+                            <span className="flex items-start gap-1.5">
+                              <span aria-hidden>{look.icon}</span>
+                              <span className="min-w-0 flex-1">
+                                <b className="font-semibold">{look.label}</b>{" "}
+                                {warning.text}
+                              </span>
+                            </span>
+                            <span className="flex flex-wrap justify-end gap-1.5">
+                              {level !== "hint" ? (
+                                <button
+                                  type="button"
+                                  onClick={() => showOnDrawing(item.id)}
+                                  className={cn(
+                                    "rounded-md border px-2 py-0.5 text-[12px] font-semibold",
+                                    look.ghost,
+                                  )}
+                                >
+                                  Показать на чертеже
+                                </button>
+                              ) : null}
+                              {warning.field ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    fixWarning(item.id, warning.field)
+                                  }
+                                  className={cn(
+                                    "rounded-md px-2 py-0.5 text-[12px] font-semibold text-white",
+                                    look.button,
+                                  )}
+                                >
+                                  Исправить
+                                </button>
+                              ) : null}
+                            </span>
+                          </div>
+                        );
+                      })}
                     {/* Поля — только у раскрытой: плавно, без прыжков. */}
                     <div
                       className={cn(
@@ -1888,8 +1966,8 @@ export function DrillingEditor({
                           </div>
                           {item.kind === "hingePlate" && item.linkedFrom ? (
                             <p className="rounded-lg bg-[#e8f3ec] px-2.5 py-1.5 text-[12px] leading-5 text-[#1f5a37]">
-                              Планки связаны с петлями двери: меняете петли
-                              на двери — планки здесь встают так же.
+                              Планки связаны с петлями двери: меняете петли на
+                              двери — планки здесь встают так же.
                             </p>
                           ) : null}
                           {item.kind === "hinge" ? (
@@ -1915,7 +1993,8 @@ export function DrillingEditor({
                               item={item}
                               onChange={(patch) => update(item.id, patch)}
                             />
-                          ) : item.kind === "handle" || item.kind === "slide" ? (
+                          ) : item.kind === "handle" ||
+                            item.kind === "slide" ? (
                             <QuickSizes
                               label={
                                 item.kind === "handle"
@@ -1928,9 +2007,7 @@ export function DrillingEditor({
                                   : SLIDE_LENGTHS
                               }
                               current={item.spacing}
-                              onPick={(spacing) =>
-                                update(item.id, { spacing })
-                              }
+                              onPick={(spacing) => update(item.id, { spacing })}
                               note={
                                 item.kind === "slide"
                                   ? "Nuomi YOUTH и MEHR, SMART, SO-CLASS, Push open — из каталога. Точные места крепежа проверит технолог."
@@ -2005,7 +2082,10 @@ export function DrillingEditor({
                                         index === 0 ||
                                         hingeModel(item.model),
                                     )
-                                    .map((hole, index) => `Ø${String(hole.diameter).replace(".", ",")} ${depthText(item, index, hole.depth)}`)
+                                    .map(
+                                      (hole, index) =>
+                                        `Ø${String(hole.diameter).replace(".", ",")} ${depthText(item, index, hole.depth)}`,
+                                    )
                                     .join(" и ")} · изменить`}
                             </button>
                             <label className="flex items-center gap-1.5">
@@ -2065,51 +2145,52 @@ export function DrillingEditor({
                                 item.kind === "hinge" &&
                                 index > 0 &&
                                 !hingeModel(item.model) ? null : (
-                                <div
-                                  key={index}
-                                  className="grid grid-cols-[minmax(0,1fr)_72px_72px] items-end gap-1.5"
-                                >
-                                  <span className="pb-2 text-[12px] leading-tight font-medium">
-                                    {definition.holeLabels[index]}
-                                  </span>
-                                  <NumberField
-                                    label="Ø, мм"
-                                    value={hole.diameter}
-                                    onChange={(next) =>
-                                      update(item.id, {
-                                        holes: item.holes.map(
-                                          (spec, specIndex) =>
-                                            specIndex === index
-                                              ? { ...spec, diameter: next }
-                                              : spec,
-                                        ),
-                                      })
-                                    }
-                                  />
-                                  <NumberField
-                                    field="depth"
-                                    invalid={itemWarnings.some(
-                                      (warning) => warning.field === "depth",
-                                    )}
-                                    label={
-                                      isEdgeHole(item, index)
-                                        ? "Глубина, мм"
-                                        : "Глубина, 0 — насквозь"
-                                    }
-                                    value={hole.depth}
-                                    onChange={(next) =>
-                                      update(item.id, {
-                                        holes: item.holes.map(
-                                          (spec, specIndex) =>
-                                            specIndex === index
-                                              ? { ...spec, depth: next }
-                                              : spec,
-                                        ),
-                                      })
-                                    }
-                                  />
-                                </div>
-                              ))
+                                  <div
+                                    key={index}
+                                    className="grid grid-cols-[minmax(0,1fr)_72px_72px] items-end gap-1.5"
+                                  >
+                                    <span className="pb-2 text-[12px] leading-tight font-medium">
+                                      {definition.holeLabels[index]}
+                                    </span>
+                                    <NumberField
+                                      label="Ø, мм"
+                                      value={hole.diameter}
+                                      onChange={(next) =>
+                                        update(item.id, {
+                                          holes: item.holes.map(
+                                            (spec, specIndex) =>
+                                              specIndex === index
+                                                ? { ...spec, diameter: next }
+                                                : spec,
+                                          ),
+                                        })
+                                      }
+                                    />
+                                    <NumberField
+                                      field="depth"
+                                      invalid={itemWarnings.some(
+                                        (warning) => warning.field === "depth",
+                                      )}
+                                      label={
+                                        isEdgeHole(item, index)
+                                          ? "Глубина, мм"
+                                          : "Глубина, 0 — насквозь"
+                                      }
+                                      value={hole.depth}
+                                      onChange={(next) =>
+                                        update(item.id, {
+                                          holes: item.holes.map(
+                                            (spec, specIndex) =>
+                                              specIndex === index
+                                                ? { ...spec, depth: next }
+                                                : spec,
+                                          ),
+                                        })
+                                      }
+                                    />
+                                  </div>
+                                ),
+                              )
                             : null}
                         </div>
                       </div>

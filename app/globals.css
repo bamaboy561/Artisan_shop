@@ -373,6 +373,10 @@ button {
   animation: drill-pulse 1.4s ease-out infinite;
 }
 
+.drill-flash {
+  animation: drill-pulse 0.9s ease-out 4 both;
+}
+
 @keyframes drill-pulse {
   from {
     opacity: 0.9;

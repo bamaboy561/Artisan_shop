@@ -122,7 +122,16 @@ export type DrillingWarning = {
   text: string;
   /** Какое поле поправить: на него ведёт кнопка «Исправить». */
   field?: "count" | "offset" | "indent" | "depth";
+  /**
+   * Насколько серьёзно: «error» — так сверлить нельзя (по умолчанию),
+   * «check» — можно, но стоит проверить, «hint» — совет.
+   */
+  level?: "error" | "check" | "hint";
 };
+
+/** Ошибка, из-за которой деталь нельзя отдавать в станок. */
+export const isDrillingError = (warning: DrillingWarning) =>
+  (warning.level ?? "error") === "error";
 
 // Группы отверстий фурнитуры: какая сверлится в пласть, какая в торец.
 function holeGroups(item: HardwareItem) {
@@ -209,6 +218,7 @@ export function drillingWarnings(
         warnings.push({
           itemId: item.id,
           field: "depth",
+          level: "check",
           text: `Глубина ${fmt(spec.depth)} мм при плите ${fmt(thickness)} мм — с обратной стороны остаётся меньше 2 мм, может продавить.`,
         });
       } else if (edge && (thickness - spec.diameter) / 2 < 1) {
@@ -236,6 +246,7 @@ export function drillingWarnings(
     if (nearEdge !== null) {
       warnings.push({
         itemId: item.id,
+        level: "check",
         text: `Отверстие почти у самого края (стенка ${fmt(Math.max(0, nearEdge))} мм) — плита может сколоться. Увеличьте «от края до центра».`,
       });
     }
@@ -294,6 +305,7 @@ export function roleWarnings(
     if (known && item.kind === "hingePlate" && role !== "side") {
       warnings.push({
         itemId: item.id,
+        level: "hint",
         text: facade
           ? "Планку петли ставят на боковину шкафа, напротив петли. На двери сверлят чашку петли Ø35."
           : "Планку петли обычно ставят на боковину, напротив петли двери.",
@@ -301,6 +313,7 @@ export function roleWarnings(
     } else if (known && item.kind === "hinge" && !facade) {
       warnings.push({
         itemId: item.id,
+        level: "hint",
         text: "Чашку петли Ø35 сверлят в двери. На боковину ставят «Планку петли».",
       });
     } else if (item.kind === "hinge" && hingeModel(item.model)) {
@@ -310,6 +323,7 @@ export function roleWarnings(
         warnings.push({
           itemId: item.id,
           field: "indent",
+          level: "check",
           text: `У ${model.name} край чашки ставят в ${fmt(model.c[0])}–${fmt(model.c[1])} мм от края фасада, сейчас ${fmt(Math.max(0, c))} мм. От края до центра — ${fmt(model.c[0] + 17.5)}–${fmt(model.c[1] + 17.5)} мм.`,
         });
       }
@@ -321,12 +335,14 @@ export function roleWarnings(
       ) {
         warnings.push({
           itemId: item.id,
+          level: "check",
           text: `${model.name} рассчитан на плиту ${fmt(model.thickness[0])}–${fmt(model.thickness[1])} мм, а деталь ${fmt(thickness)} мм.`,
         });
       }
     } else if (known && item.kind === "shelfPins" && facade) {
       warnings.push({
         itemId: item.id,
+        level: "hint",
         text: "Полкодержатели ставят на боковины или перегородки, не на фасад.",
       });
     }
@@ -347,6 +363,7 @@ export function hingeCountHint(
   return {
     itemId: item.id,
     field: "count",
+    level: "hint",
     text: `Для двери высотой ${fmt(height)} мм обычно ставят ${need} ${plural(need, "петлю", "петли", "петель")}, сейчас ${Math.round(item.count)}.`,
   };
 }

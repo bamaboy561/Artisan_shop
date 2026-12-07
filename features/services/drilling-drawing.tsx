@@ -184,6 +184,7 @@ export function PartDrawing({
   role,
   focusField,
   dragHint = false,
+  flash = null,
   edgedSides = [],
   grain = false,
   className,
@@ -205,6 +206,8 @@ export function PartDrawing({
   focusField?: HardwareField | null;
   /** Первый раз: пульсирующее кольцо и «потяните» у выбранного отверстия. */
   dragHint?: boolean;
+  /** «Показать на чертеже»: кольца вокруг отверстий этой фурнитуры. */
+  flash?: { id: string; key: number } | null;
   /** Края с кромкой. */
   edgedSides?: PartSide[];
   /** Текстура вдоль длины. */
@@ -1147,6 +1150,31 @@ export function PartDrawing({
         }),
       )}
 
+      {flash
+        ? groups
+            .filter((group) => group.item.id === flash.id)
+            .flatMap((group) => [...group.holes, ...(group.outside ?? [])])
+            .map((hole, index) => {
+              const [hx, hy] =
+                hole.kind === "face"
+                  ? [hole.x, flip(hole.y)]
+                  : edgeAt(hole.side, hole.position);
+              return (
+                <circle
+                  key={`flash-${flash.key}-${index}`}
+                  cx={hx}
+                  cy={hy}
+                  r={Math.max(hole.diameter / 2, px(10))}
+                  fill="none"
+                  stroke={ERROR}
+                  strokeWidth={px(2.5)}
+                  pointerEvents="none"
+                  className="drill-flash"
+                  style={{ transformOrigin: `${hx}px ${hy}px` }}
+                />
+              );
+            })
+        : null}
       {dragHint && !dragging && !hover && selected && selected.item.kind !== "bazis"
         ? (() => {
             const hole = selected.holes[0];

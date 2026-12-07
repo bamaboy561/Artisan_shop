@@ -52,7 +52,7 @@ import {
 import { optimizeCutting } from "@/features/services/cut-optimizer";
 import type { DetailGroup } from "@/features/services/cut-list-import";
 import { DrillingEditor } from "@/features/services/drilling-editor";
-import { drillingWarnings } from "@/features/services/drilling-insights";
+import { drillingWarnings, isDrillingError } from "@/features/services/drilling-insights";
 import { connectorModel } from "@/features/services/connector-models";
 import {
   hingeModel,
@@ -145,6 +145,49 @@ type DetailRow = {
   // с шага «Материал».
   presetId?: string;
 };
+
+// Состояние присадки строк: ошибка в фурнитуре (с текстами для заявки)
+// или «не нужна» — полка без отверстий.
+function drillingStateOf(details: DetailRow[], materialThickness: number) {
+  const status: Record<string, "error" | "none"> = {};
+  const problemsById: Record<string, string[]> = {};
+  for (const row of details) {
+    const length = parsePositive(row.width);
+    const width = parsePositive(row.height);
+    const items = row.hardware ?? [];
+    if (items.length === 0) {
+      if (row.partRole === "shelf" && !hasMilling(row.milling)) {
+        status[row.id] = "none";
+      }
+      continue;
+    }
+    if (!(length > 0 && width > 0)) continue;
+    const problems = drillingWarnings(
+      items,
+      (id) =>
+        hardwareHoles(
+          items.filter((item) => item.id === id),
+          length,
+          width,
+          materialThickness,
+        ),
+      length,
+      width,
+      (item) => HARDWARE[item.kind].label,
+      materialThickness,
+    ).filter(isDrillingError);
+    if (problems.length > 0) {
+      status[row.id] = "error";
+      problemsById[row.id] = problems.map((problem) => {
+        const item = items.find((entry) => entry.id === problem.itemId);
+        return item
+          ? `${HARDWARE[item.kind].label}: ${problem.text}`
+          : problem.text;
+      });
+    }
+  }
+  return { drillingStatus: status, drillingProblems: problemsById };
+}
 
 type CalculatedDetailRow = Omit<DetailRow, "width" | "height" | "quantity"> & {
   // Группа раскроя: основной материал или свой материал детали.
@@ -2662,6 +2705,15 @@ export function CutCalculator({
     });
   }, [calculation.rows, cutGroups, multiMaterial]);
 
+  // Состояние присадки строки: ошибка в фурнитуре или «не нужна» (полка
+  // без отверстий). Иначе кнопка показывает отверстия или «+ Присадка».
+  // Тексты ошибок идут в заявку, чтобы менеджер увидел их сразу.
+  const materialThickness = material.thicknessMm ?? 16;
+  const { drillingStatus, drillingProblems } = useMemo(
+    () => drillingStateOf(details, materialThickness),
+    [details, materialThickness],
+  );
+
   const exportableRows = useMemo(
     () =>
       calculation.rows.filter(
@@ -2807,7 +2859,7 @@ export function CutCalculator({
                   )
                   .concat(describeMilling(row.milling) || [])
                   .concat(describeChamfers(row.milling) || [])
-                  .join("; ")}`,
+                  .join("; ")}${drillingProblems[row.id]?.length ? `. ⚠ ОШИБКА В ПРИСАДКЕ: ${drillingProblems[row.id].join(" ")}` : ""}`,
             ),
         ),
       }),
@@ -2847,6 +2899,7 @@ export function CutCalculator({
       },
     };
   }, [
+    drillingProblems,
     activePreset,
     calculation,
     cutGroups,
@@ -2872,7 +2925,7 @@ export function CutCalculator({
   ]);
 
   const exportToGibLab = () => {
-    if (exportableRows.length === 0) {
+    if (exportableRows.length === 0 || drillingErrorCount > 0) {
       return;
     }
 
@@ -3341,39 +3394,20 @@ export function CutCalculator({
     }),
   );
 
-  // Состояние присадки строки: ошибка в фурнитуре или «не нужна» (полка
-  // без отверстий). Иначе кнопка показывает отверстия или «+ Присадка».
-  const drillingStatus: Record<string, "error" | "none"> = {};
-  for (const row of details) {
-    const length = parsePositive(row.width);
-    const width = parsePositive(row.height);
-    const items = row.hardware ?? [];
-    if (items.length === 0) {
-      if (row.partRole === "shelf" && !hasMilling(row.milling)) {
-        drillingStatus[row.id] = "none";
-      }
-      continue;
-    }
-    if (!(length > 0 && width > 0)) continue;
-    const thickness = material.thicknessMm ?? 16;
-    const problems = [
-      ...drillingWarnings(
-        items,
-        (id) =>
-          hardwareHoles(
-            items.filter((item) => item.id === id),
-            length,
-            width,
-            thickness,
-          ),
-        length,
-        width,
-        () => "",
-        thickness,
-      ),
-    ];
-    if (problems.length > 0) drillingStatus[row.id] = "error";
-  }
+  // Счётчик присадки по проекту: сколько деталей настроено и где ошибки.
+  const sizedRows = details.filter(
+    (row) => parsePositive(row.width) > 0 && parsePositive(row.height) > 0,
+  );
+  const drillingDoneCount = sizedRows.filter(
+    (row) =>
+      (row.hardware?.length ?? 0) > 0 ||
+      hasMilling(row.milling) ||
+      drillingStatus[row.id] === "none",
+  ).length;
+  const drillingErrorRows = sizedRows.filter(
+    (row) => drillingStatus[row.id] === "error",
+  );
+  const drillingErrorCount = drillingErrorRows.length;
 
   const duplicateRow = (id: string) => {
     setDetails((current) => {
@@ -4272,6 +4306,44 @@ export function CutCalculator({
               }
             />
 
+            {drillingDoneCount > 0 || drillingErrorCount > 0 ? (
+              <div
+                className={`mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-3 py-2 text-[13px] ${
+                  drillingErrorCount > 0
+                    ? "border-[#f3c7c1] bg-[#fef3f2] text-[#b42318]"
+                    : "border-[color:var(--line)] bg-[var(--surface)] text-[var(--muted)]"
+                }`}
+              >
+                <span>
+                  Присадка: настроено{" "}
+                  <b className="text-[var(--foreground)]">
+                    {drillingDoneCount} из {sizedRows.length}
+                  </b>{" "}
+                  {sizedRows.length === 1 ? "детали" : "деталей"}
+                  {drillingErrorCount > 0
+                    ? `, с ошибками — ${drillingErrorCount}`
+                    : ""}
+                  .
+                </span>
+                {drillingErrorRows.slice(0, 4).map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={() => setDrillingRowId(row.id)}
+                    className="font-semibold underline underline-offset-2"
+                  >
+                    Исправить: {row.title.trim() || `деталь ${details.indexOf(row) + 1}`}
+                  </button>
+                ))}
+                {drillingErrorCount > 0 ? (
+                  <span className="basis-full text-[12px]">
+                    Пока есть ошибки, файл для GibLab не скачивается. Заявку
+                    отправить можно — технолог проверит и позвонит.
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+
             {clearedSnapshot ? (
               <div
                 role="status"
@@ -4476,12 +4548,16 @@ export function CutCalculator({
                   type="button"
                   onClick={exportToGibLab}
                   disabled={
-                    exportableRows.length === 0 || lockedRowIds.size > 0
+                    exportableRows.length === 0 ||
+                    lockedRowIds.size > 0 ||
+                    drillingErrorCount > 0
                   }
                   title={
                     lockedRowIds.size > 0
                       ? "Файл с мебелью из конструктора получит менеджер вместе с заявкой"
-                      : undefined
+                      : drillingErrorCount > 0
+                        ? "Сначала исправьте ошибки в присадке"
+                        : undefined
                   }
                   className="inline-flex items-center gap-1.5 border-b border-[color:var(--line-strong)] pb-0.5 font-medium text-[var(--foreground)] transition-colors hover:border-[color:var(--foreground)] disabled:border-transparent disabled:text-[var(--muted)]"
                 >
