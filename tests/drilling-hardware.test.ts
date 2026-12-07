@@ -85,7 +85,17 @@ test("draft data is checked before use", () => {
     { kind: "hinge", side: "left", count: "x" },
   ])!;
   assert.equal(item.count, 2);
-  assert.deepEqual(item.holes, [{ diameter: 35, depth: 13 }]);
+  // Второе — кернения под крепёж; без модели петли они не сверлятся.
+  assert.deepEqual(item.holes, [
+    { diameter: 35, depth: 13 },
+    { diameter: 3, depth: 5 },
+  ]);
+  assert.equal(item.model, undefined);
+  const [withModel] = sanitizeHardware([
+    { kind: "hinge", side: "left", model: "sensys-8645-overlay" },
+    { kind: "hinge", side: "left", model: "nope" },
+  ])!;
+  assert.equal(withModel.model, "sensys-8645-overlay");
   assert.equal(sanitizeHardware([{ kind: "evil", side: "left" }]), undefined);
 });
 

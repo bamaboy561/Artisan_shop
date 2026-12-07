@@ -54,6 +54,10 @@ import type { DetailGroup } from "@/features/services/cut-list-import";
 import { DrillingEditor } from "@/features/services/drilling-editor";
 import { drillingWarnings } from "@/features/services/drilling-insights";
 import {
+  hingeModel,
+  hingeModelLabel,
+} from "@/features/services/hinge-models";
+import {
   PART_ROLE_LABELS,
   isPartRole,
   type PartRole,
@@ -2796,7 +2800,7 @@ export function CutCalculator({
                 ]
                   .map(
                     (item) =>
-                      `${HARDWARE[item.kind].label} ×${item.kind === "handle" ? 1 : item.count} (${SIDE_LABELS[item.side]}${item.mirror ? " и напротив" : ""})`,
+                      `${HARDWARE[item.kind].label}${hingeModel(item.model) ? ` ${hingeModelLabel(hingeModel(item.model)!)}` : ""} ×${item.kind === "handle" ? 1 : item.count} (${SIDE_LABELS[item.side]}${item.mirror ? " и напротив" : ""})`,
                   )
                   .concat(describeMilling(row.milling) || [])
                   .concat(describeChamfers(row.milling) || [])

@@ -10,6 +10,8 @@ import {
   describeItem,
   drillingWarnings,
   expectedHoles,
+  hingeCountHint,
+  hingeSummary,
   roleWarnings,
 } from "../features/services/drilling-insights";
 
@@ -164,4 +166,36 @@ test("roleWarnings: hinge plate on a door, hinge cup on a side", () => {
   assert.match(roleWarnings([cup], "side")[0].text, /в двери/);
   assert.equal(roleWarnings([cup], "door").length, 0);
   assert.equal(roleWarnings([plate], "side").length, 0);
+});
+
+test("hinge model adds screw holes by its pattern and checks C", () => {
+  const hinge = {
+    ...createHardware("hinge", "left"),
+    count: 1,
+    offset: 100,
+    indent: 21.5,
+    model: "sensys-8645-overlay",
+  };
+  const holes = hardwareHoles([hinge], 700, 400, 18);
+  assert.equal(holes.length, 3);
+  const pilots = holes.filter((hole) => hole.diameter === 3);
+  assert.equal(pilots.length, 2);
+  assert.deepEqual(
+    pilots.map((hole) => (hole.kind === "face" ? [hole.x, hole.y] : [])),
+    [
+      [27, 74],
+      [27, 126],
+    ],
+  );
+  assert.equal(expectedHoles(hinge), 3);
+  assert.equal(roleWarnings([hinge], "door").length, 0);
+  const far = { ...hinge, indent: 30 };
+  assert.equal(roleWarnings([far], "door")[0].field, "indent");
+  assert.match(hingeSummary(hinge), /52 × 5,5/);
+});
+
+test("hingeCountHint: tall door needs more hinges", () => {
+  const hinge = { ...createHardware("hinge", "left"), count: 2 };
+  assert.equal(hingeCountHint(hinge, 400, 700), null);
+  assert.match(hingeCountHint(hinge, 400, 1800)?.text ?? "", /4 петли/);
 });

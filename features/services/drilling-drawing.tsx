@@ -248,11 +248,16 @@ export function PartDrawing({
   // по ним строится цепочка размеров.
   const chain = (() => {
     if (!selectedItem || selectedItem.kind === "bazis") return null;
+    // У петли размеры — по чашкам, крепёж рядом их только запутает.
     const main = hardwareHoles(
       [{ ...selectedItem, mirror: false }],
       length,
       width,
       thickness,
+    ).filter(
+      (hole) =>
+        selectedItem.kind !== "hinge" ||
+        hole.diameter === selectedItem.holes[0]?.diameter,
     );
     if (main.length === 0) return null;
     const along = [

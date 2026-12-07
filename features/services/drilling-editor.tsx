@@ -50,9 +50,16 @@ import { ITEM_COLORS, PartDrawing } from "./drilling-drawing";
 import {
   describeItem,
   drillingWarnings,
+  hingeCountHint,
+  hingeSummary,
   roleWarnings,
   type DrillingWarning,
 } from "./drilling-insights";
+import {
+  HINGE_MODELS,
+  HINGE_MOUNT_LABELS,
+  hingeModel,
+} from "./hinge-models";
 import {
   PART_ROLES,
   PART_ROLE_HINTS,
@@ -66,6 +73,98 @@ const SIDES: PartSide[] = ["top", "right", "bottom", "left"];
 
 const inputClass =
   "h-9 w-full min-w-0 rounded-lg border border-[color:var(--line)] bg-[var(--surface-strong)] px-2 text-[14px] text-[var(--foreground)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15";
+
+// Модель петли из каталога: чашка, крепёж и планка по её схеме.
+function HingeModelPicker({
+  item,
+  onChange,
+}: {
+  item: HardwareItem;
+  onChange: (patch: Partial<HardwareItem>) => void;
+}) {
+  const model = hingeModel(item.model);
+  const brands = [...new Set(HINGE_MODELS.map((entry) => entry.brand))];
+  return (
+    <div className="grid gap-1.5 rounded-lg bg-[var(--surface)] px-2.5 py-2 text-[12px]">
+      <label className="flex items-center gap-2">
+        <span className="shrink-0 text-[var(--muted)]">Модель:</span>
+        <select
+          aria-label="Модель петли"
+          className={cn(inputClass, "h-8 min-w-0 flex-1 text-[12px]")}
+          value={item.model ?? ""}
+          onChange={(event) => {
+            const next = hingeModel(event.target.value);
+            if (!next) {
+              onChange({ model: undefined });
+              return;
+            }
+            const c = item.indent - 17.5;
+            onChange({
+              model: next.id,
+              // Край чашки вне допуска модели — ставим 4 мм (или ближе).
+              indent:
+                c < next.c[0] || c > next.c[1]
+                  ? Math.min(Math.max(4, next.c[0]), next.c[1]) + 17.5
+                  : item.indent,
+              holes: [
+                { ...item.holes[0], depth: next.cupDepth },
+                item.holes[1] ?? { diameter: 3, depth: 5 },
+              ],
+            });
+          }}
+        >
+          <option value="">Любая петля Ø35 — только чашка</option>
+          {brands.map((brand) => (
+            <optgroup key={brand} label={brand}>
+              {HINGE_MODELS.filter((entry) => entry.brand === brand).map(
+                (entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.name}, {HINGE_MOUNT_LABELS[entry.mount]}
+                  </option>
+                ),
+              )}
+            </optgroup>
+          ))}
+        </select>
+      </label>
+      {model ? (
+        <>
+          <p className="leading-5 text-[var(--muted)]">
+            {hingeSummary(item)}
+          </p>
+          <label className="flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={(item.holes[1]?.diameter ?? 0) > 0}
+              onChange={(event) =>
+                onChange({
+                  holes: [
+                    item.holes[0],
+                    {
+                      depth: item.holes[1]?.depth || 5,
+                      diameter: event.target.checked ? 3 : 0,
+                    },
+                  ],
+                })
+              }
+            />
+            Кернения Ø3 под саморезы петли
+          </label>
+          {model.verified ? null : (
+            <p className="leading-5 text-[#7c3a06]">
+              Схему крепежа этой петли проверит технолог перед сверлением.
+            </p>
+          )}
+        </>
+      ) : (
+        <p className="leading-5 text-[var(--muted)]">
+          Выберите петлю из каталога — поставим отверстия под её крепёж и
+          подскажем планку на боковину.
+        </p>
+      )}
+    </div>
+  );
+}
 
 function NumberField({
   label,
@@ -972,7 +1071,11 @@ export function DrillingEditor({
       string,
       DrillingWarning[]
     > & { errors: number };
-    for (const warning of [...list, ...roleWarnings(value, role)]) {
+    const hints = [
+      ...roleWarnings(value, role),
+      ...value.flatMap((item) => hingeCountHint(item, length, width) ?? []),
+    ];
+    for (const warning of [...list, ...hints]) {
       map.set(warning.itemId, [...(map.get(warning.itemId) ?? []), warning]);
     }
     // Ошибки в размерах; подсказки «не та деталь» сюда не входят.
@@ -1564,6 +1667,12 @@ export function DrillingEditor({
                               Убрать
                             </button>
                           </div>
+                          {item.kind === "hinge" ? (
+                            <HingeModelPicker
+                              item={item}
+                              onChange={(patch) => update(item.id, patch)}
+                            />
+                          ) : null}
                           <div className="grid grid-cols-4 items-end gap-1.5">
                             {definition.fields.map((field) => (
                               <NumberField
@@ -1624,7 +1733,15 @@ export function DrillingEditor({
                             >
                               {depthOpen
                                 ? "Скрыть диаметр и глубину"
-                                : `${item.holes.map((hole, index) => `Ø${String(hole.diameter).replace(".", ",")} ${depthText(item, index, hole.depth)}`).join(" и ")} · изменить`}
+                                : `${item.holes
+                                    .filter(
+                                      (_, index) =>
+                                        item.kind !== "hinge" ||
+                                        index === 0 ||
+                                        hingeModel(item.model),
+                                    )
+                                    .map((hole, index) => `Ø${String(hole.diameter).replace(".", ",")} ${depthText(item, index, hole.depth)}`)
+                                    .join(" и ")} · изменить`}
                             </button>
                             <label className="flex items-center gap-1.5">
                               <input
@@ -1660,7 +1777,10 @@ export function DrillingEditor({
                             ) : null}
                           </div>
                           {depthOpen
-                            ? item.holes.map((hole, index) => (
+                            ? item.holes.map((hole, index) =>
+                                item.kind === "hinge" &&
+                                index > 0 &&
+                                !hingeModel(item.model) ? null : (
                                 <div
                                   key={index}
                                   className="grid grid-cols-[minmax(0,1fr)_72px_72px] items-end gap-1.5"

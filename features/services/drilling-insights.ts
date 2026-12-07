@@ -10,6 +10,11 @@ import {
   type PartSide,
 } from "./drilling-hardware";
 import { edgeName, type PartRole } from "./drilling-templates";
+import {
+  HINGE_MOUNT_LABELS,
+  hingeModel,
+  recommendedHinges,
+} from "./hinge-models";
 
 const OPPOSITE: Record<PartSide, PartSide> = {
   top: "bottom",
@@ -51,6 +56,10 @@ export function expectedHoles(item: HardwareItem) {
     perPlace = Number(valid(0, false)) + Number(valid(1, true));
   } else if (item.kind === "handle" || item.kind === "hingePlate") {
     perPlace = valid(0, false) ? 2 : 0;
+  } else if (item.kind === "hinge") {
+    perPlace =
+      Number(valid(0, false)) +
+      (hingeModel(item.model) && valid(1, false) ? 2 : 0);
   } else {
     perPlace = Number(valid(0, isEdgeOnly(item)));
   }
@@ -115,6 +124,11 @@ function holeGroups(item: HardwareItem) {
   if (item.kind === "minifix") {
     groups.push({ spec: first, edge: false });
     if (second) groups.push({ spec: second, edge: true });
+  } else if (item.kind === "hinge") {
+    groups.push({ spec: first, edge: false });
+    if (second && hingeModel(item.model)) {
+      groups.push({ spec: second, edge: false });
+    }
   } else {
     groups.push({ spec: first, edge: isEdgeOnly(item) });
   }
@@ -263,6 +277,16 @@ export function roleWarnings(
         itemId: item.id,
         text: "Чашку петли Ø35 сверлят в двери. На боковину ставят «Планку петли».",
       });
+    } else if (item.kind === "hinge" && hingeModel(item.model)) {
+      const model = hingeModel(item.model)!;
+      const c = item.indent - 17.5;
+      if (c < model.c[0] - 0.01 || c > model.c[1] + 0.01) {
+        warnings.push({
+          itemId: item.id,
+          field: "indent",
+          text: `У ${model.name} край чашки ставят в ${fmt(model.c[0])}–${fmt(model.c[1])} мм от края фасада, сейчас ${fmt(Math.max(0, c))} мм. От края до центра — ${fmt(model.c[0] + 17.5)}–${fmt(model.c[1] + 17.5)} мм.`,
+        });
+      }
     } else if (item.kind === "shelfPins" && facade) {
       warnings.push({
         itemId: item.id,
@@ -271,4 +295,29 @@ export function roleWarnings(
     }
   }
   return warnings;
+}
+
+/** Сколько петель обычно ставят на такую дверь — если меньше, подсказка. */
+export function hingeCountHint(
+  item: HardwareItem,
+  length: number,
+  width: number,
+): DrillingWarning | null {
+  if (item.kind !== "hinge") return null;
+  const height = item.side === "top" || item.side === "bottom" ? length : width;
+  const need = recommendedHinges(height);
+  if (Math.round(item.count) >= need) return null;
+  return {
+    itemId: item.id,
+    field: "count",
+    text: `Для двери высотой ${fmt(height)} мм обычно ставят ${need} ${plural(need, "петлю", "петли", "петель")}, сейчас ${Math.round(item.count)}.`,
+  };
+}
+
+/** Модель петли одной строкой: «Sensys 8645i, накладная · схема 52 × 5,5». */
+export function hingeSummary(item: HardwareItem) {
+  const model = hingeModel(item.model);
+  if (!model) return "";
+  const { spacing, offset } = model.pattern;
+  return `${model.brand} ${model.name}, ${HINGE_MOUNT_LABELS[model.mount]}${model.b !== undefined ? ` (B ${fmt(model.b)})` : ""} · крепёж ${fmt(spacing)} × ${fmt(offset)} · планка на боковину: ${model.plate}`;
 }

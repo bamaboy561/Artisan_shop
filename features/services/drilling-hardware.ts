@@ -8,6 +8,8 @@
 
 import type { DrillCounts, HardwareWorkHoles } from "@/lib/drilling-price";
 
+import { hingeModel } from "./hinge-models";
+
 export type PartSide = "top" | "right" | "bottom" | "left";
 
 export type HardwareKind =
@@ -45,6 +47,9 @@ export type HardwareItem = {
   holes: HoleSpec[];
   // Только для «bazis»: отверстия из проекта Базиса на своих местах.
   points?: PartHole[];
+  // Только для петли: модель из каталога (hinge-models.ts). С ней к чашке
+  // добавляются отверстия под крепёж по схеме петли.
+  model?: string;
 };
 
 export type PartHole =
@@ -161,7 +166,7 @@ export const HARDWARE: Record<HardwareKind, HardwareDefinition> = {
   hinge: {
     label: "Петля",
     hint: "Чашка петли Ø35 у края фасада. Ответную планку на боковину — пунктом «Планка петли».",
-    holeLabels: ["Чашка"],
+    holeLabels: ["Чашка", "Под крепёж (если выбрана модель)"],
     defaults: {
       count: 2,
       offset: 100,
@@ -169,7 +174,11 @@ export const HARDWARE: Record<HardwareKind, HardwareDefinition> = {
       spacing: 0,
       mirror: false,
       edge: false,
-      holes: [{ diameter: 35, depth: 13 }],
+      // Второе — кернения под саморезы петли: только если выбрана модель.
+      holes: [
+        { diameter: 35, depth: 13 },
+        { diameter: 3, depth: 5 },
+      ],
     },
     fields: ["count", "offset", "indent"],
   },
@@ -368,6 +377,18 @@ function holesForSide(
         if (item.edge) edge(position, first);
         else face(position, first);
         break;
+      case "hinge": {
+        face(position, first);
+        // Крепёж петли — по схеме модели: два отверстия вдоль края, чуть
+        // дальше от края, чем чашка.
+        const model = hingeModel(item.model);
+        if (model && second && second.diameter > 0) {
+          const { spacing, offset } = model.pattern;
+          face(position - spacing / 2, second, item.indent + offset);
+          face(position + spacing / 2, second, item.indent + offset);
+        }
+        break;
+      }
       default:
         face(position, first);
     }
@@ -536,6 +557,11 @@ export function sanitizeHardware(value: unknown): HardwareItem[] | undefined {
         edge: item.edge === true,
         holes,
         ...(kind === "bazis" ? { points: sanitizePoints(item.points) } : {}),
+        ...(kind === "hinge" &&
+        typeof item.model === "string" &&
+        hingeModel(item.model)
+          ? { model: item.model }
+          : {}),
       },
     ];
   });
@@ -650,11 +676,13 @@ export function hardwareWorkHoles(
           ? "confirmatHoles"
           : item.kind === "dowelEdge"
             ? "dowelHoles"
-            : item.kind === "hingePlate"
+            : item.kind === "hingePlate" || item.kind === "hinge"
               ? "markHoles"
               : null;
     if (!key) continue;
     for (const hole of hardwareHoles([item], length, width, thickness)) {
+      // У петли кернением считаются только отверстия под крепёж.
+      if (item.kind === "hinge" && hole.diameter > 5) continue;
       // У минификса своя цена только у корпуса в пласти.
       if (item.kind === "minifix" && hole.kind !== "face") continue;
       const diameter = Math.round(hole.diameter * 10) / 10;
