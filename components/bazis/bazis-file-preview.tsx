@@ -1,5 +1,7 @@
 "use client";
 
+import { Camera } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 
 import { BazisViewer } from "@/components/bazis/bazis-viewer";
@@ -10,6 +12,15 @@ import {
   type BazisViewResponse,
 } from "@/features/bazis/project-view";
 
+// Фото «как в рендере» тяжёлое (трассировка лучей): грузим только по кнопке.
+const PhotoRender = dynamic(
+  () =>
+    import("@/features/bazis/assembly/photo-render").then(
+      (module) => module.PhotoRender,
+    ),
+  { ssr: false },
+);
+
 // Объёмный вид проекта Базиса сразу после выбора файла: в калькуляторе
 // распила и в форме приёма заказа. Файл только читается, копия на сайте
 // здесь не сохраняется.
@@ -17,6 +28,7 @@ export function BazisFilePreview({ file }: { file: File | null }) {
   const [project, setProject] = useState<BazisViewProject | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "error">("idle");
   const [error, setError] = useState("");
+  const [photo, setPhoto] = useState(false);
 
   useEffect(() => {
     if (!file) {
@@ -94,10 +106,27 @@ export function BazisFilePreview({ file }: { file: File | null }) {
       ) : null}
       {project ? (
         <>
-          <p className="text-xs text-[var(--muted)]">
-            Деталей: {project.panels.length}. Материалы:{" "}
-            {project.materials.filter(Boolean).join("; ") || "не указаны"}.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-[var(--muted)]">
+              Деталей: {project.panels.length}. Материалы:{" "}
+              {project.materials.filter(Boolean).join("; ") || "не указаны"}.
+            </p>
+            <button
+              type="button"
+              onClick={() => setPhoto(true)}
+              className="inline-flex h-9 items-center gap-2 rounded-full bg-[var(--foreground)] px-4 text-[13px] font-semibold text-[var(--background)]"
+            >
+              <Camera className="size-4" />
+              Фото как в рендере
+            </button>
+          </div>
+          {photo ? (
+            <PhotoRender
+              project={project}
+              title={project.orderName || file.name.replace(/\.b3d$/i, "")}
+              onClose={() => setPhoto(false)}
+            />
+          ) : null}
           <BazisViewer
             boxes={boxes}
             joints={project.joints}

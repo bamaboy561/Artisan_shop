@@ -163,7 +163,7 @@ export function PhotoRender({ project, hidden, title, onClose }: Props) {
   const quality = Math.min(100, Math.round((samples / TARGET_SAMPLES) * 100));
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-[#0f0d0b] text-[var(--foreground)]">
+    <div className="theme-walnut fixed inset-0 z-[100] flex flex-col bg-[#0f0d0b] text-[var(--foreground)]">
       <div className="flex items-center gap-3 px-4 py-3 sm:px-6">
         <div className="min-w-0 flex-1">
           <p className="truncate text-[15px] font-bold">Фото изделия</p>
