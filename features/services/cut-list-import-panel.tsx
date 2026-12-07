@@ -19,6 +19,7 @@ import {
   type BazisImportResponse,
   type BazisMaterialGroup,
 } from "@/features/services/bazis-import";
+import { MODEL_FILE } from "@/features/bazis/model-file";
 import type { MaterialMatch } from "@/features/services/bazis-material-match";
 import { cn } from "@/lib/utils";
 import {
@@ -295,8 +296,60 @@ export function CutListImportPanel({
     applyBazisGroup(result.groups[0], result.groups, "bazis", materials);
   };
 
+  // 3D-модель из SketchUp, Pro100 и др.: детали берём из досок модели,
+  // показываем тот же вид сборки, что для Базиса.
+  const handleModelFile = async (file: File) => {
+    setIsReadingFile(true);
+    try {
+      const { readModelProject, modelProjectDetails } =
+        await import("@/features/bazis/model-import");
+      const project = await readModelProject(file);
+      setBazisPreviewFile(file);
+      // Материалы модели сопоставляем с материалами сайта так же, как у
+      // Базиса: даже один материал выбирается по названию, а не остаётся
+      // прежним.
+      const groups = groupDetailsByMaterial(modelProjectDetails(project));
+      const materials = prepareGroups(groups);
+
+      if (groups.length > 1) {
+        setBazisChoice({
+          orderName: project.orderName,
+          groups,
+          source: "table",
+        });
+        setFeedback(null);
+        return;
+      }
+
+      setBazisChoice(
+        materialMatching
+          ? { orderName: project.orderName, groups, source: "table" }
+          : null,
+      );
+      applyBazisGroup(groups[0], groups, "table", materials);
+    } catch (error) {
+      setFeedback({
+        tone: "error",
+        message:
+          error instanceof Error && /детал/.test(error.message)
+            ? error.message
+            : "Не получилось прочитать модель. Сохраните её из программы как .obj или .dae и загрузите снова.",
+      });
+    } finally {
+      setIsReadingFile(false);
+    }
+  };
+
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
+
+    if (MODEL_FILE.test(file.name)) {
+      await handleModelFile(file);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+      return;
+    }
 
     if (await isBazisFile(file)) {
       await handleBazisFile(await withBazisExtension(file));
@@ -330,7 +383,8 @@ export function CutListImportPanel({
             Есть готовый список деталей?
           </p>
           <p className="mt-1 text-sm text-[var(--muted)]">
-            Базис (.b3d), Excel или SketchUp — детали появятся сами
+            Базис (.b3d), Excel, модель из SketchUp или Pro100 (.obj, .dae,
+            .3ds) — детали появятся сами
           </p>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0">
@@ -349,12 +403,14 @@ export function CutListImportPanel({
             className="w-full px-3 text-[13px] whitespace-nowrap sm:w-auto sm:px-5 sm:text-sm"
           >
             <Upload className="size-4" />
-            {isReadingFile ? "Читаем файл…" : "Excel / Базис"}
+            {isReadingFile ? "Читаем файл…" : "Excel / Базис / 3D"}
           </Button>
           <input
             ref={fileInputRef}
             type="file"
-            accept={withBazisAccept(".xlsx,.xls,.csv,.txt,.b3d")}
+            accept={withBazisAccept(
+              ".xlsx,.xls,.csv,.txt,.b3d,.obj,.dae,.3ds,.fbx,.glb,.gltf",
+            )}
             className="hidden"
             onChange={(event) => void handleFile(event.target.files?.[0])}
           />

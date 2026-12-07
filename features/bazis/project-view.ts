@@ -48,6 +48,9 @@ export type BazisViewProject = {
   joints?: number[][];
   // Крепёж по деталям (см. BazisProject.fastenings): шаги сборки.
   fastenings?: BazisFastening[];
+  // Фото декора из каталога по материалам (тот же порядок, что materials):
+  // для «Фото как в рендере». Нет совпадения — null.
+  materialImages?: Array<string | null>;
 };
 
 export type BazisViewResponse =

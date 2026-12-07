@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { AssemblyView } from "@/features/bazis/assembly/assembly-view";
+import { isModelFile } from "@/features/bazis/model-file";
 import type {
   BazisViewProject,
   BazisViewResponse,
@@ -32,13 +33,30 @@ export function BazisFilePreview({ file }: { file: File | null }) {
     setState("loading");
     setProject(null);
 
-    fetch("/api/bazis/project?keep=0", {
-      method: "POST",
-      body,
-      signal: controller.signal,
-    })
-      .then((response) => response.json() as Promise<BazisViewResponse>)
+    // Модель из SketchUp/Pro100 читаем прямо в браузере, проект Базиса —
+    // на сервере.
+    const load: Promise<BazisViewResponse> = isModelFile(file)
+      ? import("@/features/bazis/model-import")
+          .then(({ readModelProject }) => readModelProject(file))
+          .then(
+            (project) => ({ ok: true, project }) as const,
+            (reason: unknown) => ({
+              ok: false,
+              error:
+                reason instanceof Error && /детал/.test(reason.message)
+                  ? reason.message
+                  : "Не получилось прочитать модель.",
+            }),
+          )
+      : fetch("/api/bazis/project?keep=0", {
+          method: "POST",
+          body,
+          signal: controller.signal,
+        }).then((response) => response.json() as Promise<BazisViewResponse>);
+
+    load
       .then((result) => {
+        if (controller.signal.aborted) return;
         if (result.ok) {
           setProject(result.project);
           setState("idle");

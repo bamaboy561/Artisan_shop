@@ -3,6 +3,7 @@ import {
   type BazisViewResponse,
 } from "@/features/bazis/project-view";
 import { BazisParseError, parseBazisProject } from "@/lib/bazis-b3d";
+import { withDecorImages } from "@/lib/server/bazis-decor-images";
 import { saveBazisTempFile } from "@/lib/server/bazis-temp-files";
 
 export const dynamic = "force-dynamic";
@@ -60,7 +61,7 @@ export async function POST(request: Request) {
 
     return Response.json({
       ok: true,
-      project: toBazisViewProject(project),
+      project: await withDecorImages(toBazisViewProject(project)),
     } satisfies BazisViewResponse);
   } catch (error) {
     return fail(
