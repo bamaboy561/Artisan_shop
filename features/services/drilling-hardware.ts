@@ -19,7 +19,8 @@ export type HardwareKind =
   | "hinge"
   | "hingePlate"
   | "handle"
-  | "hole";
+  | "hole"
+  | "bazis";
 
 // Группа отверстий внутри фурнитуры: у эксцентрика их две (в пласть
 // и в торец), у остальных — одна.
@@ -42,10 +43,20 @@ export type HardwareItem = {
   // Только для «Отверстия»: в торец, а не в пласть.
   edge: boolean;
   holes: HoleSpec[];
+  // Только для «bazis»: отверстия из проекта Базиса на своих местах.
+  points?: PartHole[];
 };
 
 export type PartHole =
-  | { kind: "face"; x: number; y: number; diameter: number; depth: number }
+  | {
+      kind: "face";
+      x: number;
+      y: number;
+      diameter: number;
+      depth: number;
+      // Сверлится с обратной стороны детали (вид всё равно на лицевую).
+      back?: boolean;
+    }
   | {
       kind: "edge";
       side: PartSide;
@@ -207,6 +218,21 @@ export const HARDWARE: Record<HardwareKind, HardwareDefinition> = {
       holes: [{ diameter: 8, depth: 13 }],
     },
     fields: ["count", "offset", "indent"],
+  },
+  bazis: {
+    label: "Присадка из проекта Базиса",
+    hint: "Отверстия на тех местах, где их поставил конструктор в Базисе.",
+    holeLabels: [],
+    defaults: {
+      count: 0,
+      offset: 0,
+      indent: 0,
+      spacing: 0,
+      mirror: false,
+      edge: false,
+      holes: [],
+    },
+    fields: [],
   },
 };
 
@@ -375,6 +401,12 @@ export function hardwareHoles(
   const safeThickness = thickness > 0 ? thickness : 16;
 
   return items.flatMap((item) => {
+    // Отверстия из Базиса уже стоят на своих местах.
+    if (item.kind === "bazis") {
+      return (item.points ?? []).filter((hole) =>
+        isInside(hole, length, width),
+      );
+    }
     const sides = item.mirror ? [item.side, OPPOSITE[item.side]] : [item.side];
     return sides
       .flatMap((side) => holesForSide(item, side, length, width, safeThickness))
@@ -401,6 +433,48 @@ export function mergeDrillCounts(...parts: Array<DrillCounts | undefined>) {
   return merged;
 }
 
+const SIDES_SET = new Set<string>(["top", "right", "bottom", "left"]);
+
+function sanitizePoints(value: unknown): PartHole[] {
+  if (!Array.isArray(value)) return [];
+  const finite = (input: unknown): input is number =>
+    typeof input === "number" && Number.isFinite(input);
+  return value.flatMap((raw): PartHole[] => {
+    if (!raw || typeof raw !== "object") return [];
+    const hole = raw as Record<string, unknown>;
+    if (!finite(hole.diameter) || !finite(hole.depth)) return [];
+    if (hole.kind === "face" && finite(hole.x) && finite(hole.y)) {
+      return [
+        {
+          kind: "face",
+          x: hole.x,
+          y: hole.y,
+          diameter: hole.diameter,
+          depth: hole.depth,
+          ...(hole.back === true ? { back: true } : {}),
+        },
+      ];
+    }
+    if (
+      hole.kind === "edge" &&
+      typeof hole.side === "string" &&
+      SIDES_SET.has(hole.side) &&
+      finite(hole.position)
+    ) {
+      return [
+        {
+          kind: "edge",
+          side: hole.side as PartSide,
+          position: hole.position,
+          diameter: hole.diameter,
+          depth: hole.depth,
+        },
+      ];
+    }
+    return [];
+  });
+}
+
 // Черновик калькулятора хранится в браузере: проверяем, что прочитали.
 export function sanitizeHardware(value: unknown): HardwareItem[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -416,7 +490,8 @@ export function sanitizeHardware(value: unknown): HardwareItem[] | undefined {
     const holes = Array.isArray(item.holes)
       ? defaults.holes.map((spec, index) => {
           const hole = (item.holes as unknown[])[index] as
-            Record<string, unknown> | undefined;
+            | Record<string, unknown>
+            | undefined;
           return {
             diameter: number(hole?.diameter, spec.diameter),
             depth: number(hole?.depth, spec.depth),
@@ -436,6 +511,7 @@ export function sanitizeHardware(value: unknown): HardwareItem[] | undefined {
         mirror: item.mirror === true,
         edge: item.edge === true,
         holes,
+        ...(kind === "bazis" ? { points: sanitizePoints(item.points) } : {}),
       },
     ];
   });
@@ -483,6 +559,7 @@ export function buildDrillingProgram(
   let through = false;
 
   for (const hole of holes) {
+    if (hole.kind === "face" && hole.back) continue;
     if (hole.kind === "face") {
       const isThrough = hole.depth >= thickness - 0.05;
       const name = `Bore${isThrough ? "Th" : ""}${round(hole.diameter)}`;
@@ -508,6 +585,25 @@ export function buildDrillingProgram(
     : "";
 
   return `<?xml version="1.0" encoding="UTF-8"?><program dx="${round(length)}" dy="${round(width)}" dz="${round(thickness)}">${toolsXml}${vars}${body}</program>`;
+}
+
+// Отверстия с обратной стороны детали: вторая программа (side="2"),
+// координаты те же, что у лицевой, как в выгрузке Базиса. Нет таких —
+// null.
+export function buildBackDrillingProgram(
+  holes: PartHole[],
+  length: number,
+  width: number,
+  thickness: number,
+) {
+  const back = holes.filter((hole) => hole.kind === "face" && hole.back);
+  if (back.length === 0) return null;
+  return buildDrillingProgram(
+    back.map((hole) => ({ ...hole, back: false })),
+    length,
+    width,
+    thickness,
+  );
 }
 
 // Отверстия фурнитуры, у которых в прайсе своя цена за отверстие:

@@ -2,6 +2,10 @@ import type {
   ImportedDetail,
   ImportedEdgeSide,
 } from "@/features/services/cut-list-import";
+import {
+  createHardware,
+  type PartHole,
+} from "@/features/services/drilling-hardware";
 
 // Строка проекта Базиса в том виде, в каком её отдаёт /api/bazis/parts.
 export type BazisImportRow = {
@@ -18,6 +22,8 @@ export type BazisImportRow = {
   textured?: boolean;
   // Отверстия присадки по диаметрам на все детали строки.
   drill?: Record<string, number>;
+  // Те же отверстия одной детали на своих местах (чертёж в калькуляторе).
+  partHoles?: PartHole[];
 };
 
 export type BazisMaterialGroup = {
@@ -53,17 +59,27 @@ export function bazisRowToDetail(row: BazisImportRow): ImportedDetail {
     quantity: row.quantity,
     edgedSides: SIDE_ORDER.filter((side) => sides.has(side)),
     fixedGrain: row.textured === true,
-    // В калькулятор идёт присадка одной детали: количество там меняют.
-    ...(row.drill && Object.keys(row.drill).length > 0
+    // Присадка с местами из Базиса: видна на чертеже детали, цена по ней же.
+    ...(row.partHoles?.length
       ? {
-          drill: Object.fromEntries(
-            Object.entries(row.drill).map(([diameter, count]) => [
-              diameter,
-              count / row.quantity,
-            ]),
-          ),
+          hardware: [
+            {
+              ...createHardware("bazis", "left"),
+              points: row.partHoles,
+            },
+          ],
         }
-      : {}),
+      : // В калькулятор идёт присадка одной детали: количество там меняют.
+        row.drill && Object.keys(row.drill).length > 0
+        ? {
+            drill: Object.fromEntries(
+              Object.entries(row.drill).map(([diameter, count]) => [
+                diameter,
+                count / row.quantity,
+              ]),
+            ),
+          }
+        : {}),
   };
 }
 

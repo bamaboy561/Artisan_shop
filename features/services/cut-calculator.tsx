@@ -60,6 +60,7 @@ import {
 import {
   HARDWARE,
   SIDE_LABELS,
+  buildBackDrillingProgram,
   buildDrillingProgram,
   hardwareHoles,
   hardwareWorkHoles,
@@ -485,11 +486,22 @@ function buildGibLabProjectXml({
       const rotated = row.orientationMode === "rotated";
       const milling =
         row.milling && rotated ? rotateMilling(row.milling) : row.milling;
+      const placedHoles = rotated ? rotateHoles(holes, row.width) : holes;
+      // Отверстия с обратной стороны (из Базиса) — своя программа side="2".
+      const backProgram = buildBackDrillingProgram(
+        placedHoles,
+        geometry.length,
+        geometry.width,
+        thickness,
+      );
+      const hasFrontHoles = placedHoles.some(
+        (hole) => hole.kind !== "face" || !hole.back,
+      );
       // Скругления и срезы углов — программа контура, пазы — своя.
       const program = mergePrograms(
-        holes.length > 0
+        hasFrontHoles
           ? buildDrillingProgram(
-              rotated ? rotateHoles(holes, row.width) : holes,
+              placedHoles,
               geometry.length,
               geometry.width,
               thickness,
@@ -519,6 +531,13 @@ function buildGibLabProjectXml({
         nextProgram += 1;
         drillingOperations.push(
           `\t<operation id="${operationId}" typeId="XNC" side="1" bySizeDetail="true" code="${String(partId).padStart(4, "0")}x${String(operationId).padStart(3, "0")}x1" typeName="${escapeXml(geometry.name)}" program="${escapeXml(program)}">\n\t\t<part id="${partId}" />\n\t</operation>`,
+        );
+      }
+      if (backProgram) {
+        const operationId = 100 + nextProgram;
+        nextProgram += 1;
+        drillingOperations.push(
+          `\t<operation id="${operationId}" typeId="XNC" side="2" bySizeDetail="true" code="${String(partId).padStart(4, "0")}x${String(operationId).padStart(3, "0")}x2" typeName="${escapeXml(geometry.name)}" program="${escapeXml(backProgram)}">\n\t\t<part id="${partId}" />\n\t</operation>`,
         );
       }
       const hasEdging =
