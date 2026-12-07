@@ -42,9 +42,12 @@ def main():
     query = ("?" + urllib.parse.urlencode({"teamId": team_id})) if team_id else ""
     req = urllib.request.Request(
         f"{vercel_env.API}/v1/projects/{project['id']}/{args.action}{query}",
-        data=b"",
+        data=b"{}",
         method="POST",
-        headers={"Authorization": f"Bearer {vercel_env.TOKEN}"},
+        headers={
+            "Authorization": f"Bearer {vercel_env.TOKEN}",
+            "Content-Type": "application/json",
+        },
     )
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
