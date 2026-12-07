@@ -2857,7 +2857,7 @@ export function CutCalculator({
                 ]
                   .map(
                     (item) =>
-                      `${HARDWARE[item.kind].label}${hingeModel(item.model) ? ` ${hingeModelLabel(hingeModel(item.model)!)}` : connectorModel(item.model) ? ` ${connectorModel(item.model)!.name}` : ""} ×${item.kind === "handle" ? 1 : item.count} (${SIDE_LABELS[item.side]}${item.mirror ? " и напротив" : ""})`,
+                      `${HARDWARE[item.kind].label}${hingeModel(item.model) ? ` ${hingeModelLabel(hingeModel(item.model)!)}` : connectorModel(item.model) ? ` ${connectorModel(item.model)!.name}` : ""} ×${item.kind === "handle" ? 1 : item.count} (${SIDE_LABELS[item.side]}${item.mirror ? " и напротив" : ""}${item.back ? ", пласть B" : ""}${item.partner === "made" ? ", боковина уже есть" : item.partner === "self" ? ", планки клиент сверлит сам" : item.partner === "later" ? ", боковину добавит позже" : ""})`,
                   )
                   .concat(describeMilling(row.milling) || [])
                   .concat(describeChamfers(row.milling) || [])
@@ -4491,6 +4491,7 @@ export function CutCalculator({
                 width={parsePositive(drillingRow.height)}
                 thickness={material.thicknessMm ?? 16}
                 edgedSides={drillingRow.edgedSides}
+                edgeThickness={edgeThicknessValue}
                 grain={drillingRow.orientationMode === "fixed"}
                 quantity={parsePositive(drillingRow.quantity) || 1}
                 value={drillingRow.hardware ?? []}

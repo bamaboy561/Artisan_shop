@@ -54,6 +54,9 @@ export type HardwareItem = {
   // Только у планки петли: id петли на двери, за которой планка идёт —
   // меняют петли, калькулятор двигает и планки.
   linkedFrom?: string;
+  // Только у петли, когда боковины нет в заказе: уже есть, сверлят сами
+  // или добавят позже — чтобы неполный заказ был виден, а не забыт.
+  partner?: "made" | "self" | "later";
   // Модель из каталога: у петли (hinge-models.ts) к чашке добавляются
   // отверстия под крепёж, у эксцентрика (connector-models.ts) — его размеры.
   model?: string;
@@ -602,6 +605,12 @@ export function sanitizeHardware(value: unknown): HardwareItem[] | undefined {
         holes,
         ...(kind === "bazis" ? { points: sanitizePoints(item.points) } : {}),
         ...(item.back === true && kind !== "bazis" ? { back: true } : {}),
+        ...(kind === "hinge" &&
+        (item.partner === "made" ||
+          item.partner === "self" ||
+          item.partner === "later")
+          ? { partner: item.partner }
+          : {}),
         ...(kind === "hingePlate" && typeof item.linkedFrom === "string"
           ? { linkedFrom: item.linkedFrom }
           : {}),

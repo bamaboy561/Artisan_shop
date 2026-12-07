@@ -71,6 +71,34 @@ export function OrderReview({
   const pieces = rows.reduce((sum, row) => sum + row.quantity, 0);
   const drilled = rows.filter((row) => row.hardware.length > 0 || row.milling);
   const errors = rows.filter((row) => row.status === "error");
+  // Петли без планок на боковине и без ответа «почему».
+  const linked = new Set(
+    rows.flatMap((row) =>
+      row.hardware.flatMap((item) =>
+        item.kind === "hingePlate" && item.linkedFrom ? [item.linkedFrom] : [],
+      ),
+    ),
+  );
+  const hingesWithoutPlates = rows.filter((row) =>
+    row.hardware.some(
+      (item) => item.kind === "hinge" && !linked.has(item.id) && !item.partner,
+    ),
+  );
+  const partnerNotes = rows.flatMap((row) =>
+    row.hardware.flatMap((item) =>
+      item.kind === "hinge" && item.partner
+        ? [
+            `${row.title}: ${
+              item.partner === "made"
+                ? "боковина уже есть"
+                : item.partner === "self"
+                  ? "планки клиент сверлит сам"
+                  : "боковину добавит позже"
+            }`,
+          ]
+        : [],
+    ),
+  );
   const doorsWithoutHinges = rows.filter(
     (row) =>
       row.role === "door" &&
@@ -132,6 +160,14 @@ export function OrderReview({
         <dd className="text-[var(--foreground)]">{material}</dd>
         <dt className="text-[var(--muted)]">Кромка</dt>
         <dd className="text-[var(--foreground)]">{edge}</dd>
+        {partnerNotes.length > 0 ? (
+          <>
+            <dt className="text-[var(--muted)]">Без пары</dt>
+            <dd className="text-[var(--foreground)]">
+              {partnerNotes.join("; ")}
+            </dd>
+          </>
+        ) : null}
         <dt className="text-[var(--muted)]">Присадка</dt>
         <dd className="text-[var(--foreground)]">
           {drilled.length > 0
@@ -174,6 +210,24 @@ export function OrderReview({
                 className="shrink-0 rounded-md border border-[#f2d49a] px-2 py-0.5 font-semibold"
               >
                 Поставить петли
+              </button>
+            </div>
+          ))}
+          {hingesWithoutPlates.map((row) => (
+            <div
+              key={`plates-${row.id}`}
+              className="flex flex-wrap items-start gap-2 rounded-lg bg-[#fef3c7] px-2.5 py-2 text-[12.5px] leading-5 text-[#7c3a06]"
+            >
+              <span className="min-w-0 flex-1">
+                <b>{row.title}</b> — петли есть, а планок на боковине нет.
+                Поставьте их или отметьте, что боковина уже есть.
+              </span>
+              <button
+                type="button"
+                onClick={() => onOpenDrilling(row.id)}
+                className="shrink-0 rounded-md border border-[#f2d49a] px-2 py-0.5 font-semibold"
+              >
+                Открыть дверь
               </button>
             </div>
           ))}

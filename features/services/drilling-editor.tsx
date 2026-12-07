@@ -174,6 +174,50 @@ function HingeModelPicker({
 
 // Дверь ↔ боковина: планки под петлю ставятся на выбранные детали и
 // дальше идут за петлями.
+// Боковины под планки нет в этом заказе — скажите почему, чтобы
+// неполный заказ был виден технологу.
+const PARTNER_LABELS = {
+  made: "Боковина уже есть",
+  self: "Планки сверлю сам",
+  later: "Добавлю позже",
+} as const;
+
+function PartnerChoice({
+  value,
+  onChange,
+}: {
+  value: HardwareItem["partner"];
+  onChange: (value: HardwareItem["partner"]) => void;
+}) {
+  return (
+    <div className="grid gap-1 text-[12px]">
+      <span className="text-[var(--muted)]">
+        Боковины под планки нет в этом заказе?
+      </span>
+      <div className="flex flex-wrap gap-1">
+        {(Object.keys(PARTNER_LABELS) as (keyof typeof PARTNER_LABELS)[]).map(
+          (key) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={value === key}
+              onClick={() => onChange(value === key ? undefined : key)}
+              className={cn(
+                "rounded-full border px-2.5 py-1 transition-colors",
+                value === key
+                  ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                  : "border-[color:var(--line)] hover:border-[var(--foreground)]",
+              )}
+            >
+              {PARTNER_LABELS[key]}
+            </button>
+          ),
+        )}
+      </div>
+    </div>
+  );
+}
+
 function LinkPlates({
   targets,
   onApply,
@@ -1280,6 +1324,16 @@ function DrillingProTools({
   );
 }
 
+// Что такое пласть A у этой детали — словами сборки.
+const FACE_A_MEANING: Record<PartRole, string> = {
+  side: "внутри шкафа",
+  roof: "внутри шкафа",
+  shelf: "верх полки",
+  door: "внутренняя сторона двери",
+  drawerFront: "внутренняя сторона фасада",
+  other: "лицевая",
+};
+
 // Три уровня проверки: ошибка — так сверлить нельзя, «проверьте» — можно,
 // но лучше посмотреть, совет — подсказка по типовой сборке.
 const WARNING_ORDER = { error: 0, check: 1, hint: 2 } as const;
@@ -1329,6 +1383,7 @@ export function DrillingEditor({
   role,
   onRoleChange,
   onImport,
+  edgeThickness,
 }: {
   title: string;
   length: number;
@@ -1357,6 +1412,8 @@ export function DrillingEditor({
   onRoleChange?: (role: PartRole | undefined) => void;
   /** «Есть файл проекта»: закрыть окно и открыть загрузку файла. */
   onImport?: () => void;
+  /** Толщина кромки, мм: подпись «пила отрежет … кромка доведёт». */
+  edgeThickness?: number;
 }) {
   const prices = useSiteCuttingPrices();
   const [side, setSide] = useState<PartSide>("left");
@@ -1782,8 +1839,8 @@ export function DrillingEditor({
               {title || "Деталь"}
             </p>
             <p className="truncate text-xs text-[var(--muted)]">
-              {length} × {width} × {thickness} мм · {quantity} шт. · вид со
-              стороны A (лицевая)
+              {length} × {width} × {thickness} мм · {quantity} шт. · вид на
+              пласть A — {FACE_A_MEANING[role ?? "other"]}
             </p>
           </div>
           <button
@@ -1902,7 +1959,9 @@ export function DrillingEditor({
                 {edgedSides?.length ? <span>┅ кромка</span> : null}
                 <span>0 — начало координат</span>
                 <span className="basis-full text-center">
-                  Отступы — от края готовой детали с кромкой.
+                  {edgedSides?.length && edgeThickness
+                    ? `Размеры и отступы — готовой детали с кромкой ${String(edgeThickness).replace(".", ",")} мм: ${length}×${width}. Пила отрежет ≈${String(Math.round((length - edgeThickness * edgedSides.filter((item) => item === "left" || item === "right").length) * 10) / 10).replace(".", ",")}×${String(Math.round((width - edgeThickness * edgedSides.filter((item) => item === "top" || item === "bottom").length) * 10) / 10).replace(".", ",")}, кромка доведёт до размера.`
+                    : "Отступы — от края готовой детали с кромкой."}
                 </span>
               </p>
             </div>
@@ -2283,6 +2342,12 @@ export function DrillingEditor({
                               <HingeModelPicker
                                 item={item}
                                 onChange={(patch) => update(item.id, patch)}
+                              />
+                              <PartnerChoice
+                                value={item.partner}
+                                onChange={(partner) =>
+                                  update(item.id, { partner })
+                                }
                               />
                               {onLinkPlates && copyTargets.length > 0 ? (
                                 <LinkPlates

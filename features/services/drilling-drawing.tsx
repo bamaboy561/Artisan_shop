@@ -846,6 +846,35 @@ export function PartDrawing({
         >
           0
         </text>
+        {/* Оси: X вдоль длины, Y вдоль ширины — как в таблице координат. */}
+        <path
+          d={`M${px(14)} ${width - px(14)} h${px(22)} m${-px(5)} ${-px(3)} l${px(5)} ${px(3)} l${-px(5)} ${px(3)}`}
+          fill="none"
+          stroke={INK}
+          strokeWidth={px(1.2)}
+        />
+        <text
+          x={px(40)}
+          y={width - px(11)}
+          fontSize={smallFont * 0.8}
+          fill={INK}
+        >
+          X
+        </text>
+        <path
+          d={`M${px(14)} ${width - px(14)} v${-px(22)} m${-px(3)} ${px(5)} l${px(3)} ${-px(5)} l${px(3)} ${px(5)}`}
+          fill="none"
+          stroke={INK}
+          strokeWidth={px(1.2)}
+        />
+        <text
+          x={px(10)}
+          y={width - px(40)}
+          fontSize={smallFont * 0.8}
+          fill={INK}
+        >
+          Y
+        </text>
       </g>
       {grain ? (
         <g pointerEvents="none" opacity={0.55}>
