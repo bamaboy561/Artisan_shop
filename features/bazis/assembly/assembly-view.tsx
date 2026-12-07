@@ -199,11 +199,15 @@ export function AssemblyView({
   initialPanel,
   storageKey,
   whatsapp,
+  embedded = false,
 }: {
   project: BazisViewProject;
   initialPanel: number | null;
   storageKey: string;
   whatsapp: string;
+  // Встроено в страницу (калькулятор, форма заявки): без своей шапки и
+  // без закрепления на весь экран, высота по содержимому.
+  embedded?: boolean;
 }) {
   const panels = project.panels;
   const [selected, setSelected] = useState<number | null>(initialPanel);
@@ -395,7 +399,13 @@ export function AssemblyView({
     }`;
 
   return (
-    <div className="theme-walnut min-h-svh">
+    <div
+      className={
+        embedded
+          ? "theme-walnut overflow-hidden rounded-2xl"
+          : "theme-walnut min-h-svh"
+      }
+    >
       {photo ? (
         <PhotoRender
           project={project}
@@ -404,7 +414,9 @@ export function AssemblyView({
           onClose={() => setPhoto(false)}
         />
       ) : null}
-      <header className="sticky top-0 z-30 border-b border-[color:var(--line)] bg-[var(--background)]/95 backdrop-blur">
+      <header
+        className={`${embedded ? "hidden" : ""} sticky top-0 z-30 border-b border-[color:var(--line)] bg-[var(--background)]/95 backdrop-blur`}
+      >
         <div className="flex items-center gap-4 px-4 py-3 sm:px-6">
           <ArtisanLogo className="h-[18px] w-auto shrink-0 sm:h-5" />
           <span className="hidden h-6 w-px bg-[var(--line-strong)] lg:block" />
@@ -441,9 +453,17 @@ export function AssemblyView({
         </div>
       </header>
 
-      <div className="grid lg:grid-cols-[minmax(0,1fr)_420px]">
+      <div
+        className={`grid ${
+          embedded
+            ? "lg:grid-cols-[minmax(0,1fr)_360px]"
+            : "lg:grid-cols-[minmax(0,1fr)_420px]"
+        }`}
+      >
         <main className="min-w-0">
-          <div className="px-4 pt-3 lg:hidden">
+          <div
+            className={embedded ? "px-4 pt-3 sm:px-6" : "px-4 pt-3 lg:hidden"}
+          >
             <h1 className="text-xl leading-tight font-bold">
               {project.orderName || "Заказ"}
             </h1>
@@ -566,7 +586,11 @@ export function AssemblyView({
               exploded={exploded}
               selectColor={AMBER}
               canvasClassName="bg-[#1b1713] border-transparent"
-              heightClassName="h-[46svh] min-h-72 lg:h-[calc(100svh-330px)]"
+              heightClassName={
+                embedded
+                  ? "h-[46svh] min-h-72 lg:h-[56vh]"
+                  : "h-[46svh] min-h-72 lg:h-[calc(100svh-330px)]"
+              }
             />
           </div>
 
@@ -765,8 +789,16 @@ export function AssemblyView({
           )}
         </main>
 
-        <aside className="border-t border-[color:var(--line)] bg-[var(--surface)] lg:sticky lg:top-[65px] lg:h-[calc(100svh-65px)] lg:overflow-y-auto lg:border-t-0 lg:border-l">
-          <div className="sticky top-[57px] z-10 bg-[var(--surface)] px-4 pt-4 pb-2 lg:top-0 lg:px-5">
+        <aside
+          className={`border-t border-[color:var(--line)] bg-[var(--surface)] lg:overflow-y-auto lg:border-t-0 lg:border-l ${
+            embedded
+              ? "max-h-[70vh] overflow-y-auto lg:h-[calc(56vh+120px)] lg:max-h-none"
+              : "lg:sticky lg:top-[65px] lg:h-[calc(100svh-65px)]"
+          }`}
+        >
+          <div
+            className={`sticky ${embedded ? "top-0" : "top-[57px]"} z-10 bg-[var(--surface)] px-4 pt-4 pb-2 lg:top-0 lg:px-5`}
+          >
             <div className="flex gap-1 rounded-2xl border border-[color:var(--line)] bg-[var(--surface-strong)] p-1">
               {(
                 [
