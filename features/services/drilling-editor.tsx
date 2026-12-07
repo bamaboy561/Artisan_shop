@@ -167,6 +167,97 @@ function HingeModelPicker({
   );
 }
 
+// Дверь ↔ боковина: планки под петлю ставятся на выбранные детали и
+// дальше идут за петлями.
+function LinkPlates({
+  targets,
+  onApply,
+}: {
+  targets: DrillingCopyTarget[];
+  onApply: (ids: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [ids, setIds] = useState<Set<string>>(
+    () =>
+      new Set(
+        targets
+          .filter((target) => target.role === "side")
+          .map((target) => target.id),
+      ),
+  );
+  const sorted = [...targets].sort(
+    (a, b) => Number(b.role === "side") - Number(a.role === "side"),
+  );
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="justify-self-start rounded-lg border border-dashed border-[var(--accent)]/60 px-2.5 py-1.5 text-[12px] font-semibold text-[var(--accent)] hover:border-[var(--accent)]"
+      >
+        Поставить планки на боковину…
+      </button>
+    );
+  }
+  return (
+    <div className="grid gap-1.5 rounded-lg border border-[var(--accent)]/40 px-2.5 py-2 text-[12px]">
+      <p className="font-semibold">На какую деталь ставить планки?</p>
+      <div className="grid max-h-40 gap-0.5 overflow-y-auto">
+        {sorted.map((target) => (
+          <label
+            key={target.id}
+            className="flex items-center gap-2 rounded px-1 py-1 hover:bg-[var(--surface)]"
+          >
+            <input
+              type="checkbox"
+              checked={ids.has(target.id)}
+              onChange={() =>
+                setIds((current) => {
+                  const next = new Set(current);
+                  if (next.has(target.id)) next.delete(target.id);
+                  else next.add(target.id);
+                  return next;
+                })
+              }
+            />
+            <span className="min-w-0 flex-1 truncate">
+              {target.title || "Деталь"}{" "}
+              <span className="text-[var(--muted)]">
+                {target.size}
+                {target.role === "side" ? " · боковина" : ""}
+              </span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <p className="leading-5 text-[var(--muted)]">
+        Планки встанут на передний край, на тех же местах, что петли. Если
+        дверь ниже или выше боковины — поправьте «от угла» на боковине.
+      </p>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={ids.size === 0}
+          onClick={() => {
+            onApply([...ids]);
+            setOpen(false);
+          }}
+          className="rounded-lg bg-[var(--foreground)] px-3 py-1.5 font-semibold text-[var(--background)] disabled:opacity-40"
+        >
+          Поставить
+        </button>
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          className="px-2 text-[var(--muted)]"
+        >
+          Отмена
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // Эксцентрик из каталога: его корпус, канал под шток и отступ.
 function ConnectorModelPicker({
   item,
@@ -975,6 +1066,7 @@ export type DrillingCopyTarget = {
   /** Тот же размер, что у открытой детали: обычно парная деталь. */
   sameSize: boolean;
   holes: number;
+  role?: PartRole;
 };
 
 export function DrillingEditor({
@@ -993,6 +1085,7 @@ export function DrillingEditor({
   onNext,
   copyTargets = [],
   onCopyTo,
+  onLinkPlates,
   role,
   onRoleChange,
 }: {
@@ -1012,6 +1105,8 @@ export function DrillingEditor({
   onNext?: () => void;
   copyTargets?: DrillingCopyTarget[];
   onCopyTo?: (ids: string[]) => void;
+  /** Поставить на эти детали планки под петлю — они пойдут за петлёй. */
+  onLinkPlates?: (ids: string[], hinge: HardwareItem) => void;
   /** Что это за деталь: от этого типовая присадка и названия краёв. */
   role?: PartRole;
   onRoleChange?: (role: PartRole | undefined) => void;
@@ -1771,11 +1866,30 @@ export function DrillingEditor({
                               Убрать
                             </button>
                           </div>
+                          {item.kind === "hingePlate" && item.linkedFrom ? (
+                            <p className="rounded-lg bg-[#e8f3ec] px-2.5 py-1.5 text-[12px] leading-5 text-[#1f5a37]">
+                              Планки связаны с петлями двери: меняете петли
+                              на двери — планки здесь встают так же.
+                            </p>
+                          ) : null}
                           {item.kind === "hinge" ? (
-                            <HingeModelPicker
-                              item={item}
-                              onChange={(patch) => update(item.id, patch)}
-                            />
+                            <>
+                              <HingeModelPicker
+                                item={item}
+                                onChange={(patch) => update(item.id, patch)}
+                              />
+                              {onLinkPlates && copyTargets.length > 0 ? (
+                                <LinkPlates
+                                  targets={copyTargets}
+                                  onApply={(ids) => {
+                                    onLinkPlates(ids, item);
+                                    setNotice(
+                                      `Планки поставлены на ${ids.length} ${ids.length === 1 ? "деталь" : ids.length < 5 ? "детали" : "деталей"}. Двигаете петли — планки двигаются сами.`,
+                                    );
+                                  }}
+                                />
+                              ) : null}
+                            </>
                           ) : item.kind === "minifix" ? (
                             <ConnectorModelPicker
                               item={item}

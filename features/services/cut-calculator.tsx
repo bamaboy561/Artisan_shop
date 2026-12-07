@@ -72,6 +72,8 @@ import {
   hardwareWorkHoles,
   holesToDrillCounts,
   mergeDrillCounts,
+  plateForHinge,
+  syncLinkedPlates,
   rotateHoles,
   sanitizeHardware,
   type HardwareItem,
@@ -4358,6 +4360,7 @@ export function CutCalculator({
                     id: row.id,
                     title: row.title,
                     size: `${row.width} × ${row.height}`,
+                    role: row.partRole,
                     // Только точное совпадение: у повёрнутой детали те же
                     // стороны оказались бы на других краях.
                     sameSize:
@@ -4400,11 +4403,44 @@ export function CutCalculator({
                 thickness={material.thicknessMm ?? 16}
                 quantity={parsePositive(drillingRow.quantity) || 1}
                 value={drillingRow.hardware ?? []}
-                onChange={(hardware) =>
-                  updateRow(drillingRow.id, {
-                    hardware: hardware.length ? hardware : undefined,
-                  })
-                }
+                onChange={(hardware) => {
+                  const hinges = hardware.filter(
+                    (item) => item.kind === "hinge",
+                  );
+                  setDetails((current) =>
+                    current.map((row) =>
+                      row.id === drillingRow.id
+                        ? {
+                            ...row,
+                            hardware: hardware.length ? hardware : undefined,
+                          }
+                        : hinges.length
+                          ? {
+                              ...row,
+                              hardware: syncLinkedPlates(row.hardware, hinges),
+                            }
+                          : row,
+                    ),
+                  );
+                }}
+                onLinkPlates={(ids, hinge) => {
+                  setDetails((current) =>
+                    current.map((row) =>
+                      ids.includes(row.id)
+                        ? {
+                            ...row,
+                            partRole: row.partRole ?? "side",
+                            hardware: [
+                              ...(row.hardware ?? []).filter(
+                                (item) => item.linkedFrom !== hinge.id,
+                              ),
+                              plateForHinge(hinge),
+                            ],
+                          }
+                        : row,
+                    ),
+                  );
+                }}
                 milling={drillingRow.milling}
                 onMillingChange={(milling) =>
                   updateRow(drillingRow.id, { milling })

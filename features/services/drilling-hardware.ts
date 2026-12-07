@@ -49,6 +49,9 @@ export type HardwareItem = {
   holes: HoleSpec[];
   // Только для «bazis»: отверстия из проекта Базиса на своих местах.
   points?: PartHole[];
+  // Только у планки петли: id петли на двери, за которой планка идёт —
+  // меняют петли, калькулятор двигает и планки.
+  linkedFrom?: string;
   // Модель из каталога: у петли (hinge-models.ts) к чашке добавляются
   // отверстия под крепёж, у эксцентрика (connector-models.ts) — его размеры.
   model?: string;
@@ -595,6 +598,9 @@ export function sanitizeHardware(value: unknown): HardwareItem[] | undefined {
         edge: item.edge === true,
         holes,
         ...(kind === "bazis" ? { points: sanitizePoints(item.points) } : {}),
+        ...(kind === "hingePlate" && typeof item.linkedFrom === "string"
+          ? { linkedFrom: item.linkedFrom }
+          : {}),
         ...(typeof item.model === "string" &&
         ((kind === "hinge" && hingeModel(item.model)) ||
           (kind === "minifix" && connectorModel(item.model)))
@@ -733,4 +739,35 @@ export function hardwareWorkHoles(
     }
   }
   return [...counts.values()];
+}
+
+/** Планка на боковину под петли двери: то же число и те же места. */
+export function plateForHinge(hinge: HardwareItem): HardwareItem {
+  return {
+    ...createHardware("hingePlate", "top"),
+    count: hinge.count,
+    offset: hinge.offset,
+    linkedFrom: hinge.id,
+  };
+}
+
+/**
+ * Петли на детали поменялись — планки на других деталях, связанные с
+ * ними, встают так же. Вернёт те же объекты, если менять нечего.
+ */
+export function syncLinkedPlates(
+  items: HardwareItem[] | undefined,
+  hinges: HardwareItem[],
+): HardwareItem[] | undefined {
+  if (!items?.length) return items;
+  let changed = false;
+  const next = items.map((item) => {
+    if (item.kind !== "hingePlate" || !item.linkedFrom) return item;
+    const hinge = hinges.find((entry) => entry.id === item.linkedFrom);
+    if (!hinge) return item;
+    if (item.count === hinge.count && item.offset === hinge.offset) return item;
+    changed = true;
+    return { ...item, count: hinge.count, offset: hinge.offset };
+  });
+  return changed ? next : items;
 }

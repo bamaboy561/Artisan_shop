@@ -8,6 +8,8 @@ import {
   holesToDrillCounts,
   rotateHoles,
   sanitizeHardware,
+  plateForHinge,
+  syncLinkedPlates,
 } from "../features/services/drilling-hardware";
 
 test("minifix on the left edge gives face cams and edge channels", () => {
@@ -114,4 +116,19 @@ test("hinge plate gives two Ø3 marks 32 mm apart, 37 mm from the front edge", (
     ],
   );
   assert.deepEqual(holesToDrillCounts(holes), { "3": 4 });
+});
+
+test("hinge plates follow their hinges", () => {
+  const hinge = { ...createHardware("hinge", "bottom"), count: 3, offset: 90 };
+  const plate = plateForHinge(hinge);
+  assert.equal(plate.kind, "hingePlate");
+  assert.equal(plate.side, "top");
+  assert.equal(plate.count, 3);
+  assert.equal(plate.linkedFrom, hinge.id);
+  const items = [plate];
+  assert.equal(syncLinkedPlates(items, [hinge]), items);
+  const moved = syncLinkedPlates(items, [{ ...hinge, offset: 120, count: 2 }])!;
+  assert.equal(moved[0].offset, 120);
+  assert.equal(moved[0].count, 2);
+  assert.equal(sanitizeHardware(moved)![0].linkedFrom, hinge.id);
 });
