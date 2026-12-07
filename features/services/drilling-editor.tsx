@@ -56,6 +56,15 @@ import {
   isDrillingError,
   type DrillingWarning,
 } from "./drilling-insights";
+import {
+  cloneItems,
+  holeTable,
+  holeTableText,
+  loadMyTemplates,
+  saveMyTemplates,
+  type CopyOptions,
+  type MyTemplate,
+} from "./drilling-pro";
 import { CONNECTOR_MODELS, connectorModel } from "./connector-models";
 import { HINGE_MODELS, HINGE_MOUNT_LABELS, hingeModel } from "./hinge-models";
 import {
@@ -1064,6 +1073,223 @@ export type DrillingCopyTarget = {
   role?: PartRole;
 };
 
+// Для тех, кто делает присадку каждый день: таблица координат с
+// копированием и свои шаблоны (хранятся в этом браузере).
+function DrillingProTools({
+  items,
+  byItem,
+  length,
+  width,
+  thickness,
+  role,
+  onApply,
+}: {
+  items: HardwareItem[];
+  byItem: Map<string, PartHole[]>;
+  length: number;
+  width: number;
+  thickness: number;
+  role?: PartRole;
+  onApply: (items: HardwareItem[], role?: PartRole) => void;
+}) {
+  const [templates, setTemplates] = useState<MyTemplate[]>(() =>
+    loadMyTemplates(),
+  );
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState("");
+  const [copied, setCopied] = useState(false);
+  const rows = holeTable(
+    items.map((item) => ({
+      label: itemLabel(item),
+      holes: byItem.get(item.id) ?? [],
+    })),
+    length,
+    width,
+    thickness,
+  );
+  const update = (next: MyTemplate[]) => {
+    setTemplates(next);
+    saveMyTemplates(next);
+  };
+  const saveTemplate = () => {
+    const title = name.trim();
+    if (!title || items.length === 0) return;
+    update([
+      {
+        id: `tpl-${Date.now().toString(36)}`,
+        name: title.slice(0, 60),
+        items: cloneItems(items),
+        role,
+      },
+      ...templates.filter((entry) => entry.name !== title),
+    ]);
+    setName("");
+    setNaming(false);
+  };
+  const copyTable = async () => {
+    try {
+      await navigator.clipboard.writeText(holeTableText(rows));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <>
+      <details className="rounded-xl border border-[color:var(--line)] px-3 py-2">
+        <summary className="cursor-pointer text-[13px] font-semibold">
+          Мои шаблоны{templates.length ? ` (${templates.length})` : ""}
+        </summary>
+        <div className="mt-2 grid gap-2">
+          <p className="text-[12px] leading-5 text-[var(--muted)]">
+            Сохраните присадку, которую ставите часто, и ставьте её на другие
+            детали одним нажатием. Шаблоны хранятся в этом браузере.
+          </p>
+          {templates.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {templates.map((template) => (
+                <span
+                  key={template.id}
+                  className="inline-flex items-center rounded-full border border-[color:var(--line)] bg-[var(--surface)] text-[12.5px]"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onApply(
+                        cloneItems(template.items),
+                        (template.role as PartRole | undefined) ?? undefined,
+                      )
+                    }
+                    title="Поставить на эту деталь (заменит присадку, можно отменить)"
+                    className="py-1 pr-1.5 pl-3 font-semibold hover:text-[var(--accent)]"
+                  >
+                    {template.name}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      update(
+                        templates.filter((entry) => entry.id !== template.id),
+                      )
+                    }
+                    aria-label={`Удалить шаблон ${template.name}`}
+                    className="flex size-6 items-center justify-center rounded-full text-[var(--muted)] hover:text-[#b42318]"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {naming ? (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                saveTemplate();
+              }}
+              className="flex flex-wrap gap-2"
+            >
+              <input
+                autoFocus
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Например: боковина 720, 2 петли"
+                className="h-9 min-w-0 flex-1 rounded-lg border border-[color:var(--line)] bg-[var(--surface-strong)] px-2.5 text-[13px]"
+              />
+              <button
+                type="submit"
+                disabled={!name.trim()}
+                className="h-9 rounded-full bg-[var(--accent)] px-4 text-[13px] font-semibold text-[var(--accent-ink)] disabled:opacity-40"
+              >
+                Сохранить
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setNaming(true)}
+              disabled={items.length === 0}
+              className="justify-self-start text-[12.5px] font-semibold text-[var(--accent)] underline underline-offset-2 disabled:text-[var(--muted)] disabled:no-underline"
+            >
+              {items.length === 0
+                ? "Добавьте фурнитуру, чтобы сохранить шаблон"
+                : "+ Сохранить эту присадку как шаблон"}
+            </button>
+          )}
+        </div>
+      </details>
+
+      {rows.length > 0 ? (
+        <details className="rounded-xl border border-[color:var(--line)] px-3 py-2">
+          <summary className="cursor-pointer text-[13px] font-semibold">
+            Таблица координат ({rows.length} отв.)
+          </summary>
+          <div className="mt-2 grid gap-2">
+            <p className="text-[12px] leading-5 text-[var(--muted)]">
+              X — вдоль длины, Y — вдоль ширины, от точки «0» на чертеже (пласть
+              A). Z у торцевых — от пласти A.
+            </p>
+            <div className="max-h-64 overflow-auto rounded-lg border border-[color:var(--line)]">
+              <table className="w-full text-left text-[12px] tabular-nums">
+                <thead className="sticky top-0 bg-[var(--surface)] text-[var(--muted)]">
+                  <tr>
+                    {[
+                      "№",
+                      "X",
+                      "Y",
+                      "Z",
+                      "Ø",
+                      "Глуб.",
+                      "Пласть",
+                      "Для чего",
+                    ].map((head) => (
+                      <th key={head} className="px-2 py-1 font-medium">
+                        {head}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr
+                      key={row.n}
+                      className="border-t border-[color:var(--line)]"
+                    >
+                      <td className="px-2 py-1 text-[var(--muted)]">{row.n}</td>
+                      <td className="px-2 py-1">{row.x}</td>
+                      <td className="px-2 py-1">{row.y}</td>
+                      <td className="px-2 py-1">{row.z ?? "—"}</td>
+                      <td className="px-2 py-1">{row.diameter}</td>
+                      <td className="px-2 py-1">{row.depth}</td>
+                      <td className="px-2 py-1 whitespace-nowrap">
+                        {row.face}
+                      </td>
+                      <td className="px-2 py-1 whitespace-nowrap">
+                        {row.purpose}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <button
+              type="button"
+              onClick={copyTable}
+              className="inline-flex h-9 items-center gap-1.5 justify-self-start rounded-full border border-[color:var(--line)] px-4 text-[13px] font-semibold hover:border-[var(--foreground)]"
+            >
+              <CopyIcon className="size-4" />
+              {copied
+                ? "Скопировано — вставьте в Excel"
+                : "Скопировать таблицу"}
+            </button>
+          </div>
+        </details>
+      ) : null}
+    </>
+  );
+}
+
 // Три уровня проверки: ошибка — так сверлить нельзя, «проверьте» — можно,
 // но лучше посмотреть, совет — подсказка по типовой сборке.
 const WARNING_ORDER = { error: 0, check: 1, hint: 2 } as const;
@@ -1128,7 +1354,7 @@ export function DrillingEditor({
   onPrev?: () => void;
   onNext?: () => void;
   copyTargets?: DrillingCopyTarget[];
-  onCopyTo?: (ids: string[]) => void;
+  onCopyTo?: (ids: string[], options: CopyOptions) => void;
   /** Поставить на эти детали планки под петлю — они пойдут за петлёй. */
   onLinkPlates?: (ids: string[], hinge: HardwareItem) => void;
   /** Края с кромкой: на чертеже пунктиром снаружи. */
@@ -1144,6 +1370,10 @@ export function DrillingEditor({
   const [selected, setSelected] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [copyOpen, setCopyOpen] = useState(false);
+  const [copyOptions, setCopyOptions] = useState<CopyOptions>({
+    mode: "replace",
+    mirror: false,
+  });
   const [copyIds, setCopyIds] = useState<Set<string>>(
     () =>
       new Set(
@@ -1346,26 +1576,33 @@ export function DrillingEditor({
           text: "Нажмите «Добавить фурнитуру» и выберите, что поставить.",
           tone: "info",
         }
-      : warnings.size > 0
+      : warnings.errors > 0
         ? {
             key: "warn",
-            icon: "⚠",
-            text: "Проверьте фурнитуру с жёлтой отметкой — там написано, что поправить.",
+            icon: "⛔",
+            text: "Есть ошибка — у фурнитуры с красной отметкой. Нажмите «Исправить» или «Показать на чертеже».",
             tone: "warn",
           }
-        : !touched && hasEditable
+        : [...warnings.values()].flat().some((w) => w.level === "check")
           ? {
-              key: "check",
-              icon: "👆",
-              text: "Отверстия стоят. Нажмите на отверстие или строку ниже — увидите размеры. Отверстие можно потянуть.",
-              tone: "info",
+              key: "warn",
+              icon: "⚠",
+              text: "Проверьте фурнитуру с жёлтой отметкой — там написано, на что посмотреть.",
+              tone: "warn",
             }
-          : {
-              key: "done",
-              icon: "✓",
-              text: "Готово. Цена — внизу окна. Если есть такая же деталь — «Копировать».",
-              tone: "done",
-            };
+          : !touched && hasEditable
+            ? {
+                key: "check",
+                icon: "👆",
+                text: "Отверстия стоят. Нажмите на отверстие или строку ниже — увидите размеры. Отверстие можно потянуть.",
+                tone: "info",
+              }
+            : {
+                key: "done",
+                icon: "✓",
+                text: "Готово. Цена — внизу окна. Если есть такая же деталь — «Копировать».",
+                tone: "done",
+              };
   // Нажали на отверстие на чертеже: выбираем фурнитуру и показываем её
   // карточку в списке.
   const selectFromDrawing = (id: string) => {
@@ -1494,9 +1731,9 @@ export function DrillingEditor({
     });
   const applyCopy = () => {
     if (!onCopyTo || copyIds.size === 0) return;
-    onCopyTo([...copyIds]);
+    onCopyTo([...copyIds], copyOptions);
     setNotice(
-      `Присадку скопировали на ${copyIds.size} ${copyIds.size === 1 ? "деталь" : copyIds.size < 5 ? "детали" : "деталей"}.`,
+      `Присадку ${copyOptions.mode === "add" ? "добавили" : "скопировали"}${copyOptions.mirror ? " зеркально" : ""} на ${copyIds.size} ${copyIds.size === 1 ? "деталь" : copyIds.size < 5 ? "детали" : "деталей"}.`,
     );
     setCopyOpen(false);
   };
@@ -1659,9 +1896,63 @@ export function DrillingEditor({
                   <p className="text-sm font-semibold">
                     Скопировать присадку на детали
                   </p>
+                  <div className="grid gap-1 text-[13px]">
+                    <label className="flex items-start gap-2">
+                      <input
+                        type="radio"
+                        name="drill-copy-mode"
+                        checked={copyOptions.mode === "replace"}
+                        onChange={() =>
+                          setCopyOptions((current) => ({
+                            ...current,
+                            mode: "replace",
+                          }))
+                        }
+                        className="mt-1"
+                      />
+                      <span>
+                        <b>Заменить</b> — присадка на выбранных деталях станет
+                        такой же
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2">
+                      <input
+                        type="radio"
+                        name="drill-copy-mode"
+                        checked={copyOptions.mode === "add"}
+                        onChange={() =>
+                          setCopyOptions((current) => ({
+                            ...current,
+                            mode: "add",
+                          }))
+                        }
+                        className="mt-1"
+                      />
+                      <span>
+                        <b>Добавить</b> — к той присадке, что уже есть
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2">
+                      <input
+                        type="checkbox"
+                        checked={copyOptions.mirror}
+                        onChange={(event) =>
+                          setCopyOptions((current) => ({
+                            ...current,
+                            mirror: event.target.checked,
+                          }))
+                        }
+                        className="mt-1"
+                      />
+                      <span>
+                        <b>Зеркально</b> — для парной детали (левая ↔ правая
+                        боковина): {edgeName("top", role, SIDE_LABELS)} и{" "}
+                        {edgeName("bottom", role, SIDE_LABELS)} меняются местами
+                      </span>
+                    </label>
+                  </div>
                   <p className="text-[12px] leading-5 text-[var(--muted)]">
-                    Фурнитура на выбранных деталях заменится этой. Детали того
-                    же размера отмечены сразу.
+                    Детали того же размера отмечены сразу.
                   </p>
                   <div className="grid max-h-60 gap-1 overflow-y-auto">
                     {copyTargets.map((target) => (
@@ -2198,6 +2489,21 @@ export function DrillingEditor({
                   </div>
                 );
               })}
+
+              <DrillingProTools
+                items={value}
+                byItem={byItem}
+                length={length}
+                width={width}
+                thickness={thickness}
+                role={role}
+                onApply={(items, templateRole) => {
+                  change(items);
+                  if (templateRole && onRoleChange) onRoleChange(templateRole);
+                  setSelected(null);
+                  setNotice("Шаблон поставлен. Если не то — «Отменить» внизу.");
+                }}
+              />
 
               <details
                 open={hasMilling(milling)}

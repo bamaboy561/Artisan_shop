@@ -52,6 +52,7 @@ import {
 import { optimizeCutting } from "@/features/services/cut-optimizer";
 import type { DetailGroup } from "@/features/services/cut-list-import";
 import { DrillingEditor } from "@/features/services/drilling-editor";
+import { copyOnto } from "@/features/services/drilling-pro";
 import { drillingWarnings, isDrillingError } from "@/features/services/drilling-insights";
 import { connectorModel } from "@/features/services/connector-models";
 import {
@@ -4447,23 +4448,23 @@ export function CutCalculator({
                       ).reduce((sum, count) => sum + count, 0),
                     ),
                   }))}
-                onCopyTo={(ids) => {
+                onCopyTo={(ids, options) => {
                   const source = drillingRow.hardware ?? [];
                   setDetails((current) =>
                     current.map((row) =>
                       ids.includes(row.id)
                         ? {
                             ...row,
-                            partRole: drillingRow.partRole,
-                            hardware: source.length
-                              ? source.map((item) => ({
-                                  ...item,
-                                  id: `hw-${Math.random().toString(36).slice(2, 9)}`,
-                                  holes: item.holes.map((hole) => ({
-                                    ...hole,
-                                  })),
-                                }))
-                              : undefined,
+                            partRole:
+                              options.mode === "add" && row.partRole
+                                ? row.partRole
+                                : drillingRow.partRole,
+                            hardware: copyOnto(
+                              row.hardware,
+                              source,
+                              options,
+                              parsePositive(row.height),
+                            ),
                           }
                         : row,
                     ),
