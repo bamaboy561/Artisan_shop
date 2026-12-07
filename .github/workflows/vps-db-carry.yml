@@ -1,0 +1,81 @@
+name: "Сервер: перенос из старой базы"
+
+# Переносит записи, появившиеся в старой базе (Vercel/Neon) после копирования,
+# в базу на сервере (deploy/vps/db-carry.sh): добавляет недостающие строки,
+# обновляет те, что в старой базе новее, адреса Vercel Blob -> /files/.
+#   check — показать, что будет перенесено (ничего не меняет)
+#   carry — копия базы на сервере, затем перенос
+# В лог идут только числа.
+#
+# Секреты: VPS_HOST, VPS_SSH_KEY, VERCEL_TOKEN.
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: "С какого момента (UTC), например 2026-12-07 14:30"
+        type: string
+        required: true
+      action:
+        description: "Действие"
+        type: choice
+        options: [check, carry]
+        default: check
+
+concurrency:
+  group: vps-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  carry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: SSH к серверу
+        uses: ./.github/actions/vps-ssh
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+
+      - name: Клиент PostgreSQL 17
+        run: |
+          sudo install -d /etc/apt/keyrings
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor --yes -o /etc/apt/keyrings/postgresql.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -q
+          sudo apt-get install -y -q postgresql-client-17
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Адрес старой базы
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VPS_ENV_EXTRA: ${{ secrets.VPS_ENV_EXTRA }}
+        run: |
+          umask 077
+          ssh vps 'cat /srv/artisan/shared/vercel-secrets.env 2>/dev/null || true' > extra.env
+          printf '%s\n' "$VPS_ENV_EXTRA" >> extra.env
+          python3 deploy/vps/vercel-env.py --source-db --extra extra.env > source.url
+          rm -f extra.env
+
+      - name: Перенос
+        env:
+          SINCE: ${{ inputs.since }}
+          ACTION: ${{ inputs.action }}
+        run: |
+          ssh -fN -L 15432:127.0.0.1:5432 vps
+          TARGET="$(ssh vps 'set -a; . /srv/artisan/shared/db.env; set +a; printf %s "${DATABASE_URL%%\?*}"' | sed -E 's#@127\.0\.0\.1:5432/#@127.0.0.1:15432/#')"
+          if [ "$ACTION" = carry ]; then
+            ssh vps 'set -e; set -a; . /srv/artisan/shared/db.env; set +a
+              pg_dump "${DATABASE_URL%%\?*}" -Fc -f "/srv/artisan/backups/artisan-before-carry-$(date +%Y-%m-%d-%H%M).dump"'
+            echo "Копия базы перед переносом сделана"
+          fi
+          mkdir -p work && cd work
+          bash ../deploy/vps/db-carry.sh "$(cat ../source.url)" "$TARGET" "$SINCE" "$ACTION"
+
+      - name: Убрать ключ
+        if: always()
+        run: rm -rf ~/.ssh/id_ed25519 source.url work
