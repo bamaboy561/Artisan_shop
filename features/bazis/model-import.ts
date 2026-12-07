@@ -16,6 +16,8 @@ import type { BazisViewPanel, BazisViewProject } from "./project-view";
 const MIN_THICKNESS = 2;
 const MAX_THICKNESS = 60;
 const MIN_SIDE = 30;
+// Ходовые толщины плит, мм: по ним выбираем единицы модели.
+const COMMON_THICKNESS = [3, 4, 6, 8, 10, 12, 16, 18, 19, 22, 25, 28, 32, 38];
 
 type Piece = {
   name: string;
@@ -25,6 +27,12 @@ type Piece = {
   origin: THREE.Vector3;
   edges: [THREE.Vector3, THREE.Vector3, THREE.Vector3];
 };
+
+// Единицы, которые формат задаёт сам: Collada (загрузчик уже перевёл
+// в метры по <unit>) и glTF — метры. Для остальных угадываем.
+function knownScale(file: File) {
+  return /\.(dae|glb|gltf)$/i.test(file.name) ? 1000 : null;
+}
 
 async function loadObject(file: File): Promise<THREE.Object3D> {
   const name = file.name.toLowerCase();
@@ -104,7 +112,13 @@ function splitPieces(geometry: THREE.BufferGeometry) {
   const vertexOf = (triangle: number, corner: number) =>
     index ? index.getX(triangle * 3 + corner) : triangle * 3 + corner;
 
-  // Одинаковые точки (с точностью 0,01 единицы модели) — одна вершина.
+  // Одинаковые точки — одна вершина. Допуск от размера объекта, а не в
+  // единицах модели: в метрах 0,01 склеило бы стороны доски 3 мм.
+  geometry.computeBoundingBox();
+  const extent = geometry.boundingBox
+    ? geometry.boundingBox.getSize(new THREE.Vector3()).length()
+    : 1;
+  const step = Math.max(extent * 1e-6, 1e-9);
   const keys = new Map<string, number>();
   const keyOf = (vertex: number) => {
     const key = [
@@ -112,7 +126,7 @@ function splitPieces(geometry: THREE.BufferGeometry) {
       position.getY(vertex),
       position.getZ(vertex),
     ]
-      .map((value) => Math.round(value * 100))
+      .map((value) => Math.round(value / step))
       .join(",");
     let id = keys.get(key);
     if (id === undefined) {
@@ -256,12 +270,18 @@ function guessScale(pieces: Piece[]) {
   const size = bounds.getSize(new THREE.Vector3());
   const largest = Math.max(size.x, size.y, size.z);
 
-  for (const factor of [1, 10, 1000, 25.4]) {
+  // Подходит несколько единиц (сантиметры и дюймы часто оба): берём ту, при
+  // которой типичная доска ближе к ходовой толщине плиты.
+  const plausible = [1, 10, 1000, 25.4].filter((factor) => {
     const total = largest * factor;
     const board = typical * factor;
-    if (total >= 200 && total <= 10_000 && board >= 3 && board <= 40) {
-      return factor;
-    }
+    return total >= 200 && total <= 10_000 && board >= 3 && board <= 40;
+  });
+  const miss = (factor: number) =>
+    Math.min(...COMMON_THICKNESS.map((mm) => Math.abs(typical * factor - mm)));
+
+  if (plausible.length > 0) {
+    return plausible.sort((a, b) => miss(a) - miss(b))[0];
   }
 
   for (const factor of [1, 10, 1000, 25.4]) {
@@ -339,7 +359,7 @@ export async function readModelProject(file: File): Promise<BazisViewProject> {
     throw new Error("В модели не нашли деталей.");
   }
 
-  const scale = guessScale(pieces);
+  const scale = knownScale(file) ?? guessScale(pieces);
   const materials: string[] = [];
   const panels: BazisViewPanel[] = [];
 

@@ -304,9 +304,29 @@ export function CutListImportPanel({
       const { readModelProject, modelProjectDetails } =
         await import("@/features/bazis/model-import");
       const project = await readModelProject(file);
-      setBazisChoice(null);
       setBazisPreviewFile(file);
-      applyResult({ details: modelProjectDetails(project), skippedLines: 0 });
+      // Материалы модели сопоставляем с материалами сайта так же, как у
+      // Базиса: даже один материал выбирается по названию, а не остаётся
+      // прежним.
+      const groups = groupDetailsByMaterial(modelProjectDetails(project));
+      const materials = prepareGroups(groups);
+
+      if (groups.length > 1) {
+        setBazisChoice({
+          orderName: project.orderName,
+          groups,
+          source: "table",
+        });
+        setFeedback(null);
+        return;
+      }
+
+      setBazisChoice(
+        materialMatching
+          ? { orderName: project.orderName, groups, source: "table" }
+          : null,
+      );
+      applyBazisGroup(groups[0], groups, "table", materials);
     } catch (error) {
       setFeedback({
         tone: "error",
