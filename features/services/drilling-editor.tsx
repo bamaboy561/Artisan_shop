@@ -66,7 +66,11 @@ import {
   type CopyOptions,
   type MyTemplate,
 } from "./drilling-pro";
-import { CONNECTOR_MODELS, connectorModel } from "./connector-models";
+import {
+  CONNECTOR_MODELS,
+  SHELF_PIN_MODELS,
+  connectorModel,
+} from "./connector-models";
 import { HINGE_MODELS, HINGE_MOUNT_LABELS, hingeModel } from "./hinge-models";
 import {
   PART_ROLES,
@@ -333,26 +337,52 @@ function ConnectorModelPicker({
                     indent: next.indent,
                     holes: next.holes.map((hole) => ({ ...hole })),
                   }
-                : { model: undefined },
+                : {
+                    model: undefined,
+                    // После стяжки без канала (VB 35) — снова корпус и канал.
+                    ...(item.holes.length < 2
+                      ? {
+                          holes: HARDWARE.minifix.defaults.holes.map(
+                            (hole) => ({ ...hole }),
+                          ),
+                        }
+                      : {}),
+                  },
             );
           }}
         >
           <option value="">Свои размеры</option>
-          {CONNECTOR_MODELS.map((entry) => (
-            <option key={entry.id} value={entry.id}>
-              {entry.name}
-            </option>
-          ))}
+          {[...new Set(CONNECTOR_MODELS.map((entry) => entry.brand))].map(
+            (brand) => (
+              <optgroup key={brand} label={brand}>
+                {CONNECTOR_MODELS.filter((entry) => entry.brand === brand).map(
+                  (entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.name}
+                    </option>
+                  ),
+                )}
+              </optgroup>
+            ),
+          )}
         </select>
       </label>
       {model ? (
         <p className="leading-5 text-[var(--muted)]">
           Корпус Ø{fmtMm(model.holes[0].diameter)} глубина{" "}
-          {fmtMm(model.holes[0].depth)}, шток Ø{fmtMm(model.holes[1].diameter)}{" "}
-          на {fmtMm(model.holes[1].depth)} мм в торец, {fmtMm(model.indent)} мм
-          от края. Для плиты {fmtMm(model.thickness[0])}–
-          {fmtMm(model.thickness[1])} мм.
-          {model.verified ? "" : " Размеры проверит технолог."}
+          {fmtMm(model.holes[0].depth)}, {fmtMm(model.indent)} мм от края
+          {model.holes[1]
+            ? `, канал Ø${fmtMm(model.holes[1].diameter)} на ${fmtMm(model.holes[1].depth)} мм в торец`
+            : ", в торец не сверлим"}
+          . В боковину: Ø{fmtMm(model.partner.diameter)} ×{" "}
+          {fmtMm(model.partner.depth)}. Для плиты{" "}
+          {model.thickness[0] === model.thickness[1]
+            ? fmtMm(model.thickness[0])
+            : `${fmtMm(model.thickness[0])}–${fmtMm(model.thickness[1])}`}{" "}
+          мм.
+          {model.verified
+            ? " Размеры — из схемы крепежа цеха в Базисе."
+            : " Размеры проверит технолог."}
         </p>
       ) : null}
     </div>
@@ -360,6 +390,58 @@ function ConnectorModelPicker({
 }
 
 const fmtMm = (value: number) => String(value).replace(".", ",");
+
+// Полкодержатели из каталога: глубина в боковину и что сверлят на полке.
+function ShelfPinPicker({
+  item,
+  onChange,
+}: {
+  item: HardwareItem;
+  onChange: (patch: Partial<HardwareItem>) => void;
+}) {
+  const current = SHELF_PIN_MODELS.find(
+    (entry) =>
+      entry.hole.diameter === item.holes[0]?.diameter &&
+      entry.hole.depth === item.holes[0]?.depth,
+  );
+  return (
+    <div className="grid gap-1.5 rounded-lg bg-[var(--surface)] px-2.5 py-2 text-[12px]">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="shrink-0 text-[var(--muted)]">Какие:</span>
+        {SHELF_PIN_MODELS.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            aria-pressed={current?.id === entry.id}
+            onClick={() =>
+              onChange({
+                holes: [{ ...entry.hole }],
+                indent: entry.indent,
+                spacing: entry.spacing,
+              })
+            }
+            className={cn(
+              "min-h-7 rounded-full border px-2.5 py-1 leading-4 transition",
+              current?.id === entry.id
+                ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                : "border-[color:var(--line)] hover:border-[var(--accent)]",
+            )}
+          >
+            {entry.name}
+          </button>
+        ))}
+      </div>
+      {current ? (
+        <p className="leading-5 text-[var(--muted)]">
+          В боковину Ø{fmtMm(current.hole.diameter)} ×{" "}
+          {fmtMm(current.hole.depth)}, {fmtMm(current.indent)} мм от края, шаг{" "}
+          {fmtMm(current.spacing)} — {current.source}.
+          {current.shelfNote ? ` ${current.shelfNote}` : ""}
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
 // Ходовые размеры из каталога: межосевое ручек и длины направляющих.
 const HANDLE_SPACINGS = [64, 96, 128, 160, 192, 224, 256, 320];
@@ -2450,6 +2532,11 @@ export function DrillingEditor({
                               item={item}
                               onChange={(patch) => update(item.id, patch)}
                             />
+                          ) : item.kind === "shelfPins" ? (
+                            <ShelfPinPicker
+                              item={item}
+                              onChange={(patch) => update(item.id, patch)}
+                            />
                           ) : item.kind === "handle" ||
                             item.kind === "slide" ? (
                             <QuickSizes
@@ -2467,7 +2554,7 @@ export function DrillingEditor({
                               onPick={(spacing) => update(item.id, { spacing })}
                               note={
                                 item.kind === "slide"
-                                  ? "Nuomi YOUTH и MEHR, SMART, SO-CLASS, Push open — из каталога. Точные места крепежа проверит технолог."
+                                  ? "Nuomi YOUTH и MEHR, SMART, SO-CLASS, Push open, Hettich Actro YOU — из каталога. Точные места крепежа проверит технолог."
                                   : undefined
                               }
                             />

@@ -233,6 +233,7 @@ export function drillingWarnings(
     for (const hole of holes) {
       if (hole.kind !== "face") continue;
       faces.push({ item, hole });
+      if (hole.opensEdge) continue;
       const radius = hole.diameter / 2;
       const gap = Math.min(
         hole.x - radius,
@@ -336,7 +337,7 @@ export function roleWarnings(
         warnings.push({
           itemId: item.id,
           level: "check",
-          text: `${model.name} рассчитан на плиту ${fmt(model.thickness[0])}–${fmt(model.thickness[1])} мм, а деталь ${fmt(thickness)} мм.`,
+          text: `${model.name} рассчитан на плиту ${model.thickness[0] === model.thickness[1] ? fmt(model.thickness[0]) : `${fmt(model.thickness[0])}–${fmt(model.thickness[1])}`} мм, а деталь ${fmt(thickness)} мм.`,
         });
       }
     } else if (known && item.kind === "shelfPins" && facade) {

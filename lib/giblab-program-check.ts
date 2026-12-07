@@ -40,7 +40,10 @@ export function checkXncProgram(program: string, part: string): ProgramIssue[] {
     const x = num(attr(tag, "x"));
     const y = num(attr(tag, "y"));
     const dp = attr(tag, "dp");
-    const r = (tools.get(attr(tag, "name") ?? "") ?? 0) / 2;
+    // Корпус стяжки VB 35 (Ø20) по схеме выходит в торец на 0,5 мм —
+    // допуск 1 мм только для фрезы Ø20.
+    const tool = tools.get(attr(tag, "name") ?? "") ?? 0;
+    const r = tool / 2 - (tool === 20 ? 1 : 0);
     if (
       !(
         x - r >= -0.05 &&

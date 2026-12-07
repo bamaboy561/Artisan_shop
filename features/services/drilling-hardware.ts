@@ -71,6 +71,9 @@ export type PartHole =
       depth: number;
       // Сверлится с обратной стороны детали (вид всё равно на лицевую).
       back?: boolean;
+      // Корпус стяжки без канала (Hettich VB 35): чуть выходит в торец,
+      // чтобы вошла головка дюбеля, — так и задумано.
+      opensEdge?: boolean;
     }
   | {
       kind: "edge";
@@ -375,6 +378,9 @@ function holesForSide(
       // Глубина 0 или больше толщины — сквозное.
       depth: spec.depth > 0 ? Math.min(spec.depth, thickness) : thickness,
       ...(item.back ? { back: true } : {}),
+      ...(item.kind === "minifix" && item.holes.length === 1
+        ? { opensEdge: true }
+        : {}),
     });
   };
   const edge = (position: number, spec: HoleSpec) => {
@@ -447,7 +453,8 @@ export function slideHoleDepths(item: HardwareItem) {
 function isInside(hole: PartHole, length: number, width: number) {
   if (!(hole.diameter > 0 && hole.depth > 0)) return false;
   if (hole.kind === "face") {
-    const radius = hole.diameter / 2;
+    // Корпус VB 35 выходит в торец до 1 мм — это нормально.
+    const radius = hole.diameter / 2 - (hole.opensEdge ? 1 : 0);
     return (
       hole.x - radius >= -0.01 &&
       hole.y - radius >= -0.01 &&
