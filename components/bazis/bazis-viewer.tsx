@@ -68,6 +68,41 @@ const BEACON_MS = 2200;
 const BEACON_WAVES = 6;
 const FOCUS_MAX_ZOOM = 2.6;
 
+// Плавный показ (страница сборки): камера не облетает изделие заново, а
+// мягко переезжает от того, что видно сейчас, к новой детали; деталь один
+// раз чуть приподнимается, без мигания.
+type ShowTiming = {
+  intro: number;
+  focus: number;
+  pulse: number;
+  pulses: number;
+  grow: number;
+  flash: boolean;
+  total: number;
+};
+const CLASSIC_SHOW: ShowTiming = {
+  intro: INTRO_MS,
+  focus: PULSE_MS,
+  pulse: PULSE_MS,
+  pulses: PULSES,
+  grow: 0.22,
+  flash: true,
+  total: ANIMATION_MS,
+};
+const GLIDE_MS = 820;
+const SOFT_PULSE_MS = 1100;
+const SMOOTH_SHOW: ShowTiming = {
+  intro: 0,
+  focus: GLIDE_MS,
+  pulse: SOFT_PULSE_MS,
+  pulses: 1,
+  grow: 0.07,
+  flash: false,
+  total: Math.max(GLIDE_MS, SOFT_PULSE_MS),
+};
+const SMOOTH_BEACON_WAVES = 2;
+const SMOOTH_MAX_ZOOM = 1.8;
+
 // Разборка: насколько далеко детали расходятся от середины изделия и как
 // долго идёт переход между собранным и разобранным видом.
 const EXPLODE_SPREAD = 0.85;
@@ -706,6 +741,8 @@ export function BazisViewer({
   exploded,
   selectColor,
   canvasClassName = "bg-[#f6f4f0]",
+  ghostBoxes,
+  smooth = false,
 }: {
   boxes: BazisViewerBox[];
   // Пары деталей, скреплённых одной фурнитурой: по ним строится порядок
@@ -745,6 +782,11 @@ export function BazisViewer({
   selectColor?: number[];
   // Фон окна макета.
   canvasClassName?: string;
+  // Детали-призраки: видны едва-едва, по ним не нажать (ещё не поставленные
+  // в пошаговой сборке — чтобы видеть, во что всё превратится).
+  ghostBoxes?: number[];
+  // Плавные переходы камеры между деталями и шагами (см. SMOOTH_SHOW).
+  smooth?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [view, setView] = useState<ViewState>(DEFAULT_VIEW);
@@ -847,6 +889,16 @@ export function BazisViewer({
     () => (doneBoxes?.length ? new Set(doneBoxes) : null),
     [doneBoxes],
   );
+  const ghostSet = useMemo(
+    () => (ghostBoxes?.length ? new Set(ghostBoxes) : null),
+    [ghostBoxes],
+  );
+  // Тайминг текущего показа и откуда камера начинает переезд: середина
+  // и приближение последнего нарисованного кадра.
+  const showTiming = useRef<ShowTiming>(CLASSIC_SHOW);
+  const lastCamera = useRef<{ center: number[]; zoom: number } | null>(null);
+  const glideFrom = useRef<{ center: number[]; zoom: number } | null>(null);
+  const shownOnce = useRef(false);
   // Грани, нарисованные в последний раз, в экранных точках: по ним ищем
   // деталь под пальцем. Последние в списке лежат сверху.
   const hitFaces = useRef<Array<{ box: number; points: number[][] }>>([]);
@@ -882,12 +934,14 @@ export function BazisViewer({
 
     return {
       center: min.map((value, axis) => (value + max[axis]) / 2),
+      // В плавном режиме ближе не подлетаем: вокруг детали остаётся
+      // изделие, видно, куда она встаёт.
       zoom: Math.min(
-        FOCUS_MAX_ZOOM,
-        Math.max(1, (scene.radius * 0.4) / radius),
+        smooth ? SMOOTH_MAX_ZOOM : FOCUS_MAX_ZOOM,
+        Math.max(1, (scene.radius * (smooth ? 0.32 : 0.4)) / radius),
       ),
     };
-  }, [explode, highlightBoxes, scene, showing]);
+  }, [explode, highlightBoxes, scene, showing, smooth]);
 
   function stopAnimation() {
     cancelAnimationFrame(frameRef.current);
@@ -1205,11 +1259,16 @@ export function BazisViewer({
     }
 
     let start: number | null = null;
+    // Первый показ (деталь из QR-кода) — с облётом; дальше в плавном режиме
+    // камера просто переезжает, повороты сборщика сохраняются.
+    const glide = smooth && shownOnce.current;
+    const timing = glide ? SMOOTH_SHOW : CLASSIC_SHOW;
+    shownOnce.current = true;
     const tick = (now: number) => {
       start ??= now;
       const passed = now - start;
 
-      if (passed >= ANIMATION_MS) {
+      if (passed >= timing.total) {
         setElapsed(null);
         return;
       }
@@ -1219,13 +1278,23 @@ export function BazisViewer({
     };
 
     frameRef.current = requestAnimationFrame((now) => {
-      // Показ заканчивается в обычном общем виде.
-      setView(DEFAULT_VIEW);
+      showTiming.current = timing;
+      glideFrom.current = glide ? lastCamera.current : null;
+
+      if (glide) {
+        // Сдвиг рукой сбрасываем плавно вместе с переездом: без рывка.
+        setView((current) => ({ ...current, panX: 0, panY: 0 }));
+      } else {
+        // Показ заканчивается в обычном общем виде.
+        setView(DEFAULT_VIEW);
+      }
       setFocused(true);
       tick(now);
     });
 
     return () => cancelAnimationFrame(frameRef.current);
+    // smooth задаётся один раз при создании окна.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [animationKey, markedBoxes]);
 
   useEffect(() => {
@@ -1238,11 +1307,12 @@ export function BazisViewer({
     }
 
     let frame = 0;
-    const start = performance.now() + ANIMATION_MS;
+    const start = performance.now() + showTiming.current.total;
+    const waves = smooth ? SMOOTH_BEACON_WAVES : BEACON_WAVES;
     const tick = (now: number) => {
       const passed = now - start;
 
-      if (passed >= BEACON_MS * BEACON_WAVES) {
+      if (passed >= BEACON_MS * waves) {
         setBeacon(null);
         return;
       }
@@ -1257,7 +1327,7 @@ export function BazisViewer({
       cancelAnimationFrame(frame);
       setBeacon(null);
     };
-  }, [animationKey, focused, showing]);
+  }, [animationKey, focused, showing, smooth]);
 
   // Колесо мыши: свой обработчик с passive: false, иначе страница
   // прокручивается вместе с приближением. Приближаем к точке под курсором.
@@ -1351,29 +1421,36 @@ export function BazisViewer({
     context.clearRect(0, 0, size.width, size.height);
 
     // Первые мгновения показа камера подлетает к изделию сбоку и сверху.
+    const timing = showTiming.current;
     const intro =
-      elapsed !== null && elapsed < INTRO_MS
-        ? easeOutCubic(elapsed / INTRO_MS)
+      elapsed !== null && elapsed < timing.intro
+        ? easeOutCubic(elapsed / timing.intro)
         : 1;
     // Камера наезжает на деталь во время первого «вдоха».
-    const focus =
+    const focusRaw =
       focusTarget && focused
         ? elapsed === null
           ? 1
-          : easeOutCubic(
-              Math.min(1, Math.max(0, (elapsed - INTRO_MS) / PULSE_MS)),
-            )
+          : Math.min(1, Math.max(0, (elapsed - timing.intro) / timing.focus))
         : 0;
+    const from = elapsed !== null ? glideFrom.current : null;
+    const focus = from ? easeInOutCubic(focusRaw) : easeOutCubic(focusRaw);
     // Разобранный блок показываем отдельно: камера переезжает к нему,
     // остальное изделие растворяется.
     const blockView =
       explodedBlock !== null ? scene.blockViews.get(explodedBlock) : undefined;
     const isolate = blockView ? blockAmount : 0;
+    const startCenter = from?.center ?? scene.center;
+    const startZoom = from?.zoom ?? 1;
     const baseCenter = focusTarget
-      ? scene.center.map((value, axis) =>
+      ? startCenter.map((value, axis) =>
           mix(value, focusTarget.center[axis], focus),
         )
-      : scene.center;
+      : from && focused
+        ? startCenter.map((value, axis) =>
+            mix(value, scene.center[axis], focus),
+          )
+        : scene.center;
     const center = blockView
       ? baseCenter.map((value, axis) =>
           mix(value, blockView.center[axis], isolate),
@@ -1384,19 +1461,27 @@ export function BazisViewer({
       pitch: mix(0.75, view.pitch, intro),
       zoom:
         mix(0.6, view.zoom, intro) *
-        (focusTarget ? mix(1, focusTarget.zoom, focus) : 1),
+        (focusTarget ? mix(startZoom, focusTarget.zoom, focus) : 1),
+    };
+    lastCamera.current = {
+      center: baseCenter,
+      zoom: focusTarget ? mix(startZoom, focusTarget.zoom, focus) : 1,
     };
     // Деталь дважды плавно увеличивается и возвращается к своему размеру,
     // оставаясь на своём месте в изделии.
     const pulse =
-      elapsed !== null && elapsed >= INTRO_MS
-        ? Math.sin((((elapsed - INTRO_MS) % PULSE_MS) / PULSE_MS) * Math.PI) **
-          2
+      elapsed !== null && elapsed >= timing.intro
+        ? Math.sin(
+            (((elapsed - timing.intro) % timing.pulse) / timing.pulse) *
+              Math.PI,
+          ) ** 2
         : 0;
-    const grow = 1 + 0.22 * pulse;
-    // Мигание цветом во время показа.
+    const grow = 1 + timing.grow * pulse;
+    // Мигание цветом во время показа (в плавном режиме не мигаем).
     const flash =
-      elapsed !== null ? 0.5 + 0.5 * Math.sin((elapsed / 330) * Math.PI) : 0;
+      elapsed !== null && timing.flash
+        ? 0.5 + 0.5 * Math.sin((elapsed / 330) * Math.PI)
+        : 0;
     const markColor = MARK_COLOR.map((value, index) =>
       mix(value, FLASH_COLOR[index], flash),
     );
@@ -1575,13 +1660,20 @@ export function BazisViewer({
         blockAmount > 0 &&
         blockKey(boxes[face.box]) === explodedBlock;
       const isMarked = face.marked && !isSelected;
-      const selecting = markedBoxes !== null || highlightTone !== null;
-      const muted = isSelected
-        ? false
-        : markedBoxes
-          ? !isMarked
-          : (dimOthers && !inOpenBlock) ||
-            (highlightTone !== null && face.tone !== highlightTone);
+      const ghost =
+        ghostSet?.has(face.box) === true && !isSelected && !isMarked;
+      // Пошаговая сборка снаружи: поставленные детали в своём цвете,
+      // будущие — призраками, новая выделена.
+      const stepView = ghostBoxes !== undefined;
+      const selecting =
+        !stepView && (markedBoxes !== null || highlightTone !== null);
+      const muted =
+        isSelected || stepView
+          ? false
+          : markedBoxes
+            ? !isMarked
+            : (dimOthers && !inOpenBlock) ||
+              (highlightTone !== null && face.tone !== highlightTone);
       const base = isSelected
         ? (selectColor ?? SELECT_COLOR)
         : muted
@@ -1607,7 +1699,15 @@ export function BazisViewer({
       const outside = isolate > 0 && !inOpenBlock && !isSelected;
 
       context.globalAlpha =
-        (muted ? (markedBoxes ? 0.22 : dimOthers ? 0.35 : 0.45) : 1) *
+        (ghost
+          ? 0.11
+          : muted
+            ? markedBoxes
+              ? 0.22
+              : dimOthers
+                ? 0.35
+                : 0.45
+            : 1) *
         Math.min(1, face.appear * 2.5) *
         (outside ? 1 - isolate * 0.94 : 1);
       // У выделенной детали контур темнее и толще.
@@ -1620,8 +1720,13 @@ export function BazisViewer({
 
       const screen = face.points.map(toScreen);
 
-      // По растворившимся деталям не попадаем.
-      if (!(outside && isolate > 0.5)) {
+      if (ghost) {
+        context.lineWidth = 0.6;
+        context.strokeStyle = "rgba(236, 222, 200, 0.9)";
+      }
+
+      // По растворившимся деталям и призракам не попадаем.
+      if (!(outside && isolate > 0.5) && !ghost) {
         hits.push({ box: face.box, points: screen });
       }
       context.beginPath();
@@ -1807,6 +1912,8 @@ export function BazisViewer({
     focused,
     hiddenSet,
     doneSet,
+    ghostSet,
+    ghostBoxes,
     selectColor,
     highlightTone,
     hovered,

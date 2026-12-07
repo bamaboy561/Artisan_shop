@@ -230,6 +230,49 @@ button {
   animation-delay: 380ms;
 }
 
+/* Страница сборки: карточка шага въезжает со стороны, куда листают. */
+.sborka-step-next {
+  animation: sborka-step-next 320ms cubic-bezier(0.22, 0.8, 0.3, 1) both;
+}
+
+.sborka-step-prev {
+  animation: sborka-step-prev 320ms cubic-bezier(0.22, 0.8, 0.3, 1) both;
+}
+
+.sborka-fade {
+  animation: reveal-fade 260ms ease both;
+}
+
+@keyframes sborka-step-next {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes sborka-step-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sborka-step-next,
+  .sborka-step-prev,
+  .sborka-fade {
+    animation: none;
+  }
+}
+
 @keyframes rise-in {
   from {
     opacity: 0;

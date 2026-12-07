@@ -131,6 +131,27 @@ test("nested blocks stay right after their own module", () => {
 
   assert.deepEqual(
     blocks.map((block) => block.key),
-    ["1/2", "1/2/3", "1/4"],
+    ["1/2", "1/4"],
+  );
+});
+
+test("drawer box and its front become one short-named block", () => {
+  const drawer = (name: string, y: number) => ({
+    ...panel(name, "1/2/3", 0, y),
+    block: "Блок4 / АНИМАЦИЯ ЯЩИКА и ФАСАДА / Короб (Ящик) DB",
+  });
+  const { blocks, steps } = planAssemblySteps(
+    project([
+      panel("Боковина", "1", 0, 0),
+      drawer("гл ящ", 100),
+      { ...drawer("Фасад_Ящика", 120), blockId: "1/2/4" },
+    ]),
+  );
+
+  assert.equal(blocks.length, 2);
+  assert.equal(blocks[1].label, "Блок4 · ящик 1");
+  assert.deepEqual(
+    steps.slice(1).map((item) => item.blockKey),
+    ["1/2", "1/2"],
   );
 });

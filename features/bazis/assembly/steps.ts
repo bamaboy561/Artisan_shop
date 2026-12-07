@@ -32,7 +32,8 @@ const NO_BLOCK = "Общие детали";
 export function assemblyStage(name: string, thickness: number) {
   const lower = name.toLowerCase();
 
-  if (/фасад|двер/.test(lower)) return 3;
+  // Лицевые (декоративные) боковины и фасады — в самом конце.
+  if (/фасад|двер|лицев|декор/.test(lower)) return 3;
   if (/ящ/.test(lower)) return 2;
   if (/хдф|двп|зад/.test(lower) || thickness <= 6) return 1;
   return 0;
@@ -124,11 +125,44 @@ export function planAssemblySteps(project: BazisViewProject) {
     }
   >();
 
-  panels.forEach((panel, index) => {
+  // Блоки глубже второго уровня (короб и фасад внутри «ящика») собираем
+  // вместе: ящик — один блок со своим фасадом, без длинных цепочек имён.
+  const blockOf = (panel: BazisViewProject["panels"][number]) => {
     const key = panel.blockId || panel.block || NO_BLOCK;
+    const names = (panel.block || NO_BLOCK).split(" / ");
+    const path = key.split("/");
+
+    return {
+      key: path.length > 2 ? path.slice(0, 2).join("/") : key,
+      names: names.slice(0, 2),
+    };
+  };
+  const drawerNumbers = new Map<string, number>();
+  const drawerCount = new Map<string, number>();
+  const labelOf = (key: string, names: string[]) => {
+    if (names.length < 2) return names[0];
+    const [module, inner] = names;
+
+    if (/ящик|ящ\b/i.test(inner)) {
+      let number = drawerNumbers.get(key);
+
+      if (number === undefined) {
+        number = (drawerCount.get(module) ?? 0) + 1;
+        drawerCount.set(module, number);
+        drawerNumbers.set(key, number);
+      }
+
+      return `${module} · ящик ${number}`;
+    }
+
+    return `${module} · ${inner}`;
+  };
+
+  panels.forEach((panel, index) => {
+    const { key, names } = blockOf(panel);
     const block = blocks.get(key) ?? {
       key,
-      label: panel.block || NO_BLOCK,
+      label: labelOf(key, names),
       panels: [],
       bottom: Infinity,
       left: Infinity,
