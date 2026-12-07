@@ -85,7 +85,17 @@ function subscribeDone(listener: () => void) {
   };
 }
 
+// Если браузер не даёт сохранить (приватный режим, нет места), отметки
+// живут в памяти до перезагрузки страницы: кнопка всё равно работает.
+const memoryMarks = new Map<string, string>();
+
 function readStorage(key: string) {
+  const inMemory = memoryMarks.get(key);
+
+  if (inMemory !== undefined) {
+    return inMemory;
+  }
+
   try {
     return window.localStorage.getItem(key) ?? "[]";
   } catch {
@@ -118,10 +128,13 @@ function useDoneParts(storageKey: string, total: number) {
   }, [raw, total]);
 
   const update = (change: (current: Set<number>) => Set<number>) => {
+    const value = JSON.stringify([...change(done)]);
+
     try {
-      window.localStorage.setItem(key, JSON.stringify([...change(done)]));
+      window.localStorage.setItem(key, value);
+      memoryMarks.delete(key);
     } catch {
-      // Хранилище недоступно (приватный режим): отметку не сохранить.
+      memoryMarks.set(key, value);
     }
 
     doneListeners.forEach((listener) => listener());
