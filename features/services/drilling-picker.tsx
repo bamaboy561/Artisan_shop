@@ -222,6 +222,22 @@ const GROUPS: { title: string; picks: Pick[] }[] = [
         make: (side) => createHardware("handle", side),
       },
       {
+        key: "slide",
+        title: "Направляющие ящика",
+        hint: "кернения на боковину, по длине",
+        icon: icon(
+          <>
+            <path d="M4 15h22" stroke={MUTED} strokeWidth="3" />
+            <circle cx="7" cy="15" r="2" fill={ACCENT} />
+            <circle cx="15" cy="15" r="2" fill={ACCENT} />
+            <circle cx="23" cy="15" r="2" fill={ACCENT} />
+          </>,
+        ),
+        // На боковине край — передний («перед», верхний на чертеже).
+        make: (side, _t, variant) =>
+          createHardware("slide", variant === "side" ? "top" : side),
+      },
+      {
         key: "hole",
         title: "Своё отверстие",
         hint: "любой диаметр и глубина",

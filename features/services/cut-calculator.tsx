@@ -53,6 +53,7 @@ import { optimizeCutting } from "@/features/services/cut-optimizer";
 import type { DetailGroup } from "@/features/services/cut-list-import";
 import { DrillingEditor } from "@/features/services/drilling-editor";
 import { drillingWarnings } from "@/features/services/drilling-insights";
+import { connectorModel } from "@/features/services/connector-models";
 import {
   hingeModel,
   hingeModelLabel,
@@ -2800,7 +2801,7 @@ export function CutCalculator({
                 ]
                   .map(
                     (item) =>
-                      `${HARDWARE[item.kind].label}${hingeModel(item.model) ? ` ${hingeModelLabel(hingeModel(item.model)!)}` : ""} ×${item.kind === "handle" ? 1 : item.count} (${SIDE_LABELS[item.side]}${item.mirror ? " и напротив" : ""})`,
+                      `${HARDWARE[item.kind].label}${hingeModel(item.model) ? ` ${hingeModelLabel(hingeModel(item.model)!)}` : connectorModel(item.model) ? ` ${connectorModel(item.model)!.name}` : ""} ×${item.kind === "handle" ? 1 : item.count} (${SIDE_LABELS[item.side]}${item.mirror ? " и напротив" : ""})`,
                   )
                   .concat(describeMilling(row.milling) || [])
                   .concat(describeChamfers(row.milling) || [])

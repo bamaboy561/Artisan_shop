@@ -55,6 +55,7 @@ import {
   roleWarnings,
   type DrillingWarning,
 } from "./drilling-insights";
+import { CONNECTOR_MODELS, connectorModel } from "./connector-models";
 import {
   HINGE_MODELS,
   HINGE_MOUNT_LABELS,
@@ -162,6 +163,103 @@ function HingeModelPicker({
           подскажем планку на боковину.
         </p>
       )}
+    </div>
+  );
+}
+
+// Эксцентрик из каталога: его корпус, канал под шток и отступ.
+function ConnectorModelPicker({
+  item,
+  onChange,
+}: {
+  item: HardwareItem;
+  onChange: (patch: Partial<HardwareItem>) => void;
+}) {
+  const model = connectorModel(item.model);
+  return (
+    <div className="grid gap-1.5 rounded-lg bg-[var(--surface)] px-2.5 py-2 text-[12px]">
+      <label className="flex items-center gap-2">
+        <span className="shrink-0 text-[var(--muted)]">Модель:</span>
+        <select
+          aria-label="Модель эксцентрика"
+          className={cn(inputClass, "h-8 min-w-0 flex-1 text-[12px]")}
+          value={item.model ?? ""}
+          onChange={(event) => {
+            const next = connectorModel(event.target.value);
+            onChange(
+              next
+                ? {
+                    model: next.id,
+                    indent: next.indent,
+                    holes: next.holes.map((hole) => ({ ...hole })),
+                  }
+                : { model: undefined },
+            );
+          }}
+        >
+          <option value="">Свои размеры</option>
+          {CONNECTOR_MODELS.map((entry) => (
+            <option key={entry.id} value={entry.id}>
+              {entry.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {model ? (
+        <p className="leading-5 text-[var(--muted)]">
+          Корпус Ø{fmtMm(model.holes[0].diameter)} глубина{" "}
+          {fmtMm(model.holes[0].depth)}, шток Ø{fmtMm(model.holes[1].diameter)}{" "}
+          на {fmtMm(model.holes[1].depth)} мм в торец, {fmtMm(model.indent)} мм
+          от края. Для плиты {fmtMm(model.thickness[0])}–
+          {fmtMm(model.thickness[1])} мм.
+          {model.verified ? "" : " Размеры проверит технолог."}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+const fmtMm = (value: number) => String(value).replace(".", ",");
+
+// Ходовые размеры из каталога: межосевое ручек и длины направляющих.
+const HANDLE_SPACINGS = [64, 96, 128, 160, 192, 224, 256, 320];
+const SLIDE_LENGTHS = [250, 300, 350, 400, 450, 500, 550];
+
+function QuickSizes({
+  label,
+  values,
+  current,
+  onPick,
+  note,
+}: {
+  label: string;
+  values: number[];
+  current: number;
+  onPick: (value: number) => void;
+  note?: string;
+}) {
+  return (
+    <div className="grid gap-1.5 rounded-lg bg-[var(--surface)] px-2.5 py-2 text-[12px]">
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="mr-1 text-[var(--muted)]">{label}</span>
+        {values.map((value) => (
+          <button
+            key={value}
+            type="button"
+            onClick={() => onPick(value)}
+            aria-pressed={current === value}
+            className={cn(
+              "h-7 rounded-full border px-2.5 transition",
+              current === value
+                ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                : "border-[color:var(--line)] hover:border-[var(--accent)]",
+            )}
+          >
+            {value}
+          </button>
+        ))}
+      </div>
+      {note ? <p className="leading-5 text-[var(--muted)]">{note}</p> : null}
     </div>
   );
 }
@@ -417,6 +515,10 @@ function fieldLabel(field: HardwareField, item: HardwareItem) {
       return "Сколько";
     case "offset":
       if (item.kind === "shelfPins") return "От угла до первого";
+      if (item.kind === "slide")
+        return Math.round(item.count) === 1
+          ? "Высота от низа, 0 — середина"
+          : "Крайние — от низа и от верха";
       // У ручки и планки два отверстия по бокам от оси: меряем до середины.
       if (PAIRED_KINDS.has(item.kind))
         return Math.round(item.count) === 1
@@ -424,8 +526,9 @@ function fieldLabel(field: HardwareField, item: HardwareItem) {
           : "От угла до середины";
       return Math.round(item.count) === 1 ? "От угла, 0 — центр" : "От угла";
     case "indent":
-      return "От края до центра";
+      return item.kind === "slide" ? "От переднего края" : "От края до центра";
     case "spacing":
+      if (item.kind === "slide") return "Длина направляющей";
       return item.kind === "shelfPins" ? "Шаг" : "Между отверстиями";
   }
 }
@@ -443,6 +546,7 @@ const SHORT_KIND_LABELS: Partial<Record<HardwareKind, string>> = {
   confirmatEdge: "Конфирмат в торец",
   dowelEdge: "Шкант в торец",
   hingePlate: "Планка петли",
+  slide: "Направляющие ящика",
   bazis: "Из проекта Базиса",
 };
 
@@ -1072,7 +1176,7 @@ export function DrillingEditor({
       DrillingWarning[]
     > & { errors: number };
     const hints = [
-      ...roleWarnings(value, role),
+      ...roleWarnings(value, role, thickness),
       ...value.flatMap((item) => hingeCountHint(item, length, width) ?? []),
     ];
     for (const warning of [...list, ...hints]) {
@@ -1671,6 +1775,33 @@ export function DrillingEditor({
                             <HingeModelPicker
                               item={item}
                               onChange={(patch) => update(item.id, patch)}
+                            />
+                          ) : item.kind === "minifix" ? (
+                            <ConnectorModelPicker
+                              item={item}
+                              onChange={(patch) => update(item.id, patch)}
+                            />
+                          ) : item.kind === "handle" || item.kind === "slide" ? (
+                            <QuickSizes
+                              label={
+                                item.kind === "handle"
+                                  ? "Межосевое ручки:"
+                                  : "Длина направляющей:"
+                              }
+                              values={
+                                item.kind === "handle"
+                                  ? HANDLE_SPACINGS
+                                  : SLIDE_LENGTHS
+                              }
+                              current={item.spacing}
+                              onPick={(spacing) =>
+                                update(item.id, { spacing })
+                              }
+                              note={
+                                item.kind === "slide"
+                                  ? "Nuomi YOUTH и MEHR, SMART, SO-CLASS, Push open — из каталога. Точные места крепежа проверит технолог."
+                                  : undefined
+                              }
                             />
                           ) : null}
                           <div className="grid grid-cols-4 items-end gap-1.5">

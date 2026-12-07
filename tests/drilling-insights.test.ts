@@ -199,3 +199,30 @@ test("hingeCountHint: tall door needs more hinges", () => {
   assert.equal(hingeCountHint(hinge, 400, 700), null);
   assert.match(hingeCountHint(hinge, 400, 1800)?.text ?? "", /4 петли/);
 });
+
+test("slide: holes from the front edge on the 32 grid within the length", () => {
+  const slide = {
+    ...createHardware("slide", "top"),
+    count: 1,
+    offset: 200,
+    spacing: 450,
+  };
+  const holes = hardwareHoles([slide], 720, 560, 16);
+  // 37, 37+32·6, 37+32·12 мм от переднего края (y = 560).
+  assert.deepEqual(
+    holes.map((hole) => (hole.kind === "face" ? [hole.x, hole.y] : [])),
+    [
+      [200, 523],
+      [200, 331],
+      [200, 139],
+    ],
+  );
+  assert.equal(expectedHoles(slide), 3);
+  assert.match(describeItem(slide, "side"), /Направляющая 450 мм/);
+});
+
+test("connector model warns about board thickness", () => {
+  const minifix = { ...createHardware("minifix", "left"), model: "rastex15" };
+  assert.equal(roleWarnings([minifix], "roof", 16).length, 0);
+  assert.match(roleWarnings([minifix], "roof", 18)[0].text, /15–16 мм/);
+});

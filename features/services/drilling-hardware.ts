@@ -8,6 +8,7 @@
 
 import type { DrillCounts, HardwareWorkHoles } from "@/lib/drilling-price";
 
+import { connectorModel } from "./connector-models";
 import { hingeModel } from "./hinge-models";
 
 export type PartSide = "top" | "right" | "bottom" | "left";
@@ -21,6 +22,7 @@ export type HardwareKind =
   | "hinge"
   | "hingePlate"
   | "handle"
+  | "slide"
   | "hole"
   | "bazis";
 
@@ -47,8 +49,8 @@ export type HardwareItem = {
   holes: HoleSpec[];
   // Только для «bazis»: отверстия из проекта Базиса на своих местах.
   points?: PartHole[];
-  // Только для петли: модель из каталога (hinge-models.ts). С ней к чашке
-  // добавляются отверстия под крепёж по схеме петли.
+  // Модель из каталога: у петли (hinge-models.ts) к чашке добавляются
+  // отверстия под крепёж, у эксцентрика (connector-models.ts) — его размеры.
   model?: string;
 };
 
@@ -215,6 +217,24 @@ export const HARDWARE: Record<HardwareKind, HardwareDefinition> = {
     },
     fields: ["offset", "indent", "spacing"],
   },
+  // Направляющие ящика на боковине: на высоте ящика (места вдоль
+  // переднего края), кернения под саморезы — первое на 37 мм от переднего
+  // края, дальше по системе 32 в пределах длины направляющей.
+  slide: {
+    label: "Направляющие ящика (на боковину)",
+    hint: "Кернения Ø3 под саморезы направляющей: первое 37 мм от переднего края, дальше по системе 32 до конца направляющей.",
+    holeLabels: ["Кернение"],
+    defaults: {
+      count: 1,
+      offset: 0,
+      indent: 37,
+      spacing: 450,
+      mirror: false,
+      edge: false,
+      holes: [{ diameter: 3, depth: 5 }],
+    },
+    fields: ["count", "offset", "indent", "spacing"],
+  },
   hole: {
     label: "Отверстие",
     hint: "Любое отверстие: диаметр, глубина, место.",
@@ -377,6 +397,11 @@ function holesForSide(
         if (item.edge) edge(position, first);
         else face(position, first);
         break;
+      case "slide":
+        for (const depth of slideHoleDepths(item)) {
+          face(position, first, depth);
+        }
+        break;
       case "hinge": {
         face(position, first);
         // Крепёж петли — по схеме модели: два отверстия вдоль края, чуть
@@ -395,6 +420,19 @@ function holesForSide(
   }
 
   return holes;
+}
+
+/**
+ * Где по глубине кернения направляющей: первое на «от края» (37), дальше
+ * по сетке 32 мм — середина и последнее, что помещается в длину NL
+ * (до конца направляющей не меньше 13 мм).
+ */
+export function slideHoleDepths(item: HardwareItem) {
+  const first = item.indent;
+  const steps = Math.floor((item.spacing - first - 13) / 32);
+  if (!(steps > 0)) return [first];
+  const middle = Math.round(steps / 2);
+  return [...new Set([0, middle, steps])].map((step) => first + step * 32);
 }
 
 function isInside(hole: PartHole, length: number, width: number) {
@@ -557,9 +595,9 @@ export function sanitizeHardware(value: unknown): HardwareItem[] | undefined {
         edge: item.edge === true,
         holes,
         ...(kind === "bazis" ? { points: sanitizePoints(item.points) } : {}),
-        ...(kind === "hinge" &&
-        typeof item.model === "string" &&
-        hingeModel(item.model)
+        ...(typeof item.model === "string" &&
+        ((kind === "hinge" && hingeModel(item.model)) ||
+          (kind === "minifix" && connectorModel(item.model)))
           ? { model: item.model }
           : {}),
       },
@@ -676,7 +714,9 @@ export function hardwareWorkHoles(
           ? "confirmatHoles"
           : item.kind === "dowelEdge"
             ? "dowelHoles"
-            : item.kind === "hingePlate" || item.kind === "hinge"
+            : item.kind === "hingePlate" ||
+                item.kind === "hinge" ||
+                item.kind === "slide"
               ? "markHoles"
               : null;
     if (!key) continue;

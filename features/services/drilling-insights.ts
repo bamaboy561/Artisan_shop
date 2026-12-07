@@ -5,11 +5,13 @@ import {
   HARDWARE,
   SIDE_LABELS,
   outsideHoles,
+  slideHoleDepths,
   type HardwareItem,
   type PartHole,
   type PartSide,
 } from "./drilling-hardware";
 import { edgeName, type PartRole } from "./drilling-templates";
+import { connectorModel } from "./connector-models";
 import {
   HINGE_MOUNT_LABELS,
   hingeModel,
@@ -56,6 +58,8 @@ export function expectedHoles(item: HardwareItem) {
     perPlace = Number(valid(0, false)) + Number(valid(1, true));
   } else if (item.kind === "handle" || item.kind === "hingePlate") {
     perPlace = valid(0, false) ? 2 : 0;
+  } else if (item.kind === "slide") {
+    perPlace = valid(0, false) ? slideHoleDepths(item).length : 0;
   } else if (item.kind === "hinge") {
     perPlace =
       Number(valid(0, false)) +
@@ -97,6 +101,10 @@ export function describeItem(item: HardwareItem, role: PartRole | undefined) {
     parts.push(`крайние — ${fmt(item.offset)} мм от углов`);
   }
 
+  if (item.kind === "slide") {
+    const depths = slideHoleDepths(item);
+    return `Направляющая ${fmt(item.spacing)} мм: ${count === 1 ? (item.offset > 0 ? `${fmt(item.offset)} мм от низа` : "посередине высоты") : `${count} ${plural(count, "ящик", "ящика", "ящиков")}, крайние — ${fmt(item.offset)} мм от низа и верха`}, кернения в ${depths.map(fmt).join(", ")} мм от переднего края.`;
+  }
   if (isEdgeOnly(item)) {
     parts.push("сверлится в торец");
   } else if (HARDWARE[item.kind].fields.includes("indent")) {
@@ -192,11 +200,11 @@ export function drillingWarnings(
           field: "depth",
           text: `Глубина ${fmt(spec.depth)} мм больше толщины плиты ${fmt(thickness)} мм — отверстие выйдет насквозь. Нужно сквозное — поставьте глубину 0, иначе уменьшите.`,
         });
-      } else if (!edge && spec.depth > 0 && spec.depth > thickness - 3 && spec.depth < thickness) {
+      } else if (!edge && spec.depth > 0 && spec.depth > thickness - 2 && spec.depth < thickness) {
         warnings.push({
           itemId: item.id,
           field: "depth",
-          text: `Глубина ${fmt(spec.depth)} мм при плите ${fmt(thickness)} мм — с обратной стороны остаётся меньше 3 мм, может продавить.`,
+          text: `Глубина ${fmt(spec.depth)} мм при плите ${fmt(thickness)} мм — с обратной стороны остаётся меньше 2 мм, может продавить.`,
         });
       } else if (edge && (thickness - spec.diameter) / 2 < 1) {
         warnings.push({
@@ -260,19 +268,21 @@ export function drillingWarnings(
 export function roleWarnings(
   items: HardwareItem[],
   role: PartRole | undefined,
+  thickness?: number,
 ): DrillingWarning[] {
-  if (!role || role === "other") return [];
+  // Подсказки «не та деталь» — только если знаем, что за деталь.
+  const known = Boolean(role) && role !== "other";
   const facade = role === "door" || role === "drawerFront";
   const warnings: DrillingWarning[] = [];
   for (const item of items) {
-    if (item.kind === "hingePlate" && role !== "side") {
+    if (known && item.kind === "hingePlate" && role !== "side") {
       warnings.push({
         itemId: item.id,
         text: facade
           ? "Планку петли ставят на боковину шкафа, напротив петли. На двери сверлят чашку петли Ø35."
           : "Планку петли обычно ставят на боковину, напротив петли двери.",
       });
-    } else if (item.kind === "hinge" && !facade) {
+    } else if (known && item.kind === "hinge" && !facade) {
       warnings.push({
         itemId: item.id,
         text: "Чашку петли Ø35 сверлят в двери. На боковину ставят «Планку петли».",
@@ -287,7 +297,15 @@ export function roleWarnings(
           text: `У ${model.name} край чашки ставят в ${fmt(model.c[0])}–${fmt(model.c[1])} мм от края фасада, сейчас ${fmt(Math.max(0, c))} мм. От края до центра — ${fmt(model.c[0] + 17.5)}–${fmt(model.c[1] + 17.5)} мм.`,
         });
       }
-    } else if (item.kind === "shelfPins" && facade) {
+    } else if (item.kind === "minifix" && connectorModel(item.model)) {
+      const model = connectorModel(item.model)!;
+      if (thickness && (thickness < model.thickness[0] || thickness > model.thickness[1])) {
+        warnings.push({
+          itemId: item.id,
+          text: `${model.name} рассчитан на плиту ${fmt(model.thickness[0])}–${fmt(model.thickness[1])} мм, а деталь ${fmt(thickness)} мм.`,
+        });
+      }
+    } else if (known && item.kind === "shelfPins" && facade) {
       warnings.push({
         itemId: item.id,
         text: "Полкодержатели ставят на боковины или перегородки, не на фасад.",
