@@ -70,8 +70,16 @@ import {
   type HardwareItem,
 } from "@/features/services/drilling-hardware";
 import {
+  MAIN_MATERIAL_GROUP,
+  groupLetter,
+  materialGroupLabel,
+  planMaterialGroups,
+} from "@/features/services/cut-material-groups";
+import { fitsSheet } from "@/features/services/sheet-fit";
+import {
   contourMillingProgram,
   grooveMillingProgram,
+  describeChamfers,
   describeMilling,
   hasMilling,
   mergePrograms,
@@ -124,9 +132,14 @@ type DetailRow = {
   partRole?: PartRole;
   // Мебель из конструктора: деталировку видит только менеджер.
   group?: DetailGroup;
+  // Свой материал детали (плита из каталога). Нет — основной материал
+  // с шага «Материал».
+  presetId?: string;
 };
 
 type CalculatedDetailRow = Omit<DetailRow, "width" | "height" | "quantity"> & {
+  // Группа раскроя: основной материал или свой материал детали.
+  groupKey: string;
   width: number;
   height: number;
   quantity: number;
@@ -221,6 +234,9 @@ type BasisMapSettings = {
 type WorkshopRow = {
   id: string;
   sequence: number;
+  // Материал детали: буква группы и название, когда материалов несколько.
+  groupLetter: string;
+  groupLabel: string;
   title: string;
   sizeLabel: string;
   quantity: number;
@@ -396,122 +412,170 @@ function getGibLabFileName(date: Date, projectReference?: string | null) {
   return `artisan-giblab-${stamp}.project`;
 }
 
+// Материал заказа для файла GibLab: свой лист и свой раскрой (операция
+// CS) на каждую группу.
+type GibLabMaterialGroup = {
+  material: MaterialOption;
+  sheet: SheetFormat;
+  rows: CalculatedDetailRow[];
+  sheetCount: number;
+};
+
+// Кромка по срезу угла: у детали в GibLab кромка задаётся только на
+// четырёх сторонах, поэтому срез с кромкой идёт цеху отдельной строкой.
+function chamferWorkshopLines(rows: CalculatedDetailRow[]) {
+  return rows.flatMap((row) => {
+    const note = describeChamfers(row.milling);
+    return note && row.milling?.chamfers?.some((item) => item.edge)
+      ? [`${row.title} × ${row.quantity}: ${note} (кромку по срезу — вручную)`]
+      : [];
+  });
+}
+
 function buildGibLabProjectXml({
-  material,
-  sheet,
-  rows,
+  groups,
   basisSettings,
-  sheetCount,
   edgeThicknessMm,
   edgeWidthMm,
   projectReference,
 }: {
-  material: MaterialOption;
-  sheet: SheetFormat;
-  rows: CalculatedDetailRow[];
+  groups: GibLabMaterialGroup[];
   basisSettings: BasisMapSettings;
-  sheetCount: number;
   edgeThicknessMm: number;
   edgeWidthMm: number;
   projectReference?: string | null;
 }) {
-  const validRows = rows.filter(
-    (row) => row.width > 0 && row.height > 0 && row.quantity > 0,
-  );
+  const filled = groups
+    .map((group) => ({
+      ...group,
+      rows: group.rows.filter(
+        (row) => row.width > 0 && row.height > 0 && row.quantity > 0,
+      ),
+    }))
+    .filter((group) => group.rows.length > 0);
 
   const productGoodId = 1;
   const cutToolGoodId = 2;
-  const sheetMaterialGoodId = 3;
   const edgeToolGoodId = 4;
   const bandGoodId = 5;
-  const sheetPartId = 1;
-  const cutOperationId = 1;
   const edgeOperationId = 2;
-  const availableSheetCount = Math.max(sheetCount + 2, 10);
   const bandWidth = edgeWidthMm;
-
-  const thickness = material.thicknessMm ?? 16;
+  // Цена кромки — у первого материала с кромкой.
+  const edgeRate =
+    filled.find((group) => group.material.edgeRatePerMeter > 0)?.material
+      .edgeRatePerMeter ?? 0;
   // Присадка с чертежа детали: программа станка (XNC) на каждую деталь.
   const drillingOperations: string[] = [];
+  // Листы групп — части 1…N, детали — дальше.
+  let nextPartId = filled.length + 1;
+  let nextProgram = 0;
 
-  const partEntries = validRows.map((row, index) => {
-    const partId = index + 2;
-    const geometry = getGibLabPartGeometry(row);
-    const holes = hardwareHoles(row.hardware, row.width, row.height, thickness);
-    const rotated = row.orientationMode === "rotated";
-    const milling =
-      row.milling && rotated ? rotateMilling(row.milling) : row.milling;
-    const program = mergePrograms(
-      holes.length > 0
-        ? buildDrillingProgram(
-            rotated ? rotateHoles(holes, row.width) : holes,
+  const groupEntries = filled.map((group, groupIndex) => {
+    const thickness = group.material.thicknessMm ?? 16;
+    const parts = group.rows.map((row) => {
+      const partId = nextPartId;
+      nextPartId += 1;
+      const geometry = getGibLabPartGeometry(row);
+      const holes = hardwareHoles(
+        row.hardware,
+        row.width,
+        row.height,
+        thickness,
+      );
+      const rotated = row.orientationMode === "rotated";
+      const milling =
+        row.milling && rotated ? rotateMilling(row.milling) : row.milling;
+      // Скругления и срезы углов — программа контура, пазы — своя.
+      const program = mergePrograms(
+        holes.length > 0
+          ? buildDrillingProgram(
+              rotated ? rotateHoles(holes, row.width) : holes,
+              geometry.length,
+              geometry.width,
+              thickness,
+            )
+          : null,
+        mergePrograms(
+          contourMillingProgram(
             geometry.length,
             geometry.width,
             thickness,
-          )
-        : null,
-      mergePrograms(
-        contourMillingProgram(
-          geometry.length,
-          geometry.width,
-          thickness,
-          milling,
+            milling,
+          ),
+          grooveMillingProgram(
+            geometry.length,
+            geometry.width,
+            thickness,
+            milling,
+          ),
         ),
-        grooveMillingProgram(
-          geometry.length,
-          geometry.width,
-          thickness,
-          milling,
-        ),
-      ),
-    );
-    // Скос торца станок не делает: он виден в названии детали.
-    const millingNote = describeMilling(milling);
-    if (millingNote) geometry.name = `${geometry.name} (${millingNote})`;
-
-    if (program) {
-      const operationId = 100 + index;
-      drillingOperations.push(
-        `\t<operation id="${operationId}" typeId="XNC" side="1" bySizeDetail="true" code="${String(partId).padStart(4, "0")}x${String(operationId).padStart(3, "0")}x1" typeName="${escapeXml(geometry.name)}" program="${escapeXml(program)}">\n\t\t<part id="${partId}" />\n\t</operation>`,
       );
-    }
-    const hasEdging =
-      material.edgeRatePerMeter > 0 && geometry.edgedSides.length > 0;
-    const edgeAttributes = hasEdging
-      ? geometry.edgedSides
-          .map(
-            (side) =>
-              `${giblabEdgeAttributeBySide[side]}="@operation#${edgeOperationId}"`,
-          )
-          .join(" ")
-      : "";
+      // Скос торца станок не делает: он виден в названии детали.
+      const millingNote = describeMilling(milling);
+      if (millingNote) geometry.name = `${geometry.name} (${millingNote})`;
 
-    return {
-      id: partId,
-      xml: `\t\t<part id="${partId}" l="${geometry.length}" w="${geometry.width}" count="${row.quantity}" txt="${geometry.textured ? "true" : "false"}" name="${escapeXml(geometry.name)}"${edgeAttributes ? ` ${edgeAttributes}` : ""} />`,
-      hasEdging,
-    };
+      if (program) {
+        const operationId = 100 + nextProgram;
+        nextProgram += 1;
+        drillingOperations.push(
+          `\t<operation id="${operationId}" typeId="XNC" side="1" bySizeDetail="true" code="${String(partId).padStart(4, "0")}x${String(operationId).padStart(3, "0")}x1" typeName="${escapeXml(geometry.name)}" program="${escapeXml(program)}">\n\t\t<part id="${partId}" />\n\t</operation>`,
+        );
+      }
+      const hasEdging =
+        group.material.edgeRatePerMeter > 0 && geometry.edgedSides.length > 0;
+      const edgeAttributes = hasEdging
+        ? geometry.edgedSides
+            .map(
+              (side) =>
+                `${giblabEdgeAttributeBySide[side]}="@operation#${edgeOperationId}"`,
+            )
+            .join(" ")
+        : "";
+
+      return {
+        id: partId,
+        xml: `\t\t<part id="${partId}" l="${geometry.length}" w="${geometry.width}" count="${row.quantity}" txt="${geometry.textured ? "true" : "false"}" name="${escapeXml(geometry.name)}"${edgeAttributes ? ` ${edgeAttributes}` : ""} />`,
+        hasEdging,
+      };
+    });
+    const sheetPartId = groupIndex + 1;
+    const sheetGoodId = 10 + groupIndex;
+    const cutOperationId = groupIndex === 0 ? 1 : 10 + groupIndex;
+    const { material, sheet } = group;
+    const sheetXml = `\t<good id="${sheetGoodId}" typeId="sheet" name="${escapeXml(material.label)}" code="${escapeXml(`${material.id}-${sheet.id}`)}" unit="м2" cost="${material.pricePerSqM.toFixed(2)}" t="${thickness}">\n\t\t<part id="${sheetPartId}" l="${sheet.width}" w="${sheet.height}" count="${Math.max(group.sheetCount + 2, 10)}" usedCount="${Math.max(group.sheetCount, 0)}" />\n\t</good>`;
+    const cutXml = `\t<operation id="${cutOperationId}" typeId="CS" tool1="${cutToolGoodId}" cSizeMode="0">\n${[
+      ...parts.map((part) => `\t\t<part id="${part.id}" />`),
+      `\t\t<part id="${sheetPartId}" />`,
+    ].join("\n")}\n\t\t<material id="${sheetGoodId}" />\n\t</operation>`;
+
+    return { parts, sheetXml, cutXml };
   });
 
-  const cutOperationParts = [
-    ...partEntries.map((part) => `\t\t<part id="${part.id}" />`),
-    `\t\t<part id="${sheetPartId}" />`,
-  ].join("\n");
-
-  const edgeOperationParts = partEntries
+  const allParts = groupEntries.flatMap((entry) => entry.parts);
+  const edgeOperationParts = allParts
     .filter((part) => part.hasEdging)
     .map((part) => `\t\t<part id="${part.id}" />`)
     .join("\n");
+  const workshopOnly = filled.flatMap((group) =>
+    chamferWorkshopLines(group.rows),
+  );
 
   const comments = [
     `\t<!-- Artisan export for GibLab -->`,
     projectReference
       ? `\t<!-- Request: ${escapeXml(projectReference)} -->`
       : null,
+    filled.length > 1
+      ? `\t<!-- Materials: ${filled.length}, separate cutting per material -->`
+      : null,
     `\t<!-- Kerf: ${basisSettings.kerf.toFixed(1)} mm -->`,
     `\t<!-- Edge trim: ${basisSettings.edgeTrim.toFixed(0)} mm -->`,
     `\t<!-- Min strip: ${basisSettings.minStrip.toFixed(0)} mm -->`,
     `\t<!-- First cut: ${basisSettings.firstCutDirection} -->`,
+    ...workshopOnly.map(
+      (line) =>
+        `\t<!-- Для цеха, вне GibLab: ${escapeXml(line).replaceAll("--", "—")} -->`,
+    ),
   ]
     .filter(Boolean)
     .join("\n");
@@ -522,10 +586,10 @@ function buildGibLabProjectXml({
 
   const edgeBlock =
     edgeOperationParts.length > 0
-      ? `\n\t<good id="${edgeToolGoodId}" typeId="tool.edgeline" />\n\t<good id="${bandGoodId}" typeId="band" name="${escapeXml(`Кромка ${edgeThicknessMm} мм ${bandWidth}x${edgeThicknessMm}`)}" code="${escapeXml(`ARTISAN-EDGE-${String(edgeThicknessMm).replace(".", "_")}MM`)}" unit="м" cost="${material.edgeRatePerMeter.toFixed(2)}" t="${edgeThicknessMm}" w="${bandWidth}" />\n\t<operation id="${edgeOperationId}" typeId="EL" tool1="${edgeToolGoodId}">\n${edgeOperationParts}\n\t\t<material id="${bandGoodId}" />\n\t</operation>`
+      ? `\n\t<good id="${edgeToolGoodId}" typeId="tool.edgeline" />\n\t<good id="${bandGoodId}" typeId="band" name="${escapeXml(`Кромка ${edgeThicknessMm} мм ${bandWidth}x${edgeThicknessMm}`)}" code="${escapeXml(`ARTISAN-EDGE-${String(edgeThicknessMm).replace(".", "_")}MM`)}" unit="м" cost="${edgeRate.toFixed(2)}" t="${edgeThicknessMm}" w="${bandWidth}" />\n\t<operation id="${edgeOperationId}" typeId="EL" tool1="${edgeToolGoodId}">\n${edgeOperationParts}\n\t\t<material id="${bandGoodId}" />\n\t</operation>`
       : "";
 
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<project currency="сом" version="1">\n${comments}\n\t<good id="${productGoodId}" typeId="product" count="1" name="${escapeXml(projectName)}">\n${partEntries.map((part) => part.xml).join("\n")}\n\t</good>\n\t<good id="${cutToolGoodId}" typeId="tool.cutting" />\n\t<good id="${sheetMaterialGoodId}" typeId="sheet" name="${escapeXml(material.label)}" code="${escapeXml(`${material.id}-${sheet.id}`)}" unit="м2" cost="${material.pricePerSqM.toFixed(2)}">\n\t\t<part id="${sheetPartId}" l="${sheet.width}" w="${sheet.height}" count="${availableSheetCount}" usedCount="${Math.max(sheetCount, 0)}" />\n\t</good>\n\t<operation id="${cutOperationId}" typeId="CS" tool1="${cutToolGoodId}" cSizeMode="0">\n${cutOperationParts}\n\t\t<material id="${sheetMaterialGoodId}" />\n\t</operation>${edgeBlock}${drillingOperations.length > 0 ? `\n${drillingOperations.join("\n")}` : ""}\n</project>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<project currency="сом" version="1">\n${comments}\n\t<good id="${productGoodId}" typeId="product" count="1" name="${escapeXml(projectName)}">\n${allParts.map((part) => part.xml).join("\n")}\n\t</good>\n\t<good id="${cutToolGoodId}" typeId="tool.cutting" />\n${groupEntries.map((entry) => entry.sheetXml).join("\n")}\n${groupEntries.map((entry) => entry.cutXml).join("\n")}${edgeBlock}${drillingOperations.length > 0 ? `\n${drillingOperations.join("\n")}` : ""}\n</project>\n`;
 }
 
 function createDetailId(seed: number | string) {
@@ -589,6 +653,8 @@ type CalculatorDraftSettings = {
   edgeThicknessMm: string;
   edgeWidthMm: string;
   comment: string;
+  // Добавленные материалы заказа (плиты из каталога).
+  extraPresetIds: string[];
 };
 
 // Где клиент был на странице: шаг, открытая присадка, прокрутка. Живёт в
@@ -654,6 +720,11 @@ function readDraftSettings(
     edgeThicknessMm: text("edgeThicknessMm", "1"),
     edgeWidthMm: text("edgeWidthMm"),
     comment: text("comment"),
+    extraPresetIds: Array.isArray(raw.extraPresetIds)
+      ? raw.extraPresetIds
+          .filter((item): item is string => typeof item === "string")
+          .slice(0, 20)
+      : [],
   };
 }
 
@@ -700,7 +771,11 @@ function readCalculatorDraft(): CalculatorDraft | null {
           const hardware = sanitizeHardware(row.hardware);
           const milling = sanitizeMilling(row.milling);
           const partRole = isPartRole(row.partRole) ? row.partRole : undefined;
-          return { ...row, hardware, milling, partRole };
+          const presetId =
+            typeof row.presetId === "string" && row.presetId
+              ? row.presetId
+              : undefined;
+          return { ...row, hardware, milling, partRole, presetId };
         })
       : [];
 
@@ -1695,10 +1770,11 @@ function getCuttingRequestMaterialLabel({
 }
 
 function buildCuttingRequestMessage({
-  productContext,
-  activePreset,
-  material,
-  sheet,
+  materialLabel,
+  sheetLabel,
+  groupLines,
+  workshopOnly,
+  multiMaterial,
   edgeThicknessLabel,
   calculation,
   cutMap,
@@ -1707,10 +1783,13 @@ function buildCuttingRequestMessage({
   comment,
   drillingNotes = [],
 }: {
-  productContext: CalculatorProductContext | null;
-  activePreset: CalculatorPreset | null;
-  material: MaterialOption;
-  sheet: SheetFormat;
+  materialLabel: string;
+  sheetLabel: string;
+  // Раскрой по материалам: «А. ЛДСП … : 18 дет., 2 листа, ≈ 9 800 сом».
+  groupLines: string[];
+  // Операции, которых нет в файле GibLab (кромка по срезу угла).
+  workshopOnly: string[];
+  multiMaterial: boolean;
   edgeThicknessLabel: string;
   calculation: {
     totalPieces: number;
@@ -1728,7 +1807,7 @@ function buildCuttingRequestMessage({
   estimate: {
     totalEstimate: number;
     drilling: ReturnType<typeof priceDrilling>;
-    milling: { curve: number; bevel: number; groove: number };
+    milling: { curve: number; bevel: number; groove: number; chamfer: number };
     millingCost: number;
   };
   workshopRows: WorkshopRow[];
@@ -1736,13 +1815,9 @@ function buildCuttingRequestMessage({
   drillingNotes?: string[];
 }) {
   const lines = [
-    `Материал: ${getCuttingRequestMaterialLabel({
-      productContext,
-      activePreset,
-      material,
-      sheet,
-    })}`,
-    `Формат листа: ${sheet.label}`,
+    `Материал: ${materialLabel}`,
+    `Формат листа: ${sheetLabel}`,
+    ...(groupLines.length > 0 ? ["Раскрой по материалам:", ...groupLines] : []),
     `Позиций: ${workshopRows.length}`,
     `Деталей: ${calculation.totalPieces}`,
     `Площадь деталей: ${calculation.totalAreaSqM.toFixed(2)} м²`,
@@ -1751,7 +1826,9 @@ function buildCuttingRequestMessage({
     `Кромка ${edgeThicknessLabel}: ${calculation.totalEdgeMeters.toFixed(1)} м`,
     `Листов по карте: ${cutMap.sheets.length}`,
     `Размещено: ${cutMap.placedPieces} из ${cutMap.totalPieces}`,
-    `КИМ: ${(cutMap.utilization * 100).toFixed(0)}%`,
+    ...(multiMaterial
+      ? []
+      : [`КИМ: ${(cutMap.utilization * 100).toFixed(0)}%`]),
     ...(estimate.drilling.holes > 0
       ? [
           `Присадка: ${estimate.drilling.holes} отв. — ${formatPrice(Math.round(estimate.drilling.cost))} (${estimate.drilling.rows
@@ -1779,6 +1856,9 @@ function buildCuttingRequestMessage({
             estimate.milling.groove > 0
               ? `пазы ${estimate.milling.groove.toFixed(2)} м`
               : "",
+            estimate.milling.chamfer > 0
+              ? `срезы углов ${estimate.milling.chamfer.toFixed(2)} м`
+              : "",
           ]
             .filter(Boolean)
             .join(", ")} — ${formatPrice(Math.round(estimate.millingCost))}`,
@@ -1787,11 +1867,22 @@ function buildCuttingRequestMessage({
     `Ориентир: ${formatPrice(Math.round(estimate.totalEstimate))}`,
     "",
     "Детали:",
-    ...workshopRows.map(
-      (row) =>
-        `${row.sequence}. ${row.title} — ${row.sizeLabel} · ${row.quantity} шт. · ${row.edgeLabel} · ${row.orientationLabel} · ${row.sheetsLabel}`,
-    ),
+    ...workshopRows.flatMap((row, index) => [
+      ...(multiMaterial &&
+      row.groupLetter !== workshopRows[index - 1]?.groupLetter
+        ? [`${row.groupLetter}. ${row.groupLabel}`]
+        : []),
+      `${row.sequence}. ${row.title} — ${row.sizeLabel} · ${row.quantity} шт. · ${row.edgeLabel} · ${row.orientationLabel} · ${row.sheetsLabel}`,
+    ]),
   ];
+
+  if (workshopOnly.length > 0) {
+    lines.push(
+      "",
+      "Для цеха отдельно (GibLab не ставит кромку на срез угла):",
+      ...workshopOnly,
+    );
+  }
 
   if (drillingNotes.length > 0) {
     lines.push(
@@ -1843,6 +1934,8 @@ export function CutCalculator({
   const [edgeThicknessMm, setEdgeThicknessMm] = useState("1");
   const [edgeWidthMm, setEdgeWidthMm] = useState("");
   const [details, setDetails] = useState<DetailRow[]>(createInitialRows);
+  // Другие материалы заказа: фасады из МДФ, ХДФ задних стенок и т. п.
+  const [extraPresetIds, setExtraPresetIds] = useState<string[]>([]);
   const [requestDraft, setRequestDraft] = useState<CuttingRequestDraft>(
     initialCuttingRequestDraft,
   );
@@ -1918,6 +2011,7 @@ export function CutCalculator({
         setManualSheetHeightMm(settings.manualSheetHeightMm);
         setEdgeThicknessMm(settings.edgeThicknessMm);
         setEdgeWidthMm(settings.edgeWidthMm);
+        setExtraPresetIds(settings.extraPresetIds);
       }
     }
 
@@ -2077,20 +2171,86 @@ export function CutCalculator({
 
   const basisSettings = defaultBasisSettings;
 
+  // Материалы заказа: основной с шага «Материал» и плиты, назначенные
+  // деталям (фасады МДФ, ХДФ задних стенок…). Одинаковые по артикулу,
+  // толщине и листу сливаются в одну группу раскроя.
+  const materialGroups = useMemo(() => {
+    const mainUsesPreset = Boolean(activePreset && !manualSizingCustomized);
+    return planMaterialGroups({
+      main: {
+        material,
+        sheet,
+        article: mainUsesPreset
+          ? activePreset!.sku || activePreset!.id
+          : material.id,
+        label: materialGroupLabel(
+          getCuttingRequestMaterialLabel({
+            productContext,
+            activePreset,
+            material,
+            sheet,
+          }),
+          sheet.label,
+        ),
+        presetId: activePreset?.id ?? null,
+      },
+      wanted: [
+        ...extraPresetIds,
+        ...details.flatMap((row) => (row.presetId ? [row.presetId] : [])),
+      ],
+      presets,
+      materials,
+      sheets,
+      fallbackMaterial,
+      fallbackSheet,
+      // У товара из каталога плита считается по цене листа из карточки.
+      plateFor: (preset, own, sheetFormat) =>
+        preset.sheetPrice
+          ? {
+              ...own,
+              pricePerSqM: presetPricePerSqM(
+                preset.sheetPrice,
+                sheetFormat,
+                own.pricePerSqM,
+              ),
+            }
+          : own,
+    });
+  }, [
+    activePreset,
+    details,
+    extraPresetIds,
+    fallbackMaterial,
+    fallbackSheet,
+    manualSizingCustomized,
+    material,
+    materials,
+    presets,
+    productContext,
+    sheet,
+    sheets,
+  ]);
   const calculation = useMemo(() => {
+    const groupByKey = new Map(
+      materialGroups.groups.map((group) => [group.key, group]),
+    );
     const rows = details.map((detail) => {
+      const groupKey = detail.presetId
+        ? (materialGroups.keyByPreset.get(detail.presetId) ??
+          MAIN_MATERIAL_GROUP)
+        : MAIN_MATERIAL_GROUP;
+      const rowMaterial = groupByKey.get(groupKey)?.material ?? material;
       const width = parsePositive(detail.width);
       const height = parsePositive(detail.height);
       const quantity = parsePositive(detail.quantity);
       const areaSqM = (width * height * quantity) / 1_000_000;
       const perimeterMeters = ((width + height) * 2 * quantity) / 1000;
-      const edgeMeters = getEdgeMeters(
-        width,
-        height,
-        quantity,
-        detail.edgedSides,
-      );
-      const materialCost = areaSqM * material.pricePerSqM;
+      // Кромка по срезу угла считается метрами, как обычная кромка.
+      const chamferEdge =
+        millingMeters(width, height, detail.milling).chamferEdge * quantity;
+      const edgeMeters =
+        getEdgeMeters(width, height, quantity, detail.edgedSides) + chamferEdge;
+      const materialCost = areaSqM * rowMaterial.pricePerSqM;
       // По ценам сайта распил считается за лист и в строку детали не входит.
       const edgeCost = edgeMeters * sitePrices.edge;
       const hardwareDrill = detail.hardware?.length
@@ -2099,7 +2259,7 @@ export function CutCalculator({
               detail.hardware,
               width,
               height,
-              material.thicknessMm ?? 16,
+              rowMaterial.thicknessMm ?? 16,
             ),
           )
         : undefined;
@@ -2109,12 +2269,13 @@ export function CutCalculator({
             detail.hardware,
             width,
             height,
-            material.thicknessMm ?? 16,
+            rowMaterial.thicknessMm ?? 16,
           )
         : undefined;
 
       return {
         ...detail,
+        groupKey,
         ...(hardwareDrill
           ? { drill: mergeDrillCounts(detail.drill, hardwareDrill) }
           : {}),
@@ -2140,23 +2301,203 @@ export function CutCalculator({
       totalEdgeMeters: rows.reduce((sum, row) => sum + row.edgeMeters, 0),
       sheetAreaSqM: (sheet.width * sheet.height) / 1_000_000,
     };
-  }, [details, material, sheet, sitePrices]);
+  }, [details, material, materialGroups, sheet, sitePrices]);
 
   // Раскрой большого проекта считается заметное время: поля ввода
-  // обновляются сразу, карта листов — следом.
+  // обновляются сразу, карта листов — следом. Каждый материал — своя
+  // карта, свои листы и своя стоимость.
   const deferredRows = useDeferredValue(calculation.rows);
-  const cutMap = useMemo(() => {
-    return buildCutMap(deferredRows, sheet, basisSettings);
-  }, [basisSettings, deferredRows, sheet]);
+  const cutGroups = useMemo(() => {
+    const groups = materialGroups.groups
+      .map((group) => {
+        const rows = deferredRows.filter((row) => row.groupKey === group.key);
+        const liveRows = calculation.rows.filter(
+          (row) => row.groupKey === group.key,
+        );
+        return { ...group, rows, liveRows };
+      })
+      .filter(
+        (group) =>
+          group.key === MAIN_MATERIAL_GROUP ||
+          group.liveRows.length > 0 ||
+          extraPresetIds.includes(group.presetId ?? ""),
+      );
+    // Основной материал без деталей при других материалах не показываем.
+    const visible =
+      groups.length > 1 &&
+      groups[0].liveRows.every((row) => !row.width || !row.height)
+        ? groups.slice(1)
+        : groups;
+    return visible.map((group, index) => {
+      const cutMap = buildCutMap(group.rows, group.sheet, basisSettings);
+      // Деталь больше листа (за вычетом торцовки, с учётом текстуры) не
+      // добавляет лишний лист: заявку с ней не отправить.
+      const oversized = group.liveRows.filter(
+        (row) =>
+          row.width > 0 &&
+          row.height > 0 &&
+          row.quantity > 0 &&
+          !fitsSheet(
+            {
+              length: row.width,
+              width: row.height,
+              grain: row.orientationMode,
+            },
+            { length: group.sheet.width, width: group.sheet.height },
+            basisSettings.edgeTrim,
+          ),
+      );
+      const sheetCount = cutMap.sheets.length;
+      const sheetAreaSqM = (group.sheet.width * group.sheet.height) / 1_000_000;
+      const materialCost =
+        sheetCount * sheetAreaSqM * group.material.pricePerSqM;
+      // ХДФ режется по своей цене за лист («Другие материалы»).
+      const cuttingCost =
+        sheetCount * (group.hdf ? sitePrices.hdfSheet : sitePrices.sheet);
+      const edgeMeters = group.liveRows.reduce(
+        (sum, row) => sum + row.edgeMeters,
+        0,
+      );
+      const drilling = priceDrilling(
+        group.liveRows,
+        sitePrices.drilling,
+        sitePrices,
+      );
+      const milling = group.liveRows.reduce((sum, row) => {
+        const meters = millingMeters(row.width, row.height, row.milling);
+        return (
+          sum +
+          (meters.curve * sitePrices.milling +
+            meters.bevel * sitePrices.bevel +
+            meters.groove * sitePrices.groove +
+            meters.chamfer * sitePrices.cornerCut) *
+            row.quantity
+        );
+      }, 0);
+      return {
+        ...group,
+        letter: groupLetter(index),
+        cutMap,
+        oversized,
+        sheetCount,
+        materialCost,
+        cuttingCost,
+        edgeMeters,
+        total:
+          materialCost +
+          cuttingCost +
+          edgeMeters * sitePrices.edge +
+          drilling.cost +
+          milling,
+      };
+    });
+  }, [
+    basisSettings,
+    calculation.rows,
+    deferredRows,
+    extraPresetIds,
+    materialGroups,
+    sitePrices,
+  ]);
+  const multiMaterial = cutGroups.length > 1;
+  const [mapGroupKey, setMapGroupKey] = useState(MAIN_MATERIAL_GROUP);
+  const mapGroup =
+    cutGroups.find((group) => group.key === mapGroupKey) ?? cutGroups[0];
+  // Карта на экране — выбранного материала.
+  const cutMap = mapGroup.cutMap;
+  const mapSheet = mapGroup.sheet;
+  const placedPieces = cutGroups.reduce(
+    (sum, group) => sum + group.cutMap.placedPieces,
+    0,
+  );
+  // Детали, которые не помещаются в свой лист: заявка не уходит, пока их
+  // не уменьшат или не выберут другой лист.
+  const sheetBlockers = cutGroups.flatMap((group) => {
+    const oversizedIds = new Set(group.oversized.map((row) => row.id));
+    const unplaced = [
+      ...new Map(
+        group.cutMap.unplacedPieces
+          .filter((piece) => !oversizedIds.has(getSourceRowId(piece.id)))
+          .map((piece) => [getSourceRowId(piece.id), piece]),
+      ).values(),
+    ];
+    return [
+      ...group.oversized.map((row) => ({
+        id: row.id,
+        groupLabel: group.label,
+        sheetLabel: group.sheet.label,
+        title: row.group ? `${row.group.label}: ${row.title}` : row.title,
+        size: `${row.width} × ${row.height} мм`,
+        grain: row.orientationMode,
+      })),
+      ...unplaced.map((piece) => {
+        const row = group.liveRows.find(
+          (item) => item.id === getSourceRowId(piece.id),
+        );
+        return {
+          id: getSourceRowId(piece.id),
+          groupLabel: group.label,
+          sheetLabel: group.sheet.label,
+          title: row?.group
+            ? `${row.group.label}: ${row.title}`
+            : (row?.title ?? piece.title),
+          size: `${piece.width} × ${piece.height} мм`,
+          grain: piece.orientationMode,
+        };
+      }),
+    ];
+  });
+  // Деталь с плитой, которой нет в калькуляторе (например, ХДФ из
+  // конструктора убрали из материалов): не режем её из основного материала.
+  const missingMaterialRows = details.filter(
+    (row) => row.presetId && materialGroups.missing.includes(row.presetId),
+  );
+  const missingMaterialText =
+    missingMaterialRows.length > 0
+      ? `Нет материала для деталей: ${missingMaterialRows
+          .map((row) =>
+            row.group ? `${row.group.label}: ${row.title}` : row.title,
+          )
+          .join(
+            ", ",
+          )}. Выберите им материал в таблице деталей или напишите менеджеру.`
+      : "";
+  const sheetBlockerText = [
+    missingMaterialText,
+    sheetBlockers.length > 0
+      ? `Не помещается в лист (за вычетом торцовки ${basisSettings.edgeTrim} мм с каждой стороны${sheetBlockers.some((item) => item.grain !== "free") ? ", с учётом текстуры" : ""}): ${sheetBlockers
+          .map(
+            (item) =>
+              `${item.title} ${item.size} — лист ${item.sheetLabel}${multiMaterial ? ` (${item.groupLabel})` : ""}`,
+          )
+          .join(
+            "; ",
+          )}. Уменьшите деталь, разрешите поворот или выберите плиту с большим листом.`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   const estimate = useMemo(() => {
-    const sheetCount = cutMap.sheets.length;
-    const cutMeters = cutMap.cutLength / 1000;
-    const materialCost =
-      sheetCount * calculation.sheetAreaSqM * material.pricePerSqM;
+    const sheetCount = cutGroups.reduce(
+      (sum, group) => sum + group.sheetCount,
+      0,
+    );
+    const cutMeters =
+      cutGroups.reduce((sum, group) => sum + group.cutMap.cutLength, 0) / 1000;
+    const materialCost = cutGroups.reduce(
+      (sum, group) => sum + group.materialCost,
+      0,
+    );
     // Раскрой, собранный на сайте, считается по ценам сайта из
-    // «Прайс работ»: распил за лист и кромка за метр.
-    const cuttingCost = sheetCount * sitePrices.sheet;
+    // «Прайс работ»: распил за лист (ХДФ — своя цена) и кромка за метр.
+    const cuttingCost = cutGroups.reduce(
+      (sum, group) => sum + group.cuttingCost,
+      0,
+    );
+    const hdfSheets = cutGroups
+      .filter((group) => group.hdf)
+      .reduce((sum, group) => sum + group.sheetCount, 0);
     const edgeCost = calculation.totalEdgeMeters * sitePrices.edge;
     const setupFee = 0;
     // Присадка по прайсу: отверстия приходят из проекта Базиса.
@@ -2165,7 +2506,7 @@ export function CutCalculator({
       sitePrices.drilling,
       sitePrices,
     );
-    // Скругления и скосы с чертежа детали, за погонный метр.
+    // Скругления, скосы, пазы и срезы углов с чертежа детали, за метр.
     const milling = calculation.rows.reduce(
       (sum, row) => {
         const meters = millingMeters(row.width, row.height, row.milling);
@@ -2173,17 +2514,21 @@ export function CutCalculator({
           curve: sum.curve + meters.curve * row.quantity,
           bevel: sum.bevel + meters.bevel * row.quantity,
           groove: sum.groove + meters.groove * row.quantity,
+          chamfer: sum.chamfer + meters.chamfer * row.quantity,
+          chamferEdge: sum.chamferEdge + meters.chamferEdge * row.quantity,
         };
       },
-      { curve: 0, bevel: 0, groove: 0 },
+      { curve: 0, bevel: 0, groove: 0, chamfer: 0, chamferEdge: 0 },
     );
     const millingCost =
       milling.curve * sitePrices.milling +
       milling.bevel * sitePrices.bevel +
-      milling.groove * sitePrices.groove;
+      milling.groove * sitePrices.groove +
+      milling.chamfer * sitePrices.cornerCut;
 
     return {
       sheetCount,
+      hdfSheets,
       cutMeters,
       materialCost,
       cuttingCost,
@@ -2200,39 +2545,40 @@ export function CutCalculator({
         drilling.cost +
         millingCost,
     };
-  }, [
-    calculation.rows,
-    calculation.sheetAreaSqM,
-    calculation.totalEdgeMeters,
-    cutMap.cutLength,
-    cutMap.sheets.length,
-    material.pricePerSqM,
-    sitePrices,
-  ]);
+  }, [calculation.rows, calculation.totalEdgeMeters, cutGroups, sitePrices]);
 
   const workshopRows = useMemo<WorkshopRow[]>(() => {
-    const placedEntries = cutMap.sheets.flatMap((cutSheet) =>
-      cutSheet.pieces.map((piece) => ({
-        piece,
-        sheetIndex: cutSheet.index,
-        sourceRowId: getSourceRowId(piece.id),
-      })),
+    const groupByKey = new Map(cutGroups.map((group) => [group.key, group]));
+    const placedByRow = new Map<
+      string,
+      Array<{ sheetIndex: number; rotated: boolean }>
+    >();
+    const unplacedCountByRowId: Record<string, number> = {};
+    for (const group of cutGroups) {
+      for (const cutSheet of group.cutMap.sheets) {
+        for (const piece of cutSheet.pieces) {
+          const rowId = getSourceRowId(piece.id);
+          placedByRow.set(rowId, [
+            ...(placedByRow.get(rowId) ?? []),
+            { sheetIndex: cutSheet.index, rotated: piece.rotated },
+          ]);
+        }
+      }
+      for (const piece of group.cutMap.unplacedPieces) {
+        const rowId = getSourceRowId(piece.id);
+        unplacedCountByRowId[rowId] = (unplacedCountByRowId[rowId] ?? 0) + 1;
+      }
+    }
+
+    // Детали по материалам: сначала все детали группы А, потом Б…
+    const ordered = cutGroups.flatMap((group) =>
+      calculation.rows.filter((row) => row.groupKey === group.key),
     );
 
-    const unplacedCountByRowId = cutMap.unplacedPieces.reduce<
-      Record<string, number>
-    >((accumulator, piece) => {
-      const sourceRowId = getSourceRowId(piece.id);
-
-      accumulator[sourceRowId] = (accumulator[sourceRowId] ?? 0) + 1;
-
-      return accumulator;
-    }, {});
-
-    return calculation.rows.map((row, index) => {
-      const rowPlacements = placedEntries.filter(
-        (entry) => entry.sourceRowId === row.id,
-      );
+    return ordered.map((row, index) => {
+      const group = groupByKey.get(row.groupKey);
+      const prefix = multiMaterial && group ? `${group.letter}-` : "";
+      const rowPlacements = placedByRow.get(row.id) ?? [];
       const sheetCountByIndex = rowPlacements.reduce<Record<number, number>>(
         (accumulator, entry) => {
           accumulator[entry.sheetIndex] =
@@ -2246,7 +2592,7 @@ export function CutCalculator({
         .map((value) => Number(value))
         .sort((left, right) => left - right);
       const rotatedCount = rowPlacements.filter(
-        (entry) => entry.piece.rotated,
+        (entry) => entry.rotated,
       ).length;
       const placedCount = rowPlacements.length;
       const unplacedCount = unplacedCountByRowId[row.id] ?? 0;
@@ -2255,7 +2601,7 @@ export function CutCalculator({
           ? sheetIndexes
               .map(
                 (sheetIndex) =>
-                  `Л${sheetIndex} ×${sheetCountByIndex[sheetIndex]}`,
+                  `${prefix}Л${sheetIndex} ×${sheetCountByIndex[sheetIndex]}`,
               )
               .join(", ")
           : "Не разложено";
@@ -2271,20 +2617,23 @@ export function CutCalculator({
           : placedCount > 0
             ? `В карте ${placedCount}/${row.quantity}`
             : "Ждет раскладки";
+      const chamfers = describeChamfers(row.milling);
 
       return {
         id: row.id,
         sequence: index + 1,
+        groupLetter: group?.letter ?? "",
+        groupLabel: group?.label ?? "",
         title: row.title,
         sizeLabel: `${row.width} × ${row.height} мм`,
         quantity: row.quantity,
-        edgeLabel: getCompactEdgeLabel(row.edgedSides),
+        edgeLabel: `${getCompactEdgeLabel(row.edgedSides)}${chamfers ? `; ${chamfers}` : ""}`,
         orientationLabel,
         sheetsLabel,
         statusLabel,
       };
     });
-  }, [calculation.rows, cutMap.sheets, cutMap.unplacedPieces]);
+  }, [calculation.rows, cutGroups, multiMaterial]);
 
   const exportableRows = useMemo(
     () =>
@@ -2293,44 +2642,47 @@ export function CutCalculator({
       ),
     [calculation.rows],
   );
+  // Файл GibLab: на каждый материал свой лист и свой раскрой.
+  const gibLabGroups = useMemo<GibLabMaterialGroup[]>(
+    () =>
+      cutGroups.map((group) => ({
+        material: group.material,
+        sheet: group.sheet,
+        rows: exportableRows.filter((row) => row.groupKey === group.key),
+        sheetCount: group.sheetCount,
+      })),
+    [cutGroups, exportableRows],
+  );
 
   const gibLabProjectSignature = useMemo(
     () =>
       JSON.stringify({
-        material: {
-          id: material.id,
-          label: material.label,
-          thicknessMm: material.thicknessMm,
-        },
-        sheet: {
-          id: sheet.id,
-          width: sheet.width,
-          height: sheet.height,
-        },
-        rows: exportableRows.map((row) => ({
-          title: row.title,
-          width: row.width,
-          height: row.height,
-          quantity: row.quantity,
-          edgedSides: row.edgedSides,
-          orientationMode: row.orientationMode,
-          hardware: row.hardware ?? [],
-          milling: row.milling ?? null,
+        groups: gibLabGroups.map((group) => ({
+          material: {
+            id: group.material.id,
+            label: group.material.label,
+            thicknessMm: group.material.thicknessMm,
+          },
+          sheet: {
+            id: group.sheet.id,
+            width: group.sheet.width,
+            height: group.sheet.height,
+          },
+          rows: group.rows.map((row) => ({
+            title: row.title,
+            width: row.width,
+            height: row.height,
+            quantity: row.quantity,
+            edgedSides: row.edgedSides,
+            orientationMode: row.orientationMode,
+            hardware: row.hardware ?? [],
+            milling: row.milling ?? null,
+          })),
         })),
         edgeThicknessValue,
         edgeWidthValue,
       }),
-    [
-      edgeThicknessValue,
-      edgeWidthValue,
-      exportableRows,
-      material.id,
-      material.label,
-      material.thicknessMm,
-      sheet.height,
-      sheet.id,
-      sheet.width,
-    ],
+    [edgeThicknessValue, edgeWidthValue, gibLabGroups],
   );
 
   const edgeOptionLabel = useMemo(() => {
@@ -2343,23 +2695,66 @@ export function CutCalculator({
       : `Разметка кромки ${edgeSizeLabel} · ${calculation.totalEdgeMeters.toFixed(1)} м`;
   }, [calculation.totalEdgeMeters, edgeSizeLabel, edgingAvailable]);
 
-  const requestPayload = useMemo<SubmitCuttingRequestInput>(
-    () => ({
-      subject: productContext
-        ? `Распил: ${productContext.name}`
-        : activePreset && !manualSizingCustomized
-          ? `Распил: ${activePreset.label}`
-          : `Распил: ${material.label}`,
+  const requestPayload = useMemo<SubmitCuttingRequestInput>(() => {
+    // Все детали ушли на другой материал: заявка — про него, а не про
+    // основной выбор.
+    const onlyGroup =
+      cutGroups.length === 1 && cutGroups[0].key !== MAIN_MATERIAL_GROUP
+        ? cutGroups[0]
+        : null;
+    const mainLabel = onlyGroup
+      ? onlyGroup.label
+      : getCuttingRequestMaterialLabel({
+          productContext,
+          activePreset,
+          material,
+          sheet,
+        });
+    // ЛДСП и МДФ — «Листов» заявки по цене распила, ХДФ — «Распил ХДФ».
+    const plateSheets = cutGroups
+      .filter((group) => !group.hdf)
+      .reduce((sum, group) => sum + group.sheetCount, 0);
+    return {
+      subject: multiMaterial
+        ? `Распил: ${cutGroups.length} материала — ${cutGroups.map((group) => group.material.label).join(", ")}`
+        : onlyGroup
+          ? `Распил: ${onlyGroup.material.label}`
+          : productContext
+            ? `Распил: ${productContext.name}`
+            : activePreset && !manualSizingCustomized
+              ? `Распил: ${activePreset.label}`
+              : `Распил: ${material.label}`,
       message: buildCuttingRequestMessage({
-        productContext,
-        activePreset,
-        material,
-        sheet,
+        materialLabel: multiMaterial
+          ? cutGroups.map((group) => group.label).join("; ")
+          : mainLabel,
+        sheetLabel: multiMaterial
+          ? cutGroups
+              .map((group) => `${group.letter} — ${group.sheet.label}`)
+              .join(", ")
+          : mapSheet.label,
+        groupLines: multiMaterial
+          ? cutGroups.map(
+              (group) =>
+                `${group.letter}. ${group.label}: ${group.liveRows.reduce((sum, row) => sum + row.quantity, 0)} дет., ${group.sheetCount} ${pluralSheets(group.sheetCount)}, КИМ ${(group.cutMap.utilization * 100).toFixed(0)}%, ≈ ${formatPrice(Math.round(group.total))}`,
+            )
+          : [],
+        workshopOnly: chamferWorkshopLines(exportableRows),
         calculation,
-        cutMap,
+        cutMap: {
+          sheets: cutGroups.flatMap((group) => group.cutMap.sheets),
+          placedPieces,
+          totalPieces: cutGroups.reduce(
+            (sum, group) => sum + group.cutMap.totalPieces,
+            0,
+          ),
+          cutLength: estimate.cutMeters * 1000,
+          utilization: cutMap.utilization,
+        },
         estimate,
         edgeThicknessLabel: edgeSizeLabel,
         workshopRows,
+        multiMaterial,
         comment: requestDraft.comment,
         drillingNotes: [
           // Мебель из конструктора: клиент видел только габариты.
@@ -2384,6 +2779,7 @@ export function CutCalculator({
                       `${HARDWARE[item.kind].label} ×${item.kind === "handle" ? 1 : item.count} (${SIDE_LABELS[item.side]}${item.mirror ? " и напротив" : ""})`,
                   )
                   .concat(describeMilling(row.milling) || [])
+                  .concat(describeChamfers(row.milling) || [])
                   .join("; ")}`,
             ),
         ),
@@ -2393,13 +2789,10 @@ export function CutCalculator({
       contactEmail: requestDraft.contactEmail,
       messengerType: requestDraft.messengerType,
       messengerHandle: requestDraft.messengerHandle,
-      material: getCuttingRequestMaterialLabel({
-        productContext,
-        activePreset,
-        material,
-        sheet,
-      }),
-      cuttingSheetCount: cutMap.sheets.length || null,
+      material: multiMaterial
+        ? cutGroups.map((group) => group.label).join("; ")
+        : mainLabel,
+      cuttingSheetCount: plateSheets || null,
       cuttingEdgeMeters: calculation.totalEdgeMeters || null,
       edgeOption: edgeOptionLabel,
       estimatedBudget: Math.round(estimate.totalEstimate),
@@ -2414,32 +2807,42 @@ export function CutCalculator({
         curveMeters: Math.round(estimate.milling.curve * 100) / 100,
         bevelMeters: Math.round(estimate.milling.bevel * 100) / 100,
         grooveMeters: Math.round(estimate.milling.groove * 100) / 100,
+        ...(estimate.milling.chamfer > 0
+          ? {
+              cornerCutMeters: Math.round(estimate.milling.chamfer * 100) / 100,
+            }
+          : {}),
+        ...(estimate.hdfSheets > 0 ? { hdfSheets: estimate.hdfSheets } : {}),
         ...Object.fromEntries(
           estimate.drilling.workRows.map((row) => [row.key, row.holes]),
         ),
         source: "calculator",
       },
-    }),
-    [
-      activePreset,
-      calculation,
-      cutMap,
-      edgeOptionLabel,
-      edgeSizeLabel,
-      estimate,
-      material,
-      manualSizingCustomized,
-      productContext,
-      requestDraft.comment,
-      requestDraft.contactEmail,
-      requestDraft.contactName,
-      requestDraft.contactPhone,
-      requestDraft.messengerHandle,
-      requestDraft.messengerType,
-      sheet,
-      workshopRows,
-    ],
-  );
+    };
+  }, [
+    activePreset,
+    calculation,
+    cutGroups,
+    cutMap.utilization,
+    edgeOptionLabel,
+    edgeSizeLabel,
+    estimate,
+    exportableRows,
+    mapSheet.label,
+    material,
+    manualSizingCustomized,
+    multiMaterial,
+    placedPieces,
+    productContext,
+    requestDraft.comment,
+    requestDraft.contactEmail,
+    requestDraft.contactName,
+    requestDraft.contactPhone,
+    requestDraft.messengerHandle,
+    requestDraft.messengerType,
+    sheet,
+    workshopRows,
+  ]);
 
   const exportToGibLab = () => {
     if (exportableRows.length === 0) {
@@ -2451,11 +2854,8 @@ export function CutCalculator({
         ? submittedProjectReference.number
         : null;
     const projectXml = buildGibLabProjectXml({
-      material,
-      sheet,
-      rows: exportableRows,
+      groups: gibLabGroups,
       basisSettings,
-      sheetCount: Math.max(cutMap.sheets.length, estimate.sheetCount, 0),
       edgeThicknessMm: edgeThicknessValue,
       edgeWidthMm: edgeWidthValue,
       projectReference,
@@ -2493,6 +2893,7 @@ export function CutCalculator({
           ? {
               edgedSides: [...source.edgedSides],
               orientationMode: source.orientationMode,
+              ...(source.presetId ? { presetId: source.presetId } : {}),
             }
           : {}),
       };
@@ -2722,6 +3123,7 @@ export function CutCalculator({
         !manualSheetHeightMm &&
         edgeThicknessMm === "1" &&
         !edgeWidthMm &&
+        extraPresetIds.length === 0 &&
         !requestDraft.comment.trim();
 
       if (
@@ -2748,6 +3150,7 @@ export function CutCalculator({
             edgeThicknessMm,
             edgeWidthMm,
             comment: requestDraft.comment,
+            extraPresetIds,
           },
           savedAt,
         });
@@ -2777,6 +3180,7 @@ export function CutCalculator({
     manualSheetHeightMm,
     edgeThicknessMm,
     edgeWidthMm,
+    extraPresetIds,
     step,
     drillingRowId,
   ]);
@@ -2837,8 +3241,18 @@ export function CutCalculator({
     ).values(),
   ].map((group) => {
     const rows = calculation.rows.filter((row) => row.group?.id === group.id);
+    const byMaterial = new Map<string, number>();
+    for (const row of rows) {
+      const label =
+        materialGroups.groups.find((item) => item.key === row.groupKey)
+          ?.material.label ?? material.label;
+      byMaterial.set(label, (byMaterial.get(label) ?? 0) + row.quantity);
+    }
     return {
       ...group,
+      materials: [...byMaterial.entries()].map(
+        ([label, count]) => `${label} — ${count}`,
+      ),
       pieces: rows.reduce((sum, row) => sum + row.quantity, 0),
       holes: Math.round(
         rows.reduce(
@@ -2987,6 +3401,72 @@ export function CutCalculator({
     }
   };
 
+  // Материалы заказа кроме основного: у каждого свой лист и раскрой.
+  const extraGroups = materialGroups.groups.filter(
+    (group) => group.key !== MAIN_MATERIAL_GROUP,
+  );
+  const keyOfPreset = (presetId: string | undefined) =>
+    presetId
+      ? (materialGroups.keyByPreset.get(presetId) ?? MAIN_MATERIAL_GROUP)
+      : MAIN_MATERIAL_GROUP;
+  const addExtraMaterial = (presetId: string) => {
+    if (!presetId) return;
+    setExtraPresetIds((current) =>
+      current.includes(presetId) ? current : [...current, presetId],
+    );
+  };
+  // Другой материал для всей группы: её детали переходят на него.
+  const changeExtraMaterial = (groupKey: string, presetId: string) => {
+    if (!presetId) return;
+    setDetails((current) =>
+      current.map((row) =>
+        keyOfPreset(row.presetId) === groupKey && row.presetId
+          ? { ...row, presetId }
+          : row,
+      ),
+    );
+    setExtraPresetIds((current) => [
+      ...current.filter((id) => keyOfPreset(id) !== groupKey),
+      presetId,
+    ]);
+  };
+  // Убрать материал: его детали режутся из основного материала.
+  const removeExtraMaterial = (groupKey: string) => {
+    setDetails((current) =>
+      current.map((row) =>
+        row.presetId && keyOfPreset(row.presetId) === groupKey
+          ? { ...row, presetId: undefined }
+          : row,
+      ),
+    );
+    setExtraPresetIds((current) =>
+      current.filter((id) => keyOfPreset(id) !== groupKey),
+    );
+  };
+  // Подпись материала в таблице деталей и значение в выборе: "" —
+  // основной материал.
+  const materialOptions =
+    extraGroups.length > 0
+      ? [
+          { value: "", label: `Основной: ${material.label}` },
+          ...extraGroups.map((group) => ({
+            value: group.presetId ?? "",
+            label: group.label,
+          })),
+        ]
+      : undefined;
+  const materialValues = Object.fromEntries(
+    details.map((row) => {
+      const key = keyOfPreset(row.presetId);
+      return [
+        row.id,
+        key === MAIN_MATERIAL_GROUP
+          ? ""
+          : (extraGroups.find((group) => group.key === key)?.presetId ?? ""),
+      ];
+    }),
+  );
+
   const removeRow = (id: string) => {
     const index = details.findIndex((row) => row.id === id);
 
@@ -3040,6 +3520,8 @@ export function CutCalculator({
     setRequestDraft((current) => ({ ...current, comment: "" }));
     setDrillingRowId(null);
     setDetails(createInitialRows());
+    setExtraPresetIds([]);
+    setMapGroupKey(MAIN_MATERIAL_GROUP);
     setRemovedRow(null);
     setRequestFeedback(null);
     setSubmittedProjectReference(null);
@@ -3056,6 +3538,12 @@ export function CutCalculator({
         message:
           "Добавьте детали с размерами или прикрепите проект, Excel или фото списка.",
       });
+
+      return;
+    }
+
+    if (hasDetails && sheetBlockerText) {
+      setRequestFeedback({ tone: "error", message: sheetBlockerText });
 
       return;
     }
@@ -3089,11 +3577,8 @@ export function CutCalculator({
 
         if (hasDetails) {
           const projectXml = buildGibLabProjectXml({
-            material,
-            sheet,
-            rows: exportableRows,
+            groups: gibLabGroups,
             basisSettings,
-            sheetCount: Math.max(cutMap.sheets.length, estimate.sheetCount, 0),
             edgeThicknessMm: edgeThicknessValue,
             edgeWidthMm: edgeWidthValue,
             projectReference: null,
@@ -3477,6 +3962,77 @@ export function CutCalculator({
                 </div>
               </div>
             </div>
+            <div className="mt-3 grid gap-2 border-b border-[color:var(--line-strong)]/10 pb-3">
+              <div>
+                <p className="text-[12px] font-medium text-[var(--foreground)] sm:text-sm">
+                  Другие материалы в этой заявке
+                </p>
+                <p className="mt-0.5 text-[11px] leading-4 text-[var(--muted)] sm:text-xs">
+                  Фасады из МДФ, задние стенки из ХДФ и т. п. Каждый материал
+                  раскраивается на своём листе, заявка и сумма — одна. Материал
+                  детали выбирается в таблице деталей.
+                </p>
+              </div>
+              {extraGroups.map((group) => {
+                const count = calculation.rows
+                  .filter((row) => row.groupKey === group.key)
+                  .reduce((sum, row) => sum + row.quantity, 0);
+                return (
+                  <div
+                    key={group.key}
+                    className="grid gap-2 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] p-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
+                  >
+                    <Select
+                      aria-label={`Материал: ${group.label}`}
+                      className="h-9 text-[13px]"
+                      value={group.presetId ?? ""}
+                      onChange={(event) =>
+                        changeExtraMaterial(group.key, event.target.value)
+                      }
+                    >
+                      {presets.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.label.replace(/^Материал:\s*/, "")}
+                        </option>
+                      ))}
+                    </Select>
+                    <div className="flex items-center justify-between gap-3 text-[12px] text-[var(--muted)]">
+                      <span>
+                        {count} дет. · лист {group.sheet.label}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeExtraMaterial(group.key)}
+                        className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-[var(--accent)]"
+                      >
+                        <X className="size-3.5" />
+                        Убрать
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              <Select
+                aria-label="Добавить материал в заявку"
+                className="h-9 text-[13px]"
+                value=""
+                onChange={(event) => addExtraMaterial(event.target.value)}
+              >
+                <option value="">+ Добавить материал…</option>
+                {presets
+                  .filter(
+                    (preset) =>
+                      !extraGroups.some(
+                        (group) => group.presetId === preset.id,
+                      ),
+                  )
+                  .map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.label.replace(/^Материал:\s*/, "")}
+                    </option>
+                  ))}
+              </Select>
+            </div>
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[color:var(--line)] pt-4">
               <span />
               <button
@@ -3492,12 +4048,12 @@ export function CutCalculator({
           <div className="mt-4 xl:hidden">
             <LiveSheetCard
               compact
-              sheetWidth={sheet.width}
-              sheetHeight={sheet.height}
+              sheetWidth={mapSheet.width}
+              sheetHeight={mapSheet.height}
               sheets={cutMap.sheets}
-              materialLabel={material.label}
+              materialLabel={mapGroup.material.label}
               total={formatPrice(Math.round(estimate.totalEstimate))}
-              meta={`${estimate.sheetCount} ${pluralSheets(estimate.sheetCount)} · ${cutMap.placedPieces} дет. · кромка ${calculation.totalEdgeMeters.toFixed(1)} м`}
+              meta={`${estimate.sheetCount} ${pluralSheets(estimate.sheetCount)} · ${placedPieces} дет. · кромка ${calculation.totalEdgeMeters.toFixed(1)} м`}
               onSend={() => goToStep(4)}
             />
           </div>
@@ -3557,8 +4113,11 @@ export function CutCalculator({
                   </p>
                   <p className="text-xs text-[var(--muted)]">
                     Из конструктора: {group.pieces} дет.
-                    {group.holes > 0 ? `, ${group.holes} отв.` : ""}.
-                    Деталировку получит менеджер вместе с заявкой.
+                    {group.holes > 0 ? `, ${group.holes} отв.` : ""}
+                    {group.materials.length > 1
+                      ? ` (${group.materials.join(", ")})`
+                      : ""}
+                    . Деталировку получит менеджер вместе с заявкой.
                   </p>
                 </div>
                 <button
@@ -3597,6 +4156,11 @@ export function CutCalculator({
               onInsertDetails={insertDetails}
               drillingLabels={drillingLabels}
               onDrilling={setDrillingRowId}
+              materialOptions={materialOptions}
+              materialValues={materialValues}
+              onMaterial={(id, presetId) =>
+                updateRow(id, { presetId: presetId || undefined })
+              }
             />
 
             {removedRow ? (
@@ -3944,13 +4508,23 @@ export function CutCalculator({
                   disabled={
                     isSubmittingRequest ||
                     isPreparingAttachments ||
-                    (exportableRows.length === 0 && attachments.length === 0)
+                    (exportableRows.length === 0 && attachments.length === 0) ||
+                    (exportableRows.length > 0 && Boolean(sheetBlockerText))
                   }
                   className="w-full sm:w-auto"
                 >
                   {isSubmittingRequest ? "Отправляем..." : "Отправить заявку"}
                 </Button>
               </div>
+
+              {sheetBlockerText && exportableRows.length > 0 ? (
+                <p
+                  role="alert"
+                  className="mt-3 border border-[rgba(185,88,45,0.18)] bg-[rgba(185,88,45,0.08)] px-3 py-2 text-[12px] leading-5 text-[var(--accent)] sm:text-[13px]"
+                >
+                  {sheetBlockerText}
+                </p>
+              ) : null}
 
               {requestFeedback ? (
                 <div
@@ -3983,6 +4557,67 @@ export function CutCalculator({
           </div>
 
           <div className={step === 3 ? "" : "hidden"}>
+            {multiMaterial ? (
+              <div className="mt-5 rounded-2xl border border-[color:var(--line)] bg-[var(--surface)] p-3 sm:p-4">
+                <p className="text-[13px] font-semibold text-[var(--accent)]">
+                  Раскрой по материалам
+                </p>
+                <p className="mt-1 text-[12px] leading-5 text-[var(--muted)]">
+                  Каждый материал режется на своём листе. Заявка и сумма — одна:{" "}
+                  {formatPrice(Math.round(estimate.totalEstimate))}.
+                </p>
+                <div
+                  className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3"
+                  role="tablist"
+                  aria-label="Карта раскроя материала"
+                >
+                  {cutGroups.map((group) => {
+                    const current = group.key === mapGroup.key;
+                    return (
+                      <button
+                        key={group.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={current}
+                        onClick={() => setMapGroupKey(group.key)}
+                        className={cn(
+                          "grid gap-0.5 rounded-xl border px-3 py-2 text-left transition",
+                          current
+                            ? "border-[var(--accent)] bg-[var(--accent)]/8"
+                            : "border-[color:var(--line)] bg-[var(--surface-strong)] hover:border-[var(--line-strong)]",
+                          group.oversized.length > 0 &&
+                            "border-[rgba(185,88,45,0.5)]",
+                        )}
+                      >
+                        <span className="text-[13px] font-semibold text-[var(--foreground)]">
+                          {group.letter}. {group.material.label}
+                        </span>
+                        <span className="truncate text-[11px] text-[var(--muted)]">
+                          {group.label}
+                        </span>
+                        <span className="text-[12px] text-[var(--foreground)] tabular-nums">
+                          {group.liveRows.reduce(
+                            (sum, row) => sum + row.quantity,
+                            0,
+                          )}{" "}
+                          дет. · {group.sheetCount}{" "}
+                          {pluralSheets(group.sheetCount)} ·{" "}
+                          {formatPrice(Math.round(group.total))}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+            {sheetBlockerText ? (
+              <p
+                role="alert"
+                className="mt-4 rounded-xl border border-[rgba(185,88,45,0.3)] bg-[rgba(185,88,45,0.08)] px-3 py-2 text-[13px] leading-5 text-[var(--accent)]"
+              >
+                {sheetBlockerText}
+              </p>
+            ) : null}
             <div className="mt-7 overflow-hidden border-t border-[color:var(--line)] pt-4 sm:mt-8 sm:pt-6">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="max-w-2xl">
@@ -3990,7 +4625,7 @@ export function CutCalculator({
                     Карта раскроя
                   </p>
                   <h3 className="mt-2 text-[1.35rem] leading-tight font-semibold text-[var(--foreground)] sm:text-2xl">
-                    Предварительная карта листа {sheet.label}
+                    Предварительная карта листа {mapSheet.label}
                   </h3>
                   <p className="mt-2 hidden text-[13px] leading-5 text-[var(--muted)] sm:block">
                     Карта строится по полосному гильотинному алгоритму: сначала
@@ -4001,10 +4636,14 @@ export function CutCalculator({
                 </div>
 
                 <div className="grid w-full min-w-0 grid-cols-1 gap-2 min-[380px]:grid-cols-2 sm:w-auto sm:min-w-[250px] sm:grid-cols-2 xl:grid-cols-3">
-                  <MetricTile label="Формат листа" value={sheet.label} muted />
+                  <MetricTile
+                    label="Формат листа"
+                    value={mapSheet.label}
+                    muted
+                  />
                   <MetricTile
                     label="Полезное поле"
-                    value={`${Math.max(sheet.width - basisSettings.edgeTrim * 2, 0).toFixed(0)} × ${Math.max(sheet.height - basisSettings.edgeTrim * 2, 0).toFixed(0)} мм`}
+                    value={`${Math.max(mapSheet.width - basisSettings.edgeTrim * 2, 0).toFixed(0)} × ${Math.max(mapSheet.height - basisSettings.edgeTrim * 2, 0).toFixed(0)} мм`}
                     muted
                   />
                   <MetricTile
@@ -4059,13 +4698,13 @@ export function CutCalculator({
                           ? (cutSheet.usedArea / cutSheet.usableArea) * 100
                           : 0;
                       const workingLeft =
-                        (cutSheet.workingArea.x / sheet.width) * 100;
+                        (cutSheet.workingArea.x / mapSheet.width) * 100;
                       const workingTop =
-                        (cutSheet.workingArea.y / sheet.height) * 100;
+                        (cutSheet.workingArea.y / mapSheet.height) * 100;
                       const workingWidth =
-                        (cutSheet.workingArea.width / sheet.width) * 100;
+                        (cutSheet.workingArea.width / mapSheet.width) * 100;
                       const workingHeight =
-                        (cutSheet.workingArea.height / sheet.height) * 100;
+                        (cutSheet.workingArea.height / mapSheet.height) * 100;
 
                       return (
                         <div
@@ -4078,7 +4717,7 @@ export function CutCalculator({
                                 Лист {cutSheet.index}
                               </p>
                               <p className="text-xs text-[var(--muted)]">
-                                {sheet.width} × {sheet.height} мм
+                                {mapSheet.width} × {mapSheet.height} мм
                               </p>
                             </div>
                             <span className="inline-flex min-h-7 items-center rounded-full border border-[color:var(--line)] px-3 text-xs font-medium text-[var(--foreground)]">
@@ -4091,7 +4730,7 @@ export function CutCalculator({
                             <div
                               className="relative w-full overflow-hidden bg-[linear-gradient(180deg,rgba(255,255,255,0.72)_0%,rgba(244,238,228,0.96)_100%)]"
                               style={{
-                                aspectRatio: `${sheet.width} / ${sheet.height}`,
+                                aspectRatio: `${mapSheet.width} / ${mapSheet.height}`,
                               }}
                             >
                               <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(21,20,17,0.05)_1px,transparent_1px),linear-gradient(to_bottom,rgba(21,20,17,0.05)_1px,transparent_1px)] bg-[size:32px_32px]" />
@@ -4115,19 +4754,19 @@ export function CutCalculator({
                                       : "border-y border-white/30",
                                   )}
                                   style={{
-                                    left: `${(cut.x / sheet.width) * 100}%`,
-                                    top: `${(cut.y / sheet.height) * 100}%`,
-                                    width: `${(cut.width / sheet.width) * 100}%`,
-                                    height: `${(cut.height / sheet.height) * 100}%`,
+                                    left: `${(cut.x / mapSheet.width) * 100}%`,
+                                    top: `${(cut.y / mapSheet.height) * 100}%`,
+                                    width: `${(cut.width / mapSheet.width) * 100}%`,
+                                    height: `${(cut.height / mapSheet.height) * 100}%`,
                                   }}
                                 />
                               ))}
 
                               {cutSheet.pieces.map((piece, pieceIndex) => {
                                 const widthPercent =
-                                  (piece.width / sheet.width) * 100;
+                                  (piece.width / mapSheet.width) * 100;
                                 const heightPercent =
-                                  (piece.height / sheet.height) * 100;
+                                  (piece.height / mapSheet.height) * 100;
                                 const showMeta =
                                   widthPercent > 16 && heightPercent > 12;
                                 const locked = lockedRowIds.has(
@@ -4147,8 +4786,8 @@ export function CutCalculator({
                                     key={piece.id}
                                     className="absolute overflow-hidden border border-white/85 shadow-[0_10px_30px_rgba(21,20,17,0.14)]"
                                     style={{
-                                      left: `${(piece.x / sheet.width) * 100}%`,
-                                      top: `${(piece.y / sheet.height) * 100}%`,
+                                      left: `${(piece.x / mapSheet.width) * 100}%`,
+                                      top: `${(piece.y / mapSheet.height) * 100}%`,
                                       width: `${widthPercent}%`,
                                       height: `${heightPercent}%`,
                                       backgroundColor: color,
@@ -4294,7 +4933,7 @@ export function CutCalculator({
                     />
                     <MetricTile
                       label="Деталей в карте"
-                      value={`${cutMap.placedPieces} шт.`}
+                      value={`${placedPieces} шт.`}
                       muted
                     />
                   </div>
@@ -4431,12 +5070,12 @@ export function CutCalculator({
 
         <aside className="hidden border-t border-[color:var(--line-strong)]/10 bg-[var(--surface)] p-4 text-[var(--foreground)] sm:p-5 lg:p-6 xl:sticky xl:top-20 xl:block xl:self-start xl:border-t-0 xl:border-l xl:border-[color:var(--line-strong)]/10">
           <LiveSheetCard
-            sheetWidth={sheet.width}
-            sheetHeight={sheet.height}
+            sheetWidth={mapSheet.width}
+            sheetHeight={mapSheet.height}
             sheets={cutMap.sheets}
-            materialLabel={material.label}
+            materialLabel={mapGroup.material.label}
             total={formatPrice(Math.round(estimate.totalEstimate))}
-            meta={`${estimate.sheetCount} ${pluralSheets(estimate.sheetCount)} · ${cutMap.placedPieces} дет. · кромка ${calculation.totalEdgeMeters.toFixed(1)} м`}
+            meta={`${estimate.sheetCount} ${pluralSheets(estimate.sheetCount)} · ${placedPieces} дет. · кромка ${calculation.totalEdgeMeters.toFixed(1)} м`}
             onSend={() => goToStep(4)}
           />
 
@@ -4469,10 +5108,30 @@ export function CutCalculator({
             </div>
             <div className="flex items-center justify-between gap-3 text-sm text-[var(--muted)]">
               <span>
-                {`Распил, ${estimate.sheetCount} × ${formatSitePrice(sitePrices.sheet)} сом`}
+                {estimate.hdfSheets > 0
+                  ? `Распил, ${estimate.sheetCount} лист.`
+                  : `Распил, ${estimate.sheetCount} × ${formatSitePrice(sitePrices.sheet)} сом`}
               </span>
               <span>{formatPrice(Math.round(estimate.cuttingCost))}</span>
             </div>
+            {multiMaterial ? (
+              <div className="grid gap-1 border-y border-[color:var(--line)] py-2 text-xs leading-5 text-[var(--muted)]">
+                {cutGroups.map((group) => (
+                  <div
+                    key={group.key}
+                    className="flex items-start justify-between gap-3"
+                  >
+                    <span className="min-w-0">
+                      {group.letter}. {group.material.label}, {group.sheetCount}{" "}
+                      {pluralSheets(group.sheetCount)}
+                    </span>
+                    <span className="shrink-0">
+                      {formatPrice(Math.round(group.total))}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
             <div className="flex items-center justify-between gap-3 text-sm text-[var(--muted)]">
               <span>Кромка {edgeSizeLabel}</span>
               <span>{formatPrice(Math.round(estimate.edgeCost))}</span>
@@ -4484,7 +5143,8 @@ export function CutCalculator({
                   {(
                     estimate.milling.curve +
                     estimate.milling.bevel +
-                    estimate.milling.groove
+                    estimate.milling.groove +
+                    estimate.milling.chamfer
                   )
                     .toFixed(2)
                     .replace(".", ",")}{" "}
@@ -4539,8 +5199,10 @@ export function CutCalculator({
       >
         <div className="min-w-0 flex-1">
           <p className="truncate text-[11px] text-white/60">
-            {estimate.sheetCount} лист. · {cutMap.placedPieces} дет. · КИМ{" "}
-            {(cutMap.utilization * 100).toFixed(0)}%
+            {estimate.sheetCount} лист. · {placedPieces} дет.
+            {multiMaterial
+              ? ` · ${cutGroups.length} материала`
+              : ` · КИМ ${(cutMap.utilization * 100).toFixed(0)}%`}
           </p>
           <p className="text-[1.05rem] leading-tight font-semibold">
             {formatPrice(Math.round(estimate.totalEstimate))}

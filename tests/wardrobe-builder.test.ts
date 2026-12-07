@@ -145,7 +145,11 @@ test("diagonal corner: pentagon parts, two backs, +45° hinges", () => {
   assert.equal(side.at, 1000);
   const roof = result.parts.find((part) => /М2: крыша/.test(part.title));
   assert.equal(roof?.length, 984);
-  assert.match(roof!.title, /срез угла 404×404/);
+  // Срез угла — операция с кромкой по срезу, а не текст в названии.
+  assert.equal(roof!.title, "Шкаф, М2: крыша");
+  assert.deepEqual(roof!.milling?.chamfers, [
+    { corner: "topRight", leg: 404, edge: true },
+  ]);
   assert.equal(corner.result.doorWidth, 588);
   const fittings = cabinetFittings(spec, result, 16);
   assert.equal(fittings.find((line) => line.key === "hinge45")?.count, 5);
@@ -167,8 +171,36 @@ test("diagonal corner: pentagon parts, two backs, +45° hinges", () => {
     },
     16,
   );
+  // Заготовка 1984 × 1984: на листе 2750 × 1830 не помещается…
   assert.ok(
-    wide.problems.some((problem) => /не помещаются в лист/.test(problem)),
+    wide.problems.some((problem) =>
+      /Не помещается в лист 2\s?750 × 1\s?830 мм.*крыша 1984 × 1984/.test(
+        problem,
+      ),
+    ),
+  );
+  // …а на листе 2800 × 2070 (полезно 2790 × 2060) проходит.
+  const wideOnBigSheet = buildWardrobe(
+    {
+      ...spec,
+      sheets: { body: { length: 2800, width: 2070 } },
+      modules: [
+        { ...DEFAULT_MODULE, width: 800 },
+        { ...DEFAULT_MODULE, width: 2000 },
+      ],
+    },
+    16,
+  );
+  assert.ok(
+    !wideOnBigSheet.problems.some((problem) => /лист/.test(problem)),
+    wideOnBigSheet.problems.join(" "),
+  );
+  // Конфирматы диагонального модуля остаются в фурнитуре.
+  const bigCorner = wideOnBigSheet.set!.modules[1];
+  assert.ok(
+    (cabinetFittings(bigCorner.spec, bigCorner.result, 16).find(
+      (line) => line.key === "confirmat",
+    )?.count ?? 0) > 0,
   );
   assert.equal(
     result.set!.backs.reduce((sum, back) => sum + back.count, 0),

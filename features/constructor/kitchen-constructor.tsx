@@ -338,9 +338,20 @@ export function KitchenConstructor({
   const sameDecor = !facadeDecor || facadeDecor.id === bodyDecor?.id;
   const thickness = bodyDecor?.thickness ?? 16;
 
+  // Детали проверяются по листу выбранных плит за вычетом торцовки.
+  const sheets = useMemo(() => {
+    const size = (decor: ConstructorDecor | undefined) =>
+      decor
+        ? {
+            length: Math.max(decor.sheetWidth, decor.sheetHeight),
+            width: Math.min(decor.sheetWidth, decor.sheetHeight),
+          }
+        : undefined;
+    return { body: size(bodyDecor), facade: size(facadeDecor) };
+  }, [bodyDecor, facadeDecor]);
   const result = useMemo(
-    () => buildKitchen(spec, thickness),
-    [spec, thickness],
+    () => buildKitchen({ ...spec, sheets }, thickness),
+    [spec, sheets, thickness],
   );
   const walls = kitchenWalls(spec);
   const boxes = useMemo(

@@ -36,6 +36,7 @@ import {
   KUPE_SECTION_TEMPLATES,
   ZONE_KINDS,
   cabinetGroupLabel,
+  isFacadePart,
   type CabinetJoint,
   type CabinetKind,
   type CabinetLed,
@@ -51,6 +52,8 @@ import {
   type ZoneKind,
 } from "@/features/services/cabinet-builder";
 import { Field, inputClass } from "@/features/services/number-field";
+import { HDF_PRESET_ID } from "@/features/services/cut-material-groups";
+import { describeChamfers } from "@/features/services/part-milling";
 import {
   DEFAULT_MODULE,
   ROD_MODULE,
@@ -134,12 +137,16 @@ export function decorColor(decor: ConstructorDecor | undefined) {
 }
 
 // Пазы деталей конструктора всегда вдоль переднего (лицевого) торца.
+// Срез угла (диагональный модуль) — с кромкой по срезу.
 export function grooveNote(part: CabinetPart) {
-  return (part.milling?.grooves ?? [])
-    .map(
+  return [
+    ...(part.milling?.grooves ?? []).map(
       (groove) =>
         `паз ${groove.width}×${groove.depth} в ${groove.indent} мм от лицевого торца`,
-    )
+    ),
+    describeChamfers(part.milling),
+  ]
+    .filter(Boolean)
     .join(", ");
 }
 
@@ -149,10 +156,14 @@ export function partLabel(title: string) {
   return kind.charAt(0).toUpperCase() + kind.slice(1);
 }
 
-function partsToDraftRows(parts: CabinetPart[]) {
+function partsToDraftRows(
+  parts: CabinetPart[],
+  presetId: string | null | undefined,
+  batch: number,
+) {
   const stamp = Date.now().toString(36);
   return parts.map((part, index) => ({
-    id: `constructor-${stamp}-${index + 1}`,
+    id: `constructor-${stamp}-${batch}-${index + 1}`,
     title: part.title,
     width: String(part.length),
     height: String(part.width),
@@ -164,43 +175,93 @@ function partsToDraftRows(parts: CabinetPart[]) {
     ...(part.hardware?.length ? { hardware: part.hardware } : {}),
     ...(part.milling ? { milling: part.milling } : {}),
     ...(part.group ? { group: part.group } : {}),
+    ...(presetId ? { presetId } : {}),
   }));
 }
 
+// Детали одного материала: плита из каталога (id выбора калькулятора).
+export type CalculatorBatch = {
+  parts: CabinetPart[];
+  presetId?: string | null;
+};
+
 // Отдаём детали калькулятору распила тем же путём, что страница проекта
-// Базиса: черновик калькулятора и плита из каталога.
-export function sendToCalculator(
-  parts: CabinetPart[],
-  decor: ConstructorDecor | undefined,
-) {
+// Базиса: черновик калькулятора. Детали, уже введённые в калькуляторе,
+// остаются: новые добавляются к ним, у каждой — свой материал. Та же
+// мебель, отправленная ещё раз, заменяет свои прежние детали.
+export function sendBatchesToCalculator(batches: CalculatorBatch[]) {
   const saved = window.localStorage.getItem(CALCULATOR_DRAFT_KEY);
-  let contact: unknown = {};
+  let draft: {
+    details?: unknown;
+    contact?: unknown;
+    settings?: unknown;
+  } = {};
   try {
-    contact = saved
-      ? ((JSON.parse(saved) as { contact?: unknown }).contact ?? {})
-      : {};
+    draft = saved ? JSON.parse(saved) : {};
   } catch {
-    contact = {};
+    draft = {};
   }
+  const groupIds = new Set(
+    batches.flatMap((batch) =>
+      batch.parts.flatMap((part) => (part.group ? [part.group.id] : [])),
+    ),
+  );
+  const kept = (Array.isArray(draft.details) ? draft.details : []).filter(
+    (row: unknown) => {
+      if (!row || typeof row !== "object") return false;
+      const item = row as {
+        width?: unknown;
+        height?: unknown;
+        group?: { id?: unknown };
+      };
+      if (item.group && groupIds.has(String(item.group.id))) return false;
+      // Пустая строка калькулятора — не деталь.
+      return Boolean(item.group || (item.width && item.height));
+    },
+  );
+  const added = batches.flatMap((batch, index) =>
+    partsToDraftRows(batch.parts, batch.presetId, index + 1),
+  );
   window.localStorage.setItem(
     CALCULATOR_DRAFT_KEY,
     JSON.stringify({
-      details: partsToDraftRows(parts),
-      contact,
+      details: [...kept, ...added],
+      contact: draft.contact ?? {},
+      ...(draft.settings ? { settings: draft.settings } : {}),
       savedAt: new Date().toISOString(),
     }),
   );
-  if (decor) {
-    window.localStorage.setItem(CALCULATOR_PRESET_HANDOFF_KEY, decor.id);
+  // Основной материал калькулятора меняем, только если других деталей
+  // не было: иначе прежние детали без своего материала сменили бы плиту.
+  const main = batches.find((batch) => batch.presetId)?.presetId;
+  if (kept.length === 0 && main) {
+    window.localStorage.setItem(CALCULATOR_PRESET_HANDOFF_KEY, main);
   } else {
     window.localStorage.removeItem(CALCULATOR_PRESET_HANDOFF_KEY);
   }
   window.location.assign("/calculator#cut-calculator");
 }
 
+export function sendToCalculator(
+  parts: CabinetPart[],
+  decor: ConstructorDecor | undefined,
+) {
+  sendBatchesToCalculator([{ parts, presetId: decor?.id ?? null }]);
+}
+
+// Одна и та же мебель — один id группы: повторная отправка заменяет
+// прежние детали в калькуляторе, а не добавляет их второй раз.
+export function stableGroupId(seed: string) {
+  let hash = 2166136261;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `constructor-${(hash >>> 0).toString(36)}`;
+}
+
 // Фасады: двери и фасады ящиков — из декора фасадов.
-const isDoor = (part: CabinetPart) =>
-  /: (дверь|фасад ящика|заглушка)/.test(part.title);
+const isDoor = isFacadePart;
 
 // Складная дверь — две створки от 250 мм: в модуле уже 1100 мм одна
 // складная дверь вместо двух. Обратно к распашным — снова две.
@@ -347,12 +408,24 @@ export function FurnitureConstructor({
     !hasFronts || !facadeDecor || facadeDecor.id === bodyDecor?.id;
   const thickness = bodyDecor?.thickness ?? 16;
 
+  // Детали проверяются по листу выбранных плит (за вычетом торцовки), а не
+  // по одному размеру на все плиты.
+  const sheets = useMemo(() => {
+    const size = (decor: ConstructorDecor | undefined) =>
+      decor
+        ? {
+            length: Math.max(decor.sheetWidth, decor.sheetHeight),
+            width: Math.min(decor.sheetWidth, decor.sheetHeight),
+          }
+        : undefined;
+    return { body: size(bodyDecor), facade: size(facadeDecor) };
+  }, [bodyDecor, facadeDecor]);
   const result = useMemo(
     () =>
       spec.kind === "wardrobe"
-        ? buildWardrobe(spec, thickness)
-        : buildCabinet(spec, thickness),
-    [spec, thickness],
+        ? buildWardrobe({ ...spec, sheets }, thickness)
+        : buildCabinet({ ...spec, sheets }, thickness),
+    [spec, sheets, thickness],
   );
   // Задние стенки ХДФ: у шкафа из модулей — своя у каждого модуля.
   const backs =
@@ -589,45 +662,60 @@ export function FurnitureConstructor({
         { ...result.drawers.bottom, count: result.drawers.count },
       ])
     : [];
-  const send = (which: "all" | "body" | "facade") => {
+  // «Весь шкаф в распил»: корпус, фасады, задние стенки и днища ящиков из
+  // ХДФ — одной заявкой, у каждой детали свой материал.
+  const send = () => {
     const label = cabinetGroupLabel(spec);
-    const backNote = backs.length
-      ? `${spec.name || "Корпус"}, задняя стенка: ХДФ ${backs.map((back) => `${sizeFormatter.format(back.length)} × ${sizeFormatter.format(back.width)} мм, ${back.count} шт.`).join("; ")} (накладная, отдельный материал).`
-      : "";
-    const drawerNote = drawerBottoms.length
-      ? `Дно ящиков: ХДФ ${drawerBottoms.map((bottom) => `${sizeFormatter.format(bottom.length)} × ${sizeFormatter.format(bottom.width)} мм, ${bottom.count} шт.`).join("; ")}`
-      : "";
+    const prefix =
+      result.parts[0]?.title.split(":")[0] ?? (spec.name.trim() || label);
     const fittingsNote = fittings.length
       ? `Фурнитура: ${fittings.map((item) => `${item.label.toLowerCase()} ${item.note} — ${item.count} ${item.unit ?? "шт."}`).join(", ")}.`
       : "";
-    const facadeNote =
-      which === "body" && facadeDecor
-        ? `Фасады — отдельный декор: ${facadeDecor.label}.`
-        : "";
     const group = {
-      id: `constructor-${Math.random().toString(36).slice(2, 9)}`,
-      label: which === "facade" ? `${label}, фасады` : label,
-      note: [
-        which === "facade" ? "" : backNote,
-        which === "facade" ? "" : drawerNote,
-        facadeNote,
-        which === "facade" ? "" : fittingsNote,
-      ]
-        .filter(Boolean)
-        .join(" "),
+      id: stableGroupId(
+        JSON.stringify({
+          spec,
+          body: bodyDecor?.id ?? "",
+          facade: facadeDecor?.id ?? "",
+        }),
+      ),
+      label,
+      note: fittingsNote,
     };
-    const parts = result.parts
-      .filter((part) =>
-        which === "all"
-          ? true
-          : which === "facade"
-            ? isDoor(part)
-            : !isDoor(part),
-      )
-      .map((part) => ({ ...part, group }));
+    const tag = (parts: CabinetPart[]) =>
+      parts.map((part) => ({ ...part, group }));
+    const hdf: CabinetPart[] = [
+      ...backs.map((back) => ({
+        title: `${prefix}: задняя стенка`,
+        length: back.length,
+        width: back.width,
+        quantity: back.count,
+        edgedSides: [],
+        fixedGrain: false,
+      })),
+      ...drawerBottoms.map((bottom) => ({
+        title: `${prefix}: дно ящика`,
+        length: bottom.length,
+        width: bottom.width,
+        quantity: bottom.count,
+        edgedSides: [],
+        fixedGrain: false,
+      })),
+    ];
+    const batches = [
+      {
+        parts: tag(result.parts.filter((part) => sameDecor || !isDoor(part))),
+        presetId: bodyDecor?.id ?? null,
+      },
+      {
+        parts: sameDecor ? [] : tag(result.parts.filter(isDoor)),
+        presetId: facadeDecor?.id ?? null,
+      },
+      { parts: tag(hdf), presetId: HDF_PRESET_ID },
+    ].filter((batch) => batch.parts.length > 0);
     try {
-      if (parts.length === 0) return;
-      sendToCalculator(parts, which === "facade" ? facadeDecor : bodyDecor);
+      if (batches.length === 0) return;
+      sendBatchesToCalculator(batches);
     } catch {
       setError(
         "Браузер не дал передать детали в калькулятор. Разрешите сохранение данных сайта или откройте страницу в другом браузере.",
@@ -1465,24 +1553,12 @@ export function FurnitureConstructor({
       ) : null}
       <p className="text-[12px] leading-5 text-[var(--muted)]">
         Точную сумму покажет калькулятор распила: там карта раскроя и заявка.
-        ХДФ для задней стенки и дна ящиков считается отдельно.
+        {sameDecor
+          ? ""
+          : " Корпус и фасады раскроятся каждый на своём листе."}{" "}
+        ХДФ задних стенок и днищ ящиков уходит в ту же заявку. Детали, уже
+        введённые в калькуляторе, сохранятся.
       </p>
-      {!sameDecor ? (
-        <div className="grid gap-2 rounded-xl bg-[var(--surface)] p-3">
-          <p className="text-[13px] leading-5">
-            Корпус и фасады разного цвета — это две заявки. Сначала отправьте
-            корпус кнопкой внизу, потом вернитесь за фасадами.
-          </p>
-          <button
-            type="button"
-            disabled={blocked}
-            onClick={() => send("facade")}
-            className={secondaryButton}
-          >
-            Фасады в распил
-          </button>
-        </div>
-      ) : null}
       <div>
         {fittings.length > 0 ? (
           <More title="Фурнитура в корзину">
@@ -1530,11 +1606,11 @@ export function FurnitureConstructor({
     <button
       type="button"
       disabled={blocked}
-      onClick={() => send(sameDecor ? "all" : "body")}
+      onClick={send}
       className={primaryButton}
     >
       <Scissors className="size-4" />
-      {sameDecor ? "В распил" : "Корпус в распил"}
+      Весь шкаф в распил
     </button>
   ) : (
     <button
