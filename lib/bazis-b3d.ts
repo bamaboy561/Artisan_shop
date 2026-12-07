@@ -106,7 +106,31 @@ export type BazisPartRow = {
   holes: number;
   // Те же отверстия по диаметрам, тоже на все детали строки.
   drill: Record<string, number>;
+  // Отверстия одной детали на чертеже калькулятора (см. bazisPartHoles).
+  partHoles: BazisPartHole[];
 };
+
+// Отверстие на чертеже детали в калькуляторе: x вдоль длины, y вдоль
+// ширины, начало в левом нижнем углу, вид на лицевую пласть. Та же форма,
+// что PartHole в features/services/drilling-hardware.ts.
+export type BazisPartHole =
+  | {
+      kind: "face";
+      x: number;
+      y: number;
+      diameter: number;
+      depth: number;
+      back?: boolean;
+    }
+  | {
+      kind: "edge";
+      side: "top" | "right" | "bottom" | "left";
+      position: number;
+      diameter: number;
+      depth: number;
+      // Высота от лицевой пласти, если отверстие не посередине толщины.
+      z?: number;
+    };
 
 export type BazisProject = {
   orderName: string;
@@ -859,10 +883,95 @@ function collectDrilling(collected: Collected): {
   };
 }
 
+const holeRound = (value: number) => Math.round(value * 10) / 10;
+
+// Отверстия детали Базиса в координатах калькулятора. Лицевая сторона —
+// та, с которой сверлит Базис (сверху детали, как «front» в выгрузке
+// GibLab); если сверху ничего нет, а снизу есть — деталь переворачивается.
+export function bazisPartHoles(panel: BazisPanel): BazisPartHole[] {
+  const { box, thickness } = panel;
+  const holes = panel.drillHoles ?? [];
+  if (holes.length === 0) return [];
+  // Точка контура → (x вдоль длины, y вдоль ширины). Если длина идёт по Y
+  // контура — поворот на 90°, чтобы вид остался с той же стороны.
+  const place = (x: number, y: number) =>
+    box.lengthAlongX
+      ? { x: x - box.x, y: y - box.y }
+      : { x: y - box.y, y: box.sizeX - (x - box.x) };
+  const length = box.lengthAlongX ? box.sizeX : box.sizeY;
+  const width = box.lengthAlongX ? box.sizeY : box.sizeX;
+  // Сверху (из z = толщина вниз) — лицевая сторона.
+  const fromTop = (hole: BazisHole) => hole.dz < 0;
+  const faceHoles = holes.filter((hole) => hole.kind === "face");
+  const flip =
+    faceHoles.length > 0 &&
+    !faceHoles.some(fromTop) &&
+    faceHoles.some((hole) => hole.depth < thickness - 0.05);
+  const result: BazisPartHole[] = [];
+
+  for (const hole of holes) {
+    const point = place(hole.x, hole.y);
+    if (flip) point.x = length - point.x;
+
+    if (hole.kind === "face") {
+      const through = hole.depth >= thickness - 0.05;
+      const back = !through && fromTop(hole) === flip;
+      result.push({
+        kind: "face",
+        x: holeRound(point.x),
+        y: holeRound(point.y),
+        diameter: hole.diameter,
+        depth: holeRound(Math.min(hole.depth, thickness)),
+        ...(back ? { back: true } : {}),
+      });
+      continue;
+    }
+
+    // В торец: какой край ближе к точке входа. Высоту считаем от лицевой
+    // пласти, как в выгрузке GibLab.
+    const height = flip ? hole.z : thickness - hole.z;
+    const distances = {
+      left: Math.abs(point.x),
+      right: Math.abs(length - point.x),
+      bottom: Math.abs(point.y),
+      top: Math.abs(width - point.y),
+    };
+    const side = (
+      Object.keys(distances) as Array<keyof typeof distances>
+    ).reduce((best, key) => (distances[key] < distances[best] ? key : best));
+    result.push({
+      kind: "edge",
+      side,
+      position: holeRound(
+        side === "top" || side === "bottom" ? point.x : point.y,
+      ),
+      diameter: hole.diameter,
+      depth: holeRound(hole.depth),
+      ...(Math.abs(height - thickness / 2) > 0.05
+        ? { z: holeRound(height) }
+        : {}),
+    });
+  }
+
+  return result;
+}
+
+function holesKey(holes: BazisPartHole[]) {
+  return holes
+    .map((hole) =>
+      hole.kind === "face"
+        ? `f${hole.x},${hole.y},${hole.diameter},${hole.depth},${hole.back ? 1 : 0}`
+        : `e${hole.side},${hole.position},${hole.diameter},${hole.depth},${hole.z ?? ""}`,
+    )
+    .sort()
+    .join(";");
+}
+
 export function groupBazisPanels(panels: BazisPanel[]): BazisPartRow[] {
   const rows = new Map<string, BazisPartRow>();
 
   for (const panel of panels) {
+    const partHoles = bazisPartHoles(panel);
     const edgedLengthSides = panel.edges.filter(
       (edge) => edge.side === "length",
     ).length;
@@ -883,6 +992,9 @@ export function groupBazisPanels(panels: BazisPanel[]): BazisPartRow[] {
       edgeMaterial,
       panel.complexContour,
       panel.textured,
+      // Детали с разной присадкой (левая и правая боковина) — разные
+      // строки: у каждой свой чертёж.
+      holesKey(partHoles),
     ]);
     const existing = rows.get(key);
 
@@ -908,6 +1020,7 @@ export function groupBazisPanels(panels: BazisPanel[]): BazisPartRow[] {
         textured: panel.textured,
         holes: panel.holes,
         drill: { ...panel.drill },
+        partHoles,
       });
     }
   }

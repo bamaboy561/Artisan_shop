@@ -417,9 +417,19 @@ function PartDrawing({
               cx={hole.x}
               cy={flip(hole.y)}
               r={Math.max(hole.diameter / 2, stroke * 2)}
-              fill={strong ? "rgba(196,83,43,0.18)" : "rgba(37,43,41,0.08)"}
+              fill={
+                hole.back
+                  ? "none"
+                  : strong
+                    ? "rgba(196,83,43,0.18)"
+                    : "rgba(37,43,41,0.08)"
+              }
               stroke={color}
               strokeWidth={stroke}
+              // С обратной стороны — пунктиром.
+              strokeDasharray={
+                hole.back ? `${stroke * 2} ${stroke * 1.5}` : undefined
+              }
             />
           );
         }
@@ -593,6 +603,7 @@ const SHORT_KIND_LABELS: Partial<Record<HardwareKind, string>> = {
   confirmatEdge: "Конфирмат в торец",
   dowelEdge: "Шкант в торец",
   hingePlate: "Планка петли",
+  bazis: "Из проекта Базиса",
 };
 
 // Название фурнитуры в списке. Ряд в пласть по диаметру понятнее:
@@ -605,6 +616,66 @@ function itemLabel(item: HardwareItem) {
     if (diameter === 8) return "Шкант в пласть";
   }
   return SHORT_KIND_LABELS[item.kind] ?? HARDWARE[item.kind].label;
+}
+
+// Присадка из Базиса: места не меняются, показываем сколько и каких
+// отверстий. Убрать можно целиком.
+function BazisHolesCard({
+  holes,
+  selected,
+  onSelect,
+  onRemove,
+}: {
+  holes: PartHole[];
+  selected: boolean;
+  onSelect: () => void;
+  onRemove: () => void;
+}) {
+  const groups = new Map<string, number>();
+  for (const hole of holes) {
+    const where =
+      hole.kind === "edge" ? "в торец" : hole.back ? "с обратной" : "в пласть";
+    const key = `Ø${String(hole.diameter).replace(".", ",")} ${where}`;
+    groups.set(key, (groups.get(key) ?? 0) + 1);
+  }
+  const hasBack = holes.some((hole) => hole.kind === "face" && hole.back);
+  return (
+    <div
+      onFocus={onSelect}
+      onMouseEnter={onSelect}
+      onClick={onSelect}
+      className={cn(
+        "grid gap-1.5 rounded-xl border px-3 py-2",
+        selected ? "border-[var(--accent)]" : "border-[color:var(--line)]",
+      )}
+    >
+      <div className="flex items-center gap-2">
+        <p className="min-w-0 flex-1 truncate text-[13px] font-semibold">
+          Из проекта Базиса
+          <span className="ml-1.5 font-normal text-[var(--muted)]">
+            {holes.length} отв.
+          </span>
+        </p>
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label="Убрать присадку из Базиса"
+          className="flex size-8 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--accent)]"
+        >
+          <Trash2 className="size-4" />
+        </button>
+      </div>
+      <p className="text-[12px] leading-5 text-[var(--muted)]">
+        {[...groups.entries()]
+          .map(([key, count]) => `${key} — ${count}`)
+          .join(" · ")}
+      </p>
+      <p className="text-[12px] leading-5 text-[var(--muted)]">
+        Места как в проекте конструктора.
+        {hasBack ? " Пунктирные кружки сверлятся с обратной стороны." : ""}
+      </p>
+    </div>
+  );
 }
 
 export type DrillingCopyTarget = {
@@ -1042,6 +1113,19 @@ export function DrillingEditor({
               const definition = HARDWARE[item.kind];
               const count = byItem.get(item.id)?.length ?? 0;
               const open = expanded.has(item.id);
+              if (item.kind === "bazis") {
+                return (
+                  <BazisHolesCard
+                    key={item.id}
+                    holes={byItem.get(item.id) ?? []}
+                    selected={selected === item.id}
+                    onSelect={() => setSelected(item.id)}
+                    onRemove={() =>
+                      onChange(value.filter((other) => other.id !== item.id))
+                    }
+                  />
+                );
+              }
               return (
                 <div
                   key={item.id}

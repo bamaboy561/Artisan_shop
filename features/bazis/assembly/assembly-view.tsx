@@ -1,7 +1,13 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import {
+  type PointerEvent as ReactPointerEvent,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   Camera,
   Check,
@@ -56,7 +62,9 @@ function size(panel: BazisViewPanel) {
 
 // «№ 3», «№ 1–2», «№ 4, 9, 12».
 function positionsLabel(panels: BazisViewPanel[], indexes: number[]) {
-  const values = indexes.map((index) => panels[index].position).filter(Boolean);
+  const values = [
+    ...new Set(indexes.map((index) => panels[index].position).filter(Boolean)),
+  ];
 
   if (values.length === 0) {
     return "";
@@ -214,6 +222,10 @@ export function AssemblyView({
   const [tab, setTab] = useState<"parts" | "hardware">("parts");
   // «По шагам»: номер текущего шага; null — обычный просмотр изделия.
   const [stepIndex, setStepIndex] = useState<number | null>(null);
+  // Куда листали шаги: карточка въезжает с этой стороны.
+  const [stepDirection, setStepDirection] = useState<"next" | "prev">("next");
+  const viewerRef = useRef<HTMLDivElement | null>(null);
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const [hideFronts, setHideFronts] = useState(false);
   const [exploded, setExploded] = useState(false);
   const [photo, setPhoto] = useState(false);
@@ -244,16 +256,30 @@ export function AssemblyView({
     () => (selected !== null ? findSameParts(panels, selected) : undefined),
     [panels, selected],
   );
+  const plan = useMemo(() => planAssemblySteps(project), [project]);
+  // Список деталей — по тем же блокам, что и сборка по шагам (ящик вместе
+  // со своим фасадом, короткие названия).
   const groups = useMemo<BlockGroup[]>(() => {
     const blocks = new Map<string, BlockGroup>();
+    const blockOfPanel = new Map<number, { key: string; label: string }>();
+
+    for (const item of plan.steps) {
+      blockOfPanel.set(item.panel, {
+        key: item.blockKey,
+        label: item.blockLabel,
+      });
+    }
 
     panels.forEach((panel, index) => {
-      const blockKey = panel.blockId || panel.block || NO_BLOCK;
+      const { key: blockKey, label } = blockOfPanel.get(index) ?? {
+        key: panel.blockId || panel.block || NO_BLOCK,
+        label: panel.block || NO_BLOCK,
+      };
       const block =
         blocks.get(blockKey) ??
         ({
           key: blockKey,
-          label: panel.block || NO_BLOCK,
+          label,
           rows: [],
           total: 0,
         } satisfies BlockGroup);
@@ -270,9 +296,15 @@ export function AssemblyView({
       blocks.set(blockKey, block);
     });
 
-    return [...blocks.values()];
-  }, [panels]);
-  const plan = useMemo(() => planAssemblySteps(project), [project]);
+    // Порядок блоков — как в сборке.
+    const order = new Map(
+      plan.blocks.map((block, index) => [block.key, index]),
+    );
+
+    return [...blocks.values()].sort(
+      (a, b) => (order.get(a.key) ?? Infinity) - (order.get(b.key) ?? Infinity),
+    );
+  }, [panels, plan]);
   const step = stepIndex !== null ? plan.steps[stepIndex] : null;
   const stepOfPanel = useMemo(() => {
     const map = new Map<number, number>();
@@ -280,25 +312,40 @@ export function AssemblyView({
     plan.steps.forEach((item, index) => map.set(item.panel, index));
     return map;
   }, [plan]);
-  const hiddenBoxes = useMemo(() => {
-    if (stepIndex !== null) {
-      // В сборке по шагам видно то, что отмечено «Поставил», и текущую деталь.
-      const current = plan.steps[stepIndex]?.panel;
+  // В сборке по шагам поставленное видно в своём цвете, текущая деталь
+  // выделена, а всё, что ещё впереди, — едва заметными призраками: видно,
+  // во что превращается изделие.
+  const ghostBoxes = useMemo(() => {
+    if (stepIndex === null) return undefined;
+    const current = plan.steps[stepIndex]?.panel;
 
-      return plan.steps
-        .map((item) => item.panel)
-        .filter((panel) => panel !== current && !done.has(panel));
-    }
+    return plan.steps
+      .map((item) => item.panel)
+      .filter((panel) => panel !== current && !done.has(panel));
+  }, [done, plan, stepIndex]);
+  const hiddenBoxes = useMemo(() => {
+    if (stepIndex !== null) return undefined;
 
     return hideFronts
       ? fronts.filter((index) => index !== selected)
       : undefined;
-  }, [done, fronts, hideFronts, plan, selected, stepIndex]);
+  }, [fronts, hideFronts, selected, stepIndex]);
   const doneList = useMemo(() => [...done], [done]);
 
+  // На телефоне макет может уйти за экран: возвращаем его плавно.
+  const revealViewer = () => {
+    const element = viewerRef.current;
+    if (!element) return;
+    const { top, bottom } = element.getBoundingClientRect();
+
+    if (top < 0 || bottom > window.innerHeight) {
+      element.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
   const goToStep = (index: number) => {
     const next = Math.max(0, Math.min(plan.steps.length - 1, index));
 
+    setStepDirection(stepIndex !== null && next < stepIndex ? "prev" : "next");
     setStepIndex(next);
     setSelected(plan.steps[next]?.panel ?? null);
   };
@@ -334,6 +381,23 @@ export function AssemblyView({
 
     if (index !== null) {
       setReplay((current) => current + 1);
+      revealViewer();
+    }
+  };
+  // Листание шага пальцем по карточке: влево — дальше, вправо — назад.
+  const onSwipeStart = (event: ReactPointerEvent) => {
+    if (event.pointerType === "mouse") return;
+    swipeStart.current = { x: event.clientX, y: event.clientY };
+  };
+  const onSwipeEnd = (event: ReactPointerEvent) => {
+    const start = swipeStart.current;
+    swipeStart.current = null;
+    if (!start || stepIndex === null) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      goToStep(stepIndex + (dx < 0 ? 1 : -1));
     }
   };
 
@@ -391,6 +455,115 @@ export function AssemblyView({
       ]
     : [];
 
+  // Карточка шага: на телефоне под макетом, на компьютере справа, чтобы
+  // макет и инструкция были видны одновременно.
+  const renderStepCard = (
+    step: (typeof plan.steps)[number],
+    stepIndex: number,
+  ) => (
+    <section
+      key={stepIndex}
+      aria-live="polite"
+      onPointerDown={onSwipeStart}
+      onPointerUp={onSwipeEnd}
+      onPointerCancel={() => (swipeStart.current = null)}
+      className={`${
+        stepDirection === "next" ? "sborka-step-next" : "sborka-step-prev"
+      } mx-2 mt-2 touch-pan-y rounded-t-[22px] border border-b-0 border-[color:var(--line-strong)] bg-[var(--surface)] px-4 pt-4 pb-5 sm:mx-6 sm:rounded-[22px] sm:border-b lg:mb-6`}
+    >
+      <div className="flex items-baseline justify-between gap-3 text-[12.5px] font-bold">
+        <span className="min-w-0 truncate text-[var(--accent)] uppercase">
+          Шаг {step.inBlock} из {step.blockSteps} · {step.blockLabel}
+        </span>
+        <span className="shrink-0 font-medium text-[var(--muted)] tabular-nums">
+          {stepIndex + 1} / {plan.steps.length}
+        </span>
+      </div>
+      <div className="mt-1.5 flex items-start justify-between gap-3">
+        <h2 className="text-[20px] leading-tight font-bold break-words">
+          Поставьте: {panels[step.panel].name}
+        </h2>
+        {panels[step.panel].position ? (
+          <div className="grid h-11 min-w-11 shrink-0 place-items-center rounded-xl bg-[var(--accent)] px-2 text-lg font-extrabold text-[var(--accent-ink)] tabular-nums">
+            {panels[step.panel].position}
+          </div>
+        ) : null}
+      </div>
+      <p className="mt-1.5 text-[13.5px] leading-snug text-[var(--muted)]">
+        {size(panels[step.panel])} мм. {step.hint}
+      </p>
+      <ul className="mt-3 grid gap-1.5">
+        {step.fasteners.map((item) => (
+          <li
+            key={item.name}
+            className="flex items-center justify-between gap-3 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-sm"
+          >
+            <span className="min-w-0 break-words">{item.name}</span>
+            <b className="font-bold whitespace-nowrap text-[var(--accent)] tabular-nums">
+              × {item.count}
+            </b>
+          </li>
+        ))}
+        {step.tools.map((tool) => (
+          <li
+            key={tool}
+            className="flex items-center justify-between gap-3 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-sm"
+          >
+            <span>{tool}</span>
+            <b className="font-bold text-[var(--accent)]">инструмент</b>
+          </li>
+        ))}
+        {step.attachedTo.length > 0 ? (
+          <li className="rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-sm">
+            <span className="text-[var(--muted)]">Крепится к: </span>
+            {step.attachedTo
+              .slice(0, 4)
+              .map((index) =>
+                panels[index].position
+                  ? `${panels[index].name} № ${panels[index].position}`
+                  : panels[index].name,
+              )
+              .join(", ")}
+          </li>
+        ) : null}
+      </ul>
+      <div className="mt-3.5 grid grid-cols-[48px_minmax(0,1fr)_48px] gap-2">
+        <button
+          type="button"
+          onClick={() => goToStep(stepIndex - 1)}
+          disabled={stepIndex === 0}
+          aria-label="Предыдущий шаг"
+          className="grid h-[50px] place-items-center rounded-2xl border border-[color:var(--line-strong)] disabled:opacity-40"
+        >
+          <ChevronLeft className="size-5" />
+        </button>
+        <button
+          type="button"
+          onClick={stepDone}
+          className="inline-flex h-[50px] min-w-0 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-3 text-[15px] font-bold whitespace-nowrap text-[var(--accent-ink)] transition active:scale-[0.98]"
+        >
+          <Check className="size-5 shrink-0" />
+          {stepIndex < plan.steps.length - 1 ? (
+            <span>
+              Готово<span className="max-[400px]:hidden">, дальше</span>
+            </span>
+          ) : (
+            "Всё собрано"
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => goToStep(stepIndex + 1)}
+          disabled={stepIndex >= plan.steps.length - 1}
+          aria-label="Следующий шаг"
+          className="grid h-[50px] place-items-center rounded-2xl border border-[color:var(--line-strong)] disabled:opacity-40"
+        >
+          <ChevronRight className="size-5" />
+        </button>
+      </div>
+    </section>
+  );
+
   const chip = (active: boolean) =>
     `inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-semibold transition ${
       active
@@ -402,7 +575,7 @@ export function AssemblyView({
     <div
       className={
         embedded
-          ? "theme-walnut overflow-hidden rounded-2xl"
+          ? "theme-walnut overflow-clip rounded-2xl"
           : "theme-walnut min-h-svh"
       }
     >
@@ -569,8 +742,17 @@ export function AssemblyView({
             </div>
           ) : null}
 
-          <div className="px-2 pt-2 sm:px-6 [&_canvas]:rounded-2xl">
+          <div
+            ref={viewerRef}
+            className={`scroll-mt-2 px-2 pt-2 sm:px-6 [&_canvas]:rounded-2xl ${
+              stepIndex !== null
+                ? `max-lg:sticky ${embedded ? "max-lg:top-0" : "max-lg:top-[57px]"} max-lg:z-20 max-lg:bg-[var(--background)] max-lg:pb-1`
+                : ""
+            }`}
+          >
             <BazisViewer
+              smooth
+              ghostBoxes={ghostBoxes}
               bare
               boxes={boxes}
               joints={project.joints}
@@ -587,109 +769,24 @@ export function AssemblyView({
               selectColor={AMBER}
               canvasClassName="bg-[#1b1713] border-transparent"
               heightClassName={
-                embedded
-                  ? "h-[46svh] min-h-72 lg:h-[56vh]"
-                  : "h-[46svh] min-h-72 lg:h-[calc(100svh-330px)]"
+                stepIndex !== null
+                  ? embedded
+                    ? "h-[38svh] min-h-60 lg:h-[56vh]"
+                    : "h-[38svh] min-h-60 lg:h-[calc(100svh-330px)]"
+                  : embedded
+                    ? "h-[46svh] min-h-72 lg:h-[56vh]"
+                    : "h-[46svh] min-h-72 lg:h-[calc(100svh-330px)]"
               }
             />
           </div>
 
           {step && stepIndex !== null ? (
-            <section
-              aria-live="polite"
-              className="mx-2 mt-2 rounded-t-[22px] border border-b-0 border-[color:var(--line-strong)] bg-[var(--surface)] px-4 pt-4 pb-5 sm:mx-6 sm:rounded-[22px] sm:border-b lg:mb-6"
-            >
-              <div className="flex items-baseline justify-between gap-3 text-[12.5px] font-bold">
-                <span className="min-w-0 truncate text-[var(--accent)] uppercase">
-                  Шаг {step.inBlock} из {step.blockSteps} · {step.blockLabel}
-                </span>
-                <span className="shrink-0 font-medium text-[var(--muted)] tabular-nums">
-                  {stepIndex + 1} / {plan.steps.length}
-                </span>
-              </div>
-              <div className="mt-1.5 flex items-start justify-between gap-3">
-                <h2 className="text-[20px] leading-tight font-bold break-words">
-                  Поставьте: {panels[step.panel].name}
-                </h2>
-                {panels[step.panel].position ? (
-                  <div className="grid h-11 min-w-11 shrink-0 place-items-center rounded-xl bg-[var(--accent)] px-2 text-lg font-extrabold text-[var(--accent-ink)] tabular-nums">
-                    {panels[step.panel].position}
-                  </div>
-                ) : null}
-              </div>
-              <p className="mt-1.5 text-[13.5px] leading-snug text-[var(--muted)]">
-                {size(panels[step.panel])} мм. {step.hint}
-              </p>
-              <ul className="mt-3 grid gap-1.5">
-                {step.fasteners.map((item) => (
-                  <li
-                    key={item.name}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-sm"
-                  >
-                    <span className="min-w-0 break-words">{item.name}</span>
-                    <b className="font-bold whitespace-nowrap text-[var(--accent)] tabular-nums">
-                      × {item.count}
-                    </b>
-                  </li>
-                ))}
-                {step.tools.map((tool) => (
-                  <li
-                    key={tool}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-sm"
-                  >
-                    <span>{tool}</span>
-                    <b className="font-bold text-[var(--accent)]">инструмент</b>
-                  </li>
-                ))}
-                {step.attachedTo.length > 0 ? (
-                  <li className="rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-sm">
-                    <span className="text-[var(--muted)]">Крепится к: </span>
-                    {step.attachedTo
-                      .slice(0, 4)
-                      .map((index) =>
-                        panels[index].position
-                          ? `${panels[index].name} № ${panels[index].position}`
-                          : panels[index].name,
-                      )
-                      .join(", ")}
-                  </li>
-                ) : null}
-              </ul>
-              <div className="mt-3.5 grid grid-cols-[50px_1fr_50px] gap-2">
-                <button
-                  type="button"
-                  onClick={() => goToStep(stepIndex - 1)}
-                  disabled={stepIndex === 0}
-                  aria-label="Предыдущий шаг"
-                  className="grid h-[50px] place-items-center rounded-2xl border border-[color:var(--line-strong)] disabled:opacity-40"
-                >
-                  <ChevronLeft className="size-5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={stepDone}
-                  className="inline-flex h-[50px] items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-[15.5px] font-bold text-[var(--accent-ink)]"
-                >
-                  <Check className="size-5" />
-                  {stepIndex < plan.steps.length - 1
-                    ? "Готово, дальше"
-                    : "Готово, изделие собрано"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => goToStep(stepIndex + 1)}
-                  disabled={stepIndex >= plan.steps.length - 1}
-                  aria-label="Следующий шаг"
-                  className="grid h-[50px] place-items-center rounded-2xl border border-[color:var(--line-strong)] disabled:opacity-40"
-                >
-                  <ChevronRight className="size-5" />
-                </button>
-              </div>
-            </section>
+            <div className="lg:hidden">{renderStepCard(step, stepIndex)}</div>
           ) : panel && selected !== null ? (
             <section
+              key={selected}
               aria-live="polite"
-              className="mx-2 mt-2 rounded-t-[22px] border border-b-0 border-[color:var(--line-strong)] bg-[var(--surface)] px-4 pt-4 pb-5 sm:mx-6 sm:rounded-[22px] sm:border-b lg:mb-6"
+              className="sborka-fade mx-2 mt-2 rounded-t-[22px] border border-b-0 border-[color:var(--line-strong)] bg-[var(--surface)] px-4 pt-4 pb-5 sm:mx-6 sm:rounded-[22px] sm:border-b lg:mb-6"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -796,6 +893,11 @@ export function AssemblyView({
               : "lg:sticky lg:top-[65px] lg:h-[calc(100svh-65px)]"
           }`}
         >
+          {step && stepIndex !== null ? (
+            <div className="hidden px-3 pt-3 lg:block [&>section]:m-0 [&>section]:rounded-[22px] [&>section]:border-b">
+              {renderStepCard(step, stepIndex)}
+            </div>
+          ) : null}
           <div
             className={`sticky ${embedded ? "top-0" : "top-[57px]"} z-10 bg-[var(--surface)] px-4 pt-4 pb-2 lg:top-0 lg:px-5`}
           >
