@@ -21,6 +21,9 @@ export const metadata: Metadata = {
 
 type AssemblyPageProps = {
   params: Promise<{ token: string }>;
+  // ?all=1 — ссылка на весь заказ (из кабинета или админки): деталь не
+  // выбрана, видно всё изделие.
+  searchParams: Promise<{ all?: string }>;
 };
 
 type Loaded =
@@ -64,8 +67,12 @@ async function load(token: string): Promise<Loaded> {
 
 // Страница сборки по QR-коду с этикетки детали: всё изделие в 3D, карточка
 // отсканированной детали, детали по блокам с отметками и фурнитура.
-export default async function AssemblyPage({ params }: AssemblyPageProps) {
+export default async function AssemblyPage({
+  params,
+  searchParams,
+}: AssemblyPageProps) {
   const { token } = await params;
+  const wholeOrder = (await searchParams).all === "1";
   let found: Loaded = null;
 
   try {
@@ -95,7 +102,7 @@ export default async function AssemblyPage({ params }: AssemblyPageProps) {
   return (
     <AssemblyView
       project={found.project}
-      initialPanel={found.panelIndex}
+      initialPanel={wholeOrder ? null : found.panelIndex}
       storageKey={found.storageKey}
       whatsapp={companyContacts.whatsapp}
     />

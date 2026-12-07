@@ -20,6 +20,7 @@ import {
   type BazisPartRow,
   type BazisProject,
 } from "@/lib/bazis-b3d";
+import { createBazisPartToken } from "@/lib/server/bazis-part-link";
 import { readRequestFileBytes } from "@/lib/server/request-file-content";
 import { getRequestDetailById } from "@/lib/server/request-inbox";
 
@@ -172,6 +173,14 @@ export default async function BazisProjectPage({
               >
                 Этикетки с QR для сборки
               </Link>
+              <a
+                href={`/sborka/${createBazisPartToken({ requestId: request.id, fileId: file.id, panelIndex: 0 })}?all=1`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-11 items-center justify-center border border-[color:var(--line-strong)] bg-white px-4 text-sm font-medium text-[var(--foreground)] transition hover:border-[color:var(--accent)] hover:text-[var(--accent)]"
+              >
+                Страница сборки
+              </a>
               <DownloadCsvButton
                 csvContent={buildCsv(project.rows)}
                 fileName={`bazis-${requestNumber}.csv`}
