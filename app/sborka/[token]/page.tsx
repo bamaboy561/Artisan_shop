@@ -9,6 +9,7 @@ import {
 import { loadBazisViewProject } from "@/features/bazis/part-page";
 import type { BazisViewProject } from "@/features/bazis/project-view";
 import { verifyBazisPartToken } from "@/lib/server/bazis-part-link";
+import { withDecorImages } from "@/lib/server/bazis-decor-images";
 import { companyContacts } from "@/lib/site-config";
 
 export const dynamic = "force-dynamic";
@@ -55,7 +56,7 @@ async function load(token: string): Promise<Loaded> {
   }
 
   return {
-    project,
+    project: await withDecorImages(project),
     panelIndex: ref.panelIndex,
     storageKey: crypto
       .createHash("sha256")

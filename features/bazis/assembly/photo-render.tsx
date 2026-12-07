@@ -9,7 +9,7 @@ import { WebGLPathTracer } from "three-gpu-pathtracer";
 
 import type { BazisViewProject } from "@/features/bazis/project-view";
 
-import { buildRenderScene } from "./render-scene";
+import { buildRenderScene, loadDecorPhoto } from "./render-scene";
 
 // Фото изделия «как в Corona»: трассировка лучей прямо в браузере. Первые
 // кадры — быстрый предпросмотр, дальше картинка с каждым проходом чище:
@@ -69,70 +69,94 @@ export function PhotoRender({ project, hidden, title, onClose }: Props) {
     const { width, height } = holder.getBoundingClientRect();
     renderer.setSize(width, height, false);
 
-    const built = buildRenderScene(
-      project.panels,
-      project.materials,
-      width / Math.max(height, 1),
-      new Set(hidden),
-    );
-    const { scene, camera, target } = built;
-    const tracer = new WebGLPathTracer(renderer);
-    tracer.bounces = 6;
-    tracer.filterGlossyFactor = 0.5;
-    tracer.minSamples = 2;
-    tracer.renderDelay = 0;
-    tracer.fadeDuration = 400;
-    tracer.dynamicLowRes = true;
-    tracer.lowResScale = 0.4;
-    tracer.tiles.set(phone ? 3 : 2, phone ? 3 : 2);
-
-    const controls = new OrbitControls(camera, canvas);
-    controls.target.copy(target);
-    controls.enableDamping = true;
-    controls.maxPolarAngle = Math.PI / 2 - 0.05;
-    controls.minDistance = 0.6;
-    controls.maxDistance = camera.position.distanceTo(target) * 2.5;
-    controls.update();
-    controls.addEventListener("change", () => tracer.updateCamera());
-
     let frame = 0;
     let stopped = false;
     let lastShown = -1;
+    const cleanups: Array<() => void> = [];
 
-    const resize = () => {
-      const box = holder.getBoundingClientRect();
-      renderer.setSize(box.width, box.height, false);
-      camera.aspect = box.width / Math.max(box.height, 1);
-      camera.updateProjectionMatrix();
-      tracer.updateCamera();
-    };
-    const observer = new ResizeObserver(resize);
-    observer.observe(holder);
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
 
-    // Кухня — это сотня-другая брусков: дерево ускорения строится за доли
-    // секунды и без отдельного потока. Ждём кадр, чтобы показать «Готовим».
-    new Promise((resolve) => requestAnimationFrame(resolve))
+    // Фото декоров из каталога. Не загрузилось — остаётся текстура по
+    // названию декора.
+    const photos = new Map<number, THREE.Texture>();
+    const loadPhotos = Promise.all(
+      (project.materialImages ?? []).map(async (url, index) => {
+        if (!url) return;
+        try {
+          photos.set(index, await loadDecorPhoto(url));
+        } catch {
+          // Пропускаем: рисуем без фото.
+        }
+      }),
+    );
+
+    const start = () => {
+      const built = buildRenderScene(
+        project.panels,
+        project.materials,
+        width / Math.max(height, 1),
+        new Set(hidden),
+        photos,
+      );
+      cleanups.push(() => built.dispose());
+      photos.forEach((texture) => cleanups.push(() => texture.dispose()));
+      const { scene, camera, target } = built;
+      const tracer = new WebGLPathTracer(renderer);
+      cleanups.push(() => tracer.dispose());
+      tracer.bounces = 6;
+      tracer.filterGlossyFactor = 0.5;
+      tracer.minSamples = 2;
+      tracer.renderDelay = 0;
+      tracer.fadeDuration = 400;
+      tracer.dynamicLowRes = true;
+      tracer.lowResScale = 0.4;
+      tracer.tiles.set(phone ? 3 : 2, phone ? 3 : 2);
+
+      const controls = new OrbitControls(camera, canvas);
+      cleanups.push(() => controls.dispose());
+      controls.target.copy(target);
+      controls.enableDamping = true;
+      controls.maxPolarAngle = Math.PI / 2 - 0.05;
+      controls.minDistance = 0.6;
+      controls.maxDistance = camera.position.distanceTo(target) * 2.5;
+      controls.update();
+      controls.addEventListener("change", () => tracer.updateCamera());
+
+      const observer = new ResizeObserver(() => {
+        const box = holder.getBoundingClientRect();
+        renderer.setSize(box.width, box.height, false);
+        camera.aspect = box.width / Math.max(box.height, 1);
+        camera.updateProjectionMatrix();
+        tracer.updateCamera();
+      });
+      observer.observe(holder);
+      cleanups.push(() => observer.disconnect());
+
+      // Кухня — это сотня-другая брусков: дерево ускорения строится за доли
+      // секунды и без отдельного потока.
+      tracer.setScene(scene, camera);
+      setStatus("live");
+      const loop = () => {
+        if (stopped) return;
+        controls.update();
+        if (tracer.samples < TARGET_SAMPLES) tracer.renderSample();
+        const shown = Math.floor(tracer.samples);
+        if (shown !== lastShown) {
+          lastShown = shown;
+          setSamples(shown);
+        }
+        frame = requestAnimationFrame(loop);
+      };
+      loop();
+    };
+
+    loadPhotos
+      .then(() => new Promise((resolve) => requestAnimationFrame(resolve)))
       .then(() => {
-        if (stopped) return;
-        tracer.setScene(scene, camera);
-        if (stopped) return;
-        setStatus("live");
-        const loop = () => {
-          if (stopped) return;
-          controls.update();
-          if (tracer.samples < TARGET_SAMPLES) tracer.renderSample();
-          const shown = Math.floor(tracer.samples);
-          if (shown !== lastShown) {
-            lastShown = shown;
-            setSamples(shown);
-          }
-          frame = requestAnimationFrame(loop);
-        };
-        loop();
+        if (!stopped) start();
       })
       .catch((error) => {
         console.error("PhotoRender", error);
@@ -142,11 +166,8 @@ export function PhotoRender({ project, hidden, title, onClose }: Props) {
     return () => {
       stopped = true;
       cancelAnimationFrame(frame);
-      observer.disconnect();
       window.removeEventListener("keydown", onKey);
-      controls.dispose();
-      tracer.dispose();
-      built.dispose();
+      cleanups.reverse().forEach((cleanup) => cleanup());
       renderer.dispose();
     };
   }, [project, hidden]);

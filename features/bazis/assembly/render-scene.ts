@@ -9,6 +9,8 @@ import type { BazisViewPanel } from "@/features/bazis/project-view";
 // здесь — обычные материалы three.js без своих шейдеров.
 
 const MM = 0.001;
+// Фото декора в каталоге — не меньше 700 мм плиты.
+const DECOR_PHOTO_M = 0.7;
 const FRONT = /фасад|двер|фронт/i;
 
 type Look = {
@@ -256,7 +258,7 @@ function studioEnvironment() {
 
 // Брусок детали: 8 углов из матрицы Базиса, у каждой грани свои UV в
 // метрах, ось U — вдоль волокон (длины детали).
-function panelGeometry(panel: BazisViewPanel) {
+function panelGeometry(panel: BazisViewPanel, uvScale = 1) {
   const { box, thickness } = panel;
   const m = box.matrix;
   const world = (x: number, y: number, z: number) =>
@@ -284,7 +286,15 @@ function panelGeometry(panel: BazisViewPanel) {
   const positions: number[] = [];
   const uvs: number[] = [];
   const indexes: number[] = [];
-  const offset = (panel.box.matrix[3] + panel.box.matrix[7] * 1.7) * MM;
+  // Своя текстура по названию повторяется: сдвигаем её по месту детали,
+  // чтобы соседние двери не были одинаковыми. Фото декора ложится от угла
+  // детали, без сдвига и без шва.
+  const photo = uvScale !== 1;
+  const offset = photo
+    ? 0
+    : (panel.box.matrix[3] + panel.box.matrix[7] * 1.7) * MM;
+  const startU = photo ? [x0, y0][along] : 0;
+  const startV = photo ? [x0, y0][1 - along] : 0;
 
   for (const face of faces) {
     const start = positions.length / 3;
@@ -292,9 +302,9 @@ function panelGeometry(panel: BazisViewPanel) {
     for (const corner of face) {
       const point = world(...corner);
       positions.push(point.x, point.y, point.z);
-      const u = corner[along] * MM;
-      const v = (along === 0 ? corner[1] : corner[0]) * MM + corner[2] * MM;
-      uvs.push(u + offset, v);
+      const u = (corner[along] - startU) * MM;
+      const v = (corner[1 - along] - startV) * MM + corner[2] * MM;
+      uvs.push((u + offset) * uvScale, v * uvScale);
     }
     indexes.push(start, start + 1, start + 2, start, start + 2, start + 3);
   }
@@ -334,6 +344,9 @@ export function buildRenderScene(
   materialNames: string[],
   aspect: number,
   hidden: Set<number> = new Set(),
+  // Фото декоров из каталога по номеру материала (уже повёрнутые волокнами
+  // вдоль U, см. decorPhotoTexture).
+  photos: Map<number, THREE.Texture> = new Map(),
 ): RenderScene {
   const scene = new THREE.Scene();
   const disposables: Array<{ dispose: () => void }> = [];
@@ -342,7 +355,7 @@ export function buildRenderScene(
 
   const materialFor = (panel: BazisViewPanel) => {
     const name = materialNames[panel.material] ?? "";
-    const key = `${name}|${panel.thickness <= 5 ? "thin" : "board"}`;
+    const key = `${panel.material}|${panel.thickness <= 5 ? "thin" : "board"}`;
     const known = materials.get(key);
     if (known) return known;
 
@@ -357,7 +370,12 @@ export function buildRenderScene(
       side: THREE.DoubleSide,
     });
 
-    if (look.wood) {
+    const photo = photos.get(panel.material);
+
+    if (photo) {
+      material.color.set(0xffffff);
+      material.map = photo;
+    } else if (look.wood) {
       material.map = woodTexture(look.color, 11 + materials.size * 7);
       disposables.push(material.map);
     } else if (look.stone) {
@@ -372,7 +390,18 @@ export function buildRenderScene(
 
   panels.forEach((panel, index) => {
     if (hidden.has(index)) return;
-    const geometry = panelGeometry(panel);
+    const geometry = panelGeometry(
+      panel,
+      // Фото декора ложится на деталь целиком, без повторов: так дверь
+      // выглядит одной плитой. Мелкие детали берут кусок фото ~700 мм.
+      photos.has(panel.material)
+        ? 1 /
+            Math.max(
+              Math.max(panel.box.sizeX, panel.box.sizeY) * MM,
+              DECOR_PHOTO_M,
+            )
+        : 1,
+    );
     disposables.push(geometry);
     const mesh = new THREE.Mesh(geometry, materialFor(panel));
     mesh.castShadow = true;
@@ -482,4 +511,38 @@ export function buildRenderScene(
     target,
     dispose: () => disposables.forEach((item) => item.dispose()),
   };
+}
+
+// Фото декора с сайта (через оптимизатор картинок Next: тот же домен, без
+// CORS). На фото волокна обычно вертикальные, а у нас ось U идёт вдоль
+// волокон, поэтому поворачиваем на 90°, если фото не шире своей высоты.
+export function decorPhotoUrl(url: string) {
+  if (url.startsWith("/") && !url.startsWith("//")) return url;
+  return `/_next/image?url=${encodeURIComponent(url)}&w=1080&q=85`;
+}
+
+export async function loadDecorPhoto(url: string): Promise<THREE.Texture> {
+  const image = new Image();
+  image.decoding = "async";
+  image.src = decorPhotoUrl(url);
+  await image.decode();
+
+  const vertical = image.naturalHeight >= image.naturalWidth;
+  const canvas = document.createElement("canvas");
+  canvas.width = vertical ? image.naturalHeight : image.naturalWidth;
+  canvas.height = vertical ? image.naturalWidth : image.naturalHeight;
+  const context = canvas.getContext("2d")!;
+
+  if (vertical) {
+    context.translate(canvas.width, 0);
+    context.rotate(Math.PI / 2);
+  }
+  context.drawImage(image, 0, 0);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.MirroredRepeatWrapping;
+  texture.wrapT = THREE.MirroredRepeatWrapping;
+  texture.anisotropy = 8;
+  return texture;
 }
