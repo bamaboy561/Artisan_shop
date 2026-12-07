@@ -531,18 +531,38 @@ export function CutDetailTable({
                 {onDrilling ? (
                   <button
                     type="button"
-                    onClick={() => onDrilling(row.id)}
-                    disabled={
+                    onClick={(event) => {
+                      if (Number(row.width) > 0 && Number(row.height) > 0) {
+                        onDrilling(row.id);
+                        return;
+                      }
+                      // Без размеров чертежа нет: ставим курсор в пустое
+                      // поле своей строки — сначала нужен размер.
+                      const column = Number(row.width) > 0 ? "height" : "width";
+                      let box: HTMLElement | null = event.currentTarget;
+                      let input: HTMLInputElement | null = null;
+                      while (box && !input) {
+                        box = box.parentElement;
+                        input =
+                          box?.querySelector<HTMLInputElement>(
+                            `input[data-col="${column}"]`,
+                          ) ?? null;
+                      }
+                      input?.focus();
+                    }}
+                    aria-disabled={
                       !(Number(row.width) > 0 && Number(row.height) > 0)
                     }
                     aria-label={`Присадка детали ${index + 1}`}
                     title={
-                      drillingLabels[row.id]
-                        ? `Присадка: ${drillingLabels[row.id].replace("\n", " · ")}`
-                        : "Присадка: фурнитура на чертеже детали"
+                      !(Number(row.width) > 0 && Number(row.height) > 0)
+                        ? "Сначала введите длину и ширину детали"
+                        : drillingLabels[row.id]
+                          ? `Присадка: ${drillingLabels[row.id].replace("\n", " · ")}`
+                          : "Присадка: фурнитура на чертеже детали"
                     }
                     className={cn(
-                      "mr-1 flex h-9 items-center justify-center gap-1 rounded-full border px-3 text-[12px] font-semibold whitespace-nowrap text-[var(--accent)] transition disabled:opacity-30 @min-[780px]:w-[100px] @min-[780px]:justify-start @min-[780px]:gap-0.5 @min-[780px]:px-2",
+                      "mr-1 flex h-9 items-center justify-center gap-1 rounded-full border px-3 text-[12px] font-semibold whitespace-nowrap text-[var(--accent)] transition aria-disabled:opacity-35 @min-[780px]:w-[100px] @min-[780px]:justify-start @min-[780px]:gap-0.5 @min-[780px]:px-2",
                       drillingLabels[row.id]
                         ? "border-[var(--accent)] bg-[var(--accent)]/10 hover:bg-[var(--accent)]/15"
                         : "border-dashed border-[var(--accent)]/60 hover:border-[var(--accent)] hover:bg-[var(--accent)]/5",

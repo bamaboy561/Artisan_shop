@@ -355,3 +355,16 @@ button {
     animation: none;
   }
 }
+
+/* Чертёж присадки: размеры и подсказки появляются плавно. */
+.drill-fade {
+  animation: reveal-fade 0.22s ease-out both;
+}
+
+.drill-pop {
+  animation: reveal-fade 0.14s ease-out both;
+}
+
+.drill-rise {
+  animation: modal-in 0.24s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}

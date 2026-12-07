@@ -1,12 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
   Copy as CopyIcon,
+  Maximize2,
+  Minimize2,
   Plus,
   Trash2,
+  Undo2,
   X,
 } from "lucide-react";
 
@@ -31,9 +35,7 @@ import {
   BEVEL_ANGLES,
   CORNERS,
   CORNER_LABELS,
-  cornerRadius,
   emptyMilling,
-  grooveRect,
   hasMilling,
   LED_GROOVE,
   millingMeters,
@@ -42,9 +44,9 @@ import {
 } from "./part-milling";
 import { formatSitePrice } from "@/features/cutting/site-prices";
 import { HardwarePicker } from "./drilling-picker";
+import { ITEM_COLORS, PartDrawing } from "./drilling-drawing";
 import {
   PART_ROLES,
-  PART_ROLE_EDGES,
   PART_ROLE_HINTS,
   PART_ROLE_LABELS,
   edgeName,
@@ -62,11 +64,21 @@ function NumberField({
   title,
   value,
   onChange,
+  onFocus,
+  onBlur,
+  step = 1,
+  help,
 }: {
   label: string;
   title?: string;
   value: number;
   onChange: (value: number) => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
+  /** Шаг стрелок ↑↓ (с Shift — в 10 раз больше). */
+  step?: number;
+  /** Кнопка «?» у подписи: что это за размер. */
+  help?: { open: boolean; onToggle: () => void };
 }) {
   const [text, setText] = useState(String(value));
   const [shown, setShown] = useState(value);
@@ -78,12 +90,50 @@ function NumberField({
   }
 
   return (
-    <label className="grid gap-1 text-[11px] text-[var(--muted)]" title={title}>
-      {label}
+    <div className="grid min-w-0 gap-1 text-[11px] text-[var(--muted)]">
+      <span className="flex min-w-0 items-end gap-1" title={title}>
+        <span className="leading-tight">{label}</span>
+        {help ? (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              help.onToggle();
+            }}
+            aria-label={`Что такое «${label}»`}
+            aria-expanded={help.open}
+            className={cn(
+              "flex size-4 shrink-0 items-center justify-center rounded-full border text-[10px] leading-none font-bold transition",
+              help.open
+                ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                : "border-[color:var(--line)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]",
+            )}
+          >
+            ?
+          </button>
+        ) : null}
+      </span>
       <input
+        aria-label={label}
         className={inputClass}
         value={text}
         inputMode="decimal"
+        onFocus={(event) => {
+          event.currentTarget.select();
+          onFocus?.();
+        }}
+        onBlur={onBlur}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+          event.preventDefault();
+          const delta =
+            (event.key === "ArrowUp" ? 1 : -1) *
+            step *
+            (event.shiftKey ? 10 : 1);
+          const next = Math.max(0, Math.round((value + delta) * 10) / 10);
+          setText(String(next));
+          onChange(next);
+        }}
         onChange={(event) => {
           const next = event.target.value.replace(",", ".");
           setText(next);
@@ -93,430 +143,136 @@ function NumberField({
           }
         }}
       />
-    </label>
+    </div>
   );
 }
 
-// Контур детали в координатах SVG (y вниз) со скруглёнными углами.
-function outlinePath(length: number, width: number, milling?: PartMilling) {
-  const r = (corner: (typeof CORNERS)[number]) =>
-    cornerRadius(milling, corner, length, width);
-  const tl = r("topLeft");
-  const tr = r("topRight");
-  const br = r("bottomRight");
-  const bl = r("bottomLeft");
-  return [
-    `M ${tl} 0`,
-    `H ${length - tr}`,
-    tr ? `A ${tr} ${tr} 0 0 1 ${length} ${tr}` : "",
-    `V ${width - br}`,
-    br ? `A ${br} ${br} 0 0 1 ${length - br} ${width}` : "",
-    `H ${bl}`,
-    bl ? `A ${bl} ${bl} 0 0 1 0 ${width - bl}` : "",
-    `V ${tl}`,
-    tl ? `A ${tl} ${tl} 0 0 1 ${tl} 0` : "",
-    "Z",
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
-
-// Размерные линии выбранной фурнитуры: «от угла» вдоль края и «от края
-// до центра» поперёк, с цифрами в плашках.
-function DimLines({
-  dims,
-  length,
-  width,
+// Объяснение размера с маленькой картинкой: что именно мерить.
+function FieldHelp({
+  field,
+  item,
+  sideName,
 }: {
-  dims: DrawingDims;
-  length: number;
-  width: number;
+  field: HardwareField;
+  item: HardwareItem;
+  sideName: string;
 }) {
-  const size = Math.max(length, width);
-  const stroke = size / 300;
-  const font = size / 26;
-  const tick = size / 70;
-  const flip = (y: number) => width - y;
-  const color = "var(--accent)";
-  // Точки в координатах SVG: начало края (угол), место вдоль края, центр.
-  const horizontal = dims.side === "top" || dims.side === "bottom";
-  const edgeAt = (along: number): [number, number] => {
-    switch (dims.side) {
-      case "top":
-        return [along, flip(width)];
-      case "bottom":
-        return [along, flip(0)];
-      case "left":
-        return [0, flip(along)];
-      case "right":
-        return [length, flip(along)];
+  const accent = "var(--accent)";
+  const count = Math.max(1, Math.round(item.count));
+  const text = (() => {
+    switch (field) {
+      case "count":
+        return item.kind === "shelfPins"
+          ? "Сколько отверстий в ряду. Они идут от первого с одинаковым шагом."
+          : "Сколько мест вдоль края. Крайние стоят на отступе «От угла» с обеих сторон, остальные — ровно между ними.";
+      case "offset":
+        if (item.kind === "shelfPins")
+          return "От угла детали вдоль края до центра первого отверстия. Дальше — с шагом.";
+        if (count === 1)
+          return "От угла детали вдоль края до центра отверстия. 0 — ровно посередине края.";
+        return "От угла детали вдоль края до центра первого отверстия. С другого конца — столько же.";
+      case "indent":
+        return `От края «${sideName}» до центра отверстия: насколько отверстие отступает внутрь детали.`;
+      case "spacing":
+        return item.kind === "shelfPins"
+          ? "Расстояние между соседними отверстиями. Обычно 32 мм."
+          : "Расстояние между центрами двух отверстий (межосевое).";
     }
-  };
-  const inward: [number, number] = {
-    top: [0, 1],
-    bottom: [0, -1],
-    left: [1, 0],
-    right: [-1, 0],
-  }[dims.side] as [number, number];
-  const [cx, cy] = edgeAt(dims.along);
-  const indent = dims.indent ?? 0;
-  const center: [number, number] = [
-    cx + inward[0] * indent,
-    cy + inward[1] * indent,
-  ];
-  // «От угла» рисуем чуть дальше от края, чем центр отверстия.
-  const shift = Math.max(indent, 0) + size / 22;
-  const [sx, sy] = edgeAt(0);
-  const a: [number, number] = [sx + inward[0] * shift, sy + inward[1] * shift];
-  const b: [number, number] = [cx + inward[0] * shift, cy + inward[1] * shift];
-  const badge = (x: number, y: number, text: string) => {
-    const w = font * (0.62 * text.length + 0.9);
-    const h = font * 1.35;
-    return (
-      <g>
+  })();
+  // Картинка: деталь 120×64, край снизу, три отверстия.
+  const holes = [28, 60, 92];
+  const y = 46;
+  return (
+    <div className="drill-rise flex items-center gap-3 rounded-lg bg-[var(--surface)] p-2.5">
+      <svg
+        viewBox="0 0 132 76"
+        className="h-[72px] w-[124px] shrink-0"
+        aria-hidden
+      >
         <rect
-          x={x - w / 2}
-          y={y - h / 2}
-          width={w}
-          height={h}
-          rx={h / 4}
-          fill={color}
+          x="6"
+          y="6"
+          width="120"
+          height="56"
+          rx="2"
+          fill="#f3ece1"
+          stroke="#b9a991"
         />
-        <text
-          x={x}
-          y={y + font * 0.36}
-          textAnchor="middle"
-          fontSize={font}
-          fontWeight={700}
-          fill="#fff"
-        >
-          {text}
-        </text>
-      </g>
-    );
-  };
-  const tickAt = (x: number, y: number) =>
-    horizontal ? (
-      <line
-        x1={x}
-        y1={y - tick}
-        x2={x}
-        y2={y + tick}
-        stroke={color}
-        strokeWidth={stroke}
-      />
-    ) : (
-      <line
-        x1={x - tick}
-        y1={y}
-        x2={x + tick}
-        y2={y}
-        stroke={color}
-        strokeWidth={stroke}
-      />
-    );
-  const indentTick = (x: number, y: number) =>
-    horizontal ? (
-      <line
-        x1={x - tick}
-        y1={y}
-        x2={x + tick}
-        y2={y}
-        stroke={color}
-        strokeWidth={stroke}
-      />
-    ) : (
-      <line
-        x1={x}
-        y1={y - tick}
-        x2={x}
-        y2={y + tick}
-        stroke={color}
-        strokeWidth={stroke}
-      />
-    );
-  const fmt = (value: number) =>
-    String(Math.round(value * 10) / 10).replace(".", ",");
-  const perpOffset = font * 1.2;
-
-  return (
-    <g pointerEvents="none">
-      {dims.showAlong ? (
-        <g>
-          <line
-            x1={a[0]}
-            y1={a[1]}
-            x2={b[0]}
-            y2={b[1]}
-            stroke={color}
-            strokeWidth={stroke}
+        <line x1="6" y1="62" x2="126" y2="62" stroke={accent} strokeWidth="3" />
+        {holes.map((x) => (
+          <circle
+            key={x}
+            cx={x}
+            cy={y}
+            r="4"
+            fill="rgba(196,83,43,0.18)"
+            stroke={accent}
+            strokeWidth="1.4"
           />
-          {tickAt(a[0], a[1])}
-          {tickAt(b[0], b[1])}
-          {badge(
-            (a[0] + b[0]) / 2 + (horizontal ? 0 : inward[0] * perpOffset),
-            (a[1] + b[1]) / 2 + (horizontal ? inward[1] * perpOffset : 0),
-            fmt(dims.along),
-          )}
-        </g>
-      ) : null}
-      {dims.indent !== null ? (
-        <g>
-          <line
-            x1={cx}
-            y1={cy}
-            x2={center[0]}
-            y2={center[1]}
-            stroke={color}
-            strokeWidth={stroke}
-          />
-          {indentTick(cx, cy)}
-          {indentTick(center[0], center[1])}
-          {badge(
-            (cx + center[0]) / 2 + (horizontal ? perpOffset * 1.6 : 0),
-            (cy + center[1]) / 2 + (horizontal ? 0 : -perpOffset),
-            fmt(dims.indent),
-          )}
-        </g>
-      ) : null}
-    </g>
-  );
-}
-
-// Чертёж детали: вид на лицевую пласть. Щелчок по краю выбирает сторону,
-// к которой добавится фурнитура.
-function PartDrawing({
-  length,
-  width,
-  holes,
-  highlighted,
-  side,
-  onSide,
-  milling,
-  role,
-  dims,
-}: {
-  length: number;
-  width: number;
-  holes: PartHole[];
-  highlighted: Set<PartHole>;
-  side: PartSide;
-  onSide: (side: PartSide) => void;
-  milling?: PartMilling;
-  role?: PartRole;
-  dims?: DrawingDims | null;
-}) {
-  const pad = Math.max(length, width) * 0.08;
-  const view = `${-pad} ${-pad} ${length + pad * 2} ${width + pad * 2}`;
-  const stroke = Math.max(length, width) / 300;
-  const hit = Math.max(length, width) / 25;
-  // y в детали идёт вверх, в SVG — вниз.
-  const flip = (y: number) => width - y;
-  const edgeLabel = (item: PartSide) =>
-    role ? PART_ROLE_EDGES[role][item] : undefined;
-  const edgeLine: Record<PartSide, [number, number, number, number]> = {
-    top: [0, 0, length, 0],
-    bottom: [0, width, length, width],
-    left: [0, 0, 0, width],
-    right: [length, 0, length, width],
-  };
-
-  return (
-    <svg
-      viewBox={view}
-      className="h-auto max-h-[46vh] w-full touch-manipulation"
-      role="img"
-      aria-label={`Деталь ${length} × ${width} мм`}
-    >
-      <path
-        d={outlinePath(length, width, milling)}
-        fill="#f3ece1"
-        stroke="#b9a991"
-        strokeWidth={stroke}
-      />
-      {(milling?.grooves ?? []).map((groove, index) => {
-        const rect = grooveRect(groove, length, width);
-        return (
-          <rect
-            key={`groove-${index}`}
-            x={rect.x}
-            y={flip(rect.y + rect.h)}
-            width={rect.w}
-            height={rect.h}
-            fill="rgba(37,43,41,0.28)"
-            stroke="#252b29"
-            strokeWidth={stroke / 2}
-            strokeDasharray={`${stroke * 3} ${stroke * 2}`}
-          />
-        );
-      })}
-      {SIDES.filter((item) => (milling?.bevels[item] ?? 0) > 0).map((item) => {
-        const band = Math.max(length, width) / 60;
-        const [x1, y1, x2, y2] = edgeLine[item];
-        const horizontal = item === "top" || item === "bottom";
-        const inward = item === "top" || item === "left" ? band : -band;
-        return (
-          <g key={`bevel-${item}`}>
-            <polygon
-              points={
-                horizontal
-                  ? `${x1},${y1} ${x2},${y2} ${x2},${y2 + inward} ${x1},${y1 + inward}`
-                  : `${x1},${y1} ${x2},${y2} ${x2 + inward},${y2} ${x1 + inward},${y1}`
-              }
-              fill="rgba(37,43,41,0.18)"
-            />
-            <text
-              x={horizontal ? (x1 + x2) / 2 : x1 + inward * 2.6}
-              y={horizontal ? y1 + inward * 2.6 : (y1 + y2) / 2}
-              textAnchor="middle"
-              dominantBaseline="middle"
-              fontSize={band * 1.6}
-              fill="#252b29"
-            >
-              {`скос ${String(milling?.bevels[item]).replace(".", ",")}°`}
-            </text>
-          </g>
-        );
-      })}
-      {SIDES.map((item) => {
-        const [x1, y1, x2, y2] = edgeLine[item];
-        const active = item === side;
-        return (
-          <g key={item}>
+        ))}
+        {field === "offset" ? (
+          <g stroke={accent} strokeWidth="1.4">
+            <line x1="6" y1="70" x2={holes[0]} y2="70" />
+            <line x1="6" y1="66" x2="6" y2="74" />
             <line
-              x1={x1}
-              y1={y1}
-              x2={x2}
-              y2={y2}
-              stroke={active ? "var(--accent)" : "#b9a991"}
-              strokeWidth={active ? stroke * 4 : stroke}
-              strokeLinecap="round"
+              x1={holes[0]}
+              y1="50"
+              x2={holes[0]}
+              y2="74"
+              strokeDasharray="2 2"
+            />
+          </g>
+        ) : null}
+        {field === "indent" ? (
+          <g stroke={accent} strokeWidth="1.4">
+            <line x1={holes[2] + 12} y1={y} x2={holes[2] + 12} y2="62" />
+            <line x1={holes[2] + 8} y1={y} x2={holes[2] + 16} y2={y} />
+            <line
+              x1={holes[2] + 4}
+              y1={y}
+              x2={holes[2] + 12}
+              y2={y}
+              strokeDasharray="2 2"
+            />
+          </g>
+        ) : null}
+        {field === "spacing" ? (
+          <g stroke={accent} strokeWidth="1.4">
+            <line x1={holes[0]} y1="30" x2={holes[1]} y2="30" />
+            <line
+              x1={holes[0]}
+              y1="26"
+              x2={holes[0]}
+              y2="42"
+              strokeDasharray="2 2"
             />
             <line
-              x1={x1}
-              y1={y1}
-              x2={x2}
-              y2={y2}
-              stroke="transparent"
-              strokeWidth={hit}
-              className="cursor-pointer"
-              onClick={() => onSide(item)}
-            >
-              <title>{`Выбрать край: ${edgeName(item, role, SIDE_LABELS)}`}</title>
-            </line>
-          </g>
-        );
-      })}
-      {holes.map((hole, index) => {
-        const strong = highlighted.has(hole);
-        const color = strong ? "var(--accent)" : "#252b29";
-        if (hole.kind === "face") {
-          return (
-            <circle
-              key={index}
-              cx={hole.x}
-              cy={flip(hole.y)}
-              r={Math.max(hole.diameter / 2, stroke * 2)}
-              fill={
-                hole.back
-                  ? "none"
-                  : strong
-                    ? "rgba(196,83,43,0.18)"
-                    : "rgba(37,43,41,0.08)"
-              }
-              stroke={color}
-              strokeWidth={stroke}
-              // С обратной стороны — пунктиром.
-              strokeDasharray={
-                hole.back ? `${stroke * 2} ${stroke * 1.5}` : undefined
-              }
+              x1={holes[1]}
+              y1="26"
+              x2={holes[1]}
+              y2="42"
+              strokeDasharray="2 2"
             />
-          );
-        }
-        // Отверстие в торец: канал внутрь детали на глубину.
-        const horizontal = hole.side === "top" || hole.side === "bottom";
-        const half = hole.diameter / 2;
-        const rect = horizontal
-          ? {
-              x: hole.position - half,
-              y: hole.side === "top" ? 0 : width - hole.depth,
-              w: hole.diameter,
-              h: hole.depth,
-            }
-          : {
-              x: hole.side === "left" ? 0 : length - hole.depth,
-              y: flip(hole.position) - half,
-              w: hole.depth,
-              h: hole.diameter,
-            };
-        return (
-          <rect
-            key={index}
-            x={rect.x}
-            y={rect.y}
-            width={rect.w}
-            height={rect.h}
-            fill="none"
-            stroke={color}
-            strokeWidth={stroke}
-            strokeDasharray={`${stroke * 3} ${stroke * 2}`}
-          />
-        );
-      })}
-      {dims ? <DimLines dims={dims} length={length} width={width} /> : null}
-      {/* Подписи краёв: размер, а у выбранного вида детали — и роль края
-          («перед», «к дну»), чтобы было понятно, куда что сверлить. */}
-      <text
-        x={length / 2}
-        y={-pad * 0.35}
-        textAnchor="middle"
-        fontSize={pad * 0.45}
-        fill={edgeLabel("top") ? "var(--accent)" : "#69716d"}
-        fontWeight={edgeLabel("top") ? 700 : 400}
-      >
-        {edgeLabel("top")
-          ? `${edgeLabel("top")} · ${length} мм`
-          : `${length} мм`}
-      </text>
-      <text
-        x={-pad * 0.35}
-        y={width / 2}
-        textAnchor="middle"
-        fontSize={pad * 0.45}
-        fill={edgeLabel("left") ? "var(--accent)" : "#69716d"}
-        fontWeight={edgeLabel("left") ? 700 : 400}
-        transform={`rotate(-90 ${-pad * 0.35} ${width / 2})`}
-      >
-        {edgeLabel("left")
-          ? `${edgeLabel("left")} · ${width} мм`
-          : `${width} мм`}
-      </text>
-      {edgeLabel("bottom") ? (
-        <text
-          x={length / 2}
-          y={width + pad * 0.7}
-          textAnchor="middle"
-          fontSize={pad * 0.45}
-          fill="var(--accent)"
-          fontWeight={700}
-        >
-          {edgeLabel("bottom")}
-        </text>
-      ) : null}
-      {edgeLabel("right") ? (
-        <text
-          x={length + pad * 0.35}
-          y={width / 2}
-          textAnchor="middle"
-          fontSize={pad * 0.45}
-          fill="var(--accent)"
-          fontWeight={700}
-          transform={`rotate(90 ${length + pad * 0.35} ${width / 2})`}
-        >
-          {edgeLabel("right")}
-        </text>
-      ) : null}
-    </svg>
+          </g>
+        ) : null}
+        {field === "count"
+          ? holes.map((x, index) => (
+              <text
+                key={x}
+                x={x}
+                y="30"
+                textAnchor="middle"
+                fontSize="11"
+                fontWeight="700"
+                fill={accent}
+              >
+                {index + 1}
+              </text>
+            ))
+          : null}
+      </svg>
+      <p className="text-[12px] leading-5 text-[var(--foreground)]">{text}</p>
+    </div>
   );
 }
 
@@ -561,41 +317,6 @@ const OPPOSITE_SIDE: Record<PartSide, PartSide> = {
   left: "right",
   right: "left",
 };
-
-// Фурнитура только в торец: расстояния «от края» у неё нет.
-function hasIndent(item: HardwareItem) {
-  if (item.kind === "confirmatEdge" || item.kind === "dowelEdge") return false;
-  if (item.kind === "hole" && item.edge) return false;
-  return true;
-}
-
-export type DrawingDims = {
-  side: PartSide;
-  // Первое место вдоль края, мм от угла; null — по центру, без размера.
-  along: number;
-  showAlong: boolean;
-  indent: number | null;
-};
-
-// Размеры выбранной фурнитуры для чертежа: от угла до первого места и от
-// края до центра отверстия.
-function drawingDims(
-  item: HardwareItem,
-  length: number,
-  width: number,
-): DrawingDims {
-  const available =
-    item.side === "top" || item.side === "bottom" ? length : width;
-  const count = Math.max(1, Math.round(item.count));
-  const centred =
-    item.kind !== "shelfPins" && count === 1 && !(item.offset > 0);
-  return {
-    side: item.side,
-    along: centred ? available / 2 : item.offset,
-    showAlong: !centred && item.offset > 0,
-    indent: hasIndent(item) && item.indent > 0 ? item.indent : null,
-  };
-}
 
 const SHORT_KIND_LABELS: Partial<Record<HardwareKind, string>> = {
   minifix: "Эксцентрик",
@@ -678,6 +399,110 @@ function BazisHolesCard({
   );
 }
 
+const GUIDE_KEY = "artisan:drilling-guide:v1";
+
+// Подсказка «Как сделать присадку»: три шага, выполненные отмечаются
+// галочкой. Скрывается кнопкой и не мешает, пока её не позовут «?».
+function DrillingGuide({
+  withRole,
+  movable,
+  steps,
+  onHide,
+}: {
+  withRole: boolean;
+  /** Есть своя фурнитура (не только из Базиса): отверстия можно тянуть. */
+  movable: boolean;
+  steps: [boolean, boolean, boolean];
+  onHide: () => void;
+}) {
+  const items = [
+    withRole
+      ? {
+          title: "Выберите, что за деталь",
+          text: "Боковина, дверь, полка… Обычные отверстия для неё поставятся сами.",
+          done: steps[0],
+        }
+      : null,
+    {
+      title: "Добавьте фурнитуру на край",
+      text: "Нажмите на край детали на чертеже, потом на фурнитуру — она встанет на этот край.",
+      done: steps[1],
+    },
+    {
+      title: "Проверьте размеры",
+      text: movable
+        ? "Нажмите на отверстие — увидите, сколько мм до краёв. Тяните его или введите число. «?» у поля объяснит, что мерить."
+        : "Нажмите на отверстие — увидите его диаметр и сколько мм до краёв.",
+      done: steps[2],
+    },
+  ].filter((item) => item !== null);
+  const current = items.findIndex((item) => !item.done);
+  return (
+    <div className="drill-rise grid gap-2.5 rounded-xl border border-[color:var(--line)] bg-[linear-gradient(180deg,var(--surface),var(--surface-strong))] p-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[13px] font-semibold text-[var(--foreground)]">
+          Как сделать присадку
+        </p>
+        <button
+          type="button"
+          onClick={onHide}
+          className="text-[12px] text-[var(--muted)] underline underline-offset-2 hover:text-[var(--foreground)]"
+        >
+          Понятно, скрыть
+        </button>
+      </div>
+      <ol className="grid gap-2">
+        {items.map((item, index) => {
+          const active = index === current;
+          return (
+            <li key={item.title} className="flex gap-2.5">
+              <span
+                className={cn(
+                  "mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold transition-colors duration-300",
+                  item.done
+                    ? "bg-[#2f7d4f] text-white"
+                    : active
+                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                      : "border border-[color:var(--line)] text-[var(--muted)]",
+                )}
+              >
+                {item.done ? (
+                  <Check className="size-3" strokeWidth={3} />
+                ) : (
+                  index + 1
+                )}
+              </span>
+              <span className="min-w-0">
+                <span
+                  className={cn(
+                    "block text-[13px] leading-5 font-semibold transition-colors",
+                    item.done
+                      ? "text-[var(--muted)] line-through decoration-[var(--muted)]/40"
+                      : "text-[var(--foreground)]",
+                  )}
+                >
+                  {item.title}
+                </span>
+                {active ? (
+                  <span className="drill-rise block text-[12px] leading-5 text-[var(--muted)]">
+                    {item.text}
+                  </span>
+                ) : null}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      {current === -1 ? (
+        <p className="drill-rise text-[12px] leading-5 text-[#1f5a37]">
+          Всё готово. Цена — внизу окна. Такая же деталь есть ещё — кнопка
+          «Копировать».
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export type DrillingCopyTarget = {
   id: string;
   title: string;
@@ -745,9 +570,81 @@ export function DrillingEditor({
   } | null>(null);
   // На телефоне выбор фурнитуры открывается поверх списка.
   const [pickerOpen, setPickerOpen] = useState(false);
+  // Шаги назад: «Отменить» и Ctrl+Z возвращают присадку как была.
+  const [history, setHistory] = useState<HardwareItem[][]>([]);
+  const editing = useRef<{ pushed: boolean } | null>(null);
+  // Поле, в котором курсор: его размер на чертеже подсвечивается.
+  const [focusField, setFocusField] = useState<HardwareField | null>(null);
+  // Открытая справка «?» у поля: id фурнитуры и поле.
+  const [help, setHelp] = useState<{ id: string; field: HardwareField } | null>(
+    null,
+  );
+  // На телефоне чертёж можно развернуть крупнее.
+  const [bigDrawing, setBigDrawing] = useState(false);
+  const drawingPanel = useRef<HTMLDivElement>(null);
+  const [guideOpen, setGuideOpen] = useState(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      return window.localStorage.getItem(GUIDE_KEY) !== "hidden";
+    } catch {
+      return true;
+    }
+  });
+  // Пользователь уже что-то поправил сам: третий шаг подсказки выполнен.
+  const [touched, setTouched] = useState(false);
+
+  const pushHistory = () =>
+    setHistory((current) => [...current.slice(-39), value]);
+  // Все изменения присадки из окна идут через change: так работает отмена.
+  // Пока курсор в одном поле, все цифры — один шаг отмены.
+  const change = (next: HardwareItem[]) => {
+    if (editing.current) {
+      if (!editing.current.pushed) {
+        pushHistory();
+        editing.current.pushed = true;
+      }
+    } else {
+      pushHistory();
+    }
+    onChange(next);
+  };
+  const undo = () => {
+    const previous = history.at(-1);
+    if (!previous) return;
+    setHistory((current) => current.slice(0, -1));
+    onChange(previous);
+    if (selected && !previous.some((item) => item.id === selected)) {
+      setSelected(null);
+    }
+  };
+  const toggleGuide = (open: boolean) => {
+    setGuideOpen(open);
+    try {
+      if (open) window.localStorage.removeItem(GUIDE_KEY);
+      else window.localStorage.setItem(GUIDE_KEY, "hidden");
+    } catch {
+      // Без localStorage подсказка просто покажется снова.
+    }
+  };
+  const undoRef = useRef(undo);
+  useEffect(() => {
+    undoRef.current = undo;
+  });
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey &&
+        event.code === "KeyZ"
+      ) {
+        // В поле ввода Ctrl+Z отменяет набранный текст — не мешаем.
+        const target = event.target as HTMLElement | null;
+        if (target?.tagName === "INPUT" || target?.tagName === "SELECT") return;
+        event.preventDefault();
+        undoRef.current();
+        return;
+      }
       if (event.key !== "Escape") return;
       if (pickerOpen) setPickerOpen(false);
       else onClose();
@@ -767,11 +664,58 @@ export function DrillingEditor({
     [length, thickness, value, width],
   );
   const holes = useMemo(() => [...byItem.values()].flat(), [byItem]);
-  const selectedItem = value.find((item) => item.id === selected) ?? null;
-  const highlighted = useMemo(
-    () => new Set(selected ? (byItem.get(selected) ?? []) : []),
-    [byItem, selected],
+  const colorOf = useMemo(
+    () =>
+      new Map(
+        value.map((item, index) => [
+          item.id,
+          item.kind === "bazis"
+            ? "#252b29"
+            : ITEM_COLORS[index % ITEM_COLORS.length],
+        ]),
+      ),
+    [value],
   );
+  const groups = useMemo(
+    () =>
+      value.map((item) => ({
+        item,
+        holes: byItem.get(item.id) ?? [],
+        color: colorOf.get(item.id) ?? "#252b29",
+      })),
+    [byItem, colorOf, value],
+  );
+  const hasEditable = value.some((item) => item.kind !== "bazis");
+  // Нажали на отверстие на чертеже: выбираем фурнитуру и показываем её
+  // карточку в списке.
+  const selectFromDrawing = (id: string) => {
+    setSelected(id);
+    window.requestAnimationFrame(() => {
+      const card = document.getElementById(`drill-card-${id}`);
+      if (!card) return;
+      // Ближайший прокручиваемый блок: на телефоне — всё окно под
+      // прилипшим чертежом, на компьютере — правая колонка.
+      let box = card.parentElement;
+      while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) {
+        box = box.parentElement;
+      }
+      if (!box) return;
+      const panel = drawingPanel.current;
+      const covered =
+        panel && getComputedStyle(panel).position === "sticky"
+          ? panel.getBoundingClientRect().height
+          : 0;
+      const boxRect = box.getBoundingClientRect();
+      const cardRect = card.getBoundingClientRect();
+      const top = cardRect.top - boxRect.top - covered;
+      const bottom = cardRect.bottom - boxRect.bottom;
+      if (top >= 8 && bottom <= -8) return;
+      box.scrollTo({
+        top: box.scrollTop + top - 8,
+        behavior: "smooth",
+      });
+    });
+  };
   const millingCost = useMemo(() => {
     const meters = millingMeters(length, width, milling);
     return (
@@ -812,12 +756,22 @@ export function DrillingEditor({
     [holes, length, prices, quantity, thickness, value, width],
   );
 
-  const update = (id: string, patch: Partial<HardwareItem>) =>
+  const update = (id: string, patch: Partial<HardwareItem>) => {
+    setTouched(true);
+    change(
+      value.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+    );
+  };
+  // Перетаскивание на чертеже: шаг отмены ставится в начале, а дальше
+  // значения идут без записи в историю.
+  const dragUpdate = (id: string, patch: Partial<HardwareItem>) => {
+    setTouched(true);
     onChange(
       value.map((item) => (item.id === id ? { ...item, ...patch } : item)),
     );
+  };
   const add = (item: HardwareItem) => {
-    onChange([...value, item]);
+    change([...value, item]);
     setSelected(item.id);
     setNotice(null);
     setPickerOpen(false);
@@ -827,7 +781,7 @@ export function DrillingEditor({
     // Пустой шаблон (полка, «другая») свою присадку не трогает.
     if (template.length > 0) {
       setBeforeTemplate(value.length > 0 ? { items: value, role } : null);
-      onChange(template);
+      change(template);
       setSelected(null);
     } else {
       setBeforeTemplate(null);
@@ -837,7 +791,7 @@ export function DrillingEditor({
   };
   const undoTemplate = () => {
     if (!beforeTemplate) return;
-    onChange(beforeTemplate.items);
+    change(beforeTemplate.items);
     onRoleChange?.(beforeTemplate.role);
     setBeforeTemplate(null);
   };
@@ -906,6 +860,21 @@ export function DrillingEditor({
               лицевую сторону
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => toggleGuide(!guideOpen)}
+            aria-label="Как сделать присадку"
+            title="Как сделать присадку"
+            aria-pressed={guideOpen}
+            className={cn(
+              "flex size-9 shrink-0 items-center justify-center rounded-lg border text-[15px] font-bold transition",
+              guideOpen
+                ? "border-[var(--accent)] text-[var(--accent)]"
+                : "border-[color:var(--line)] text-[var(--muted)] hover:text-[var(--foreground)]",
+            )}
+          >
+            ?
+          </button>
           {position ? (
             <button
               type="button"
@@ -931,22 +900,52 @@ export function DrillingEditor({
         <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:overflow-hidden">
           {/* Чертёж всегда на виду: на телефоне прилипает к верху окна,
               на компьютере стоит слева, а листается только список. */}
-          <div className="sticky top-0 z-10 grid content-start gap-2 border-b border-[color:var(--line)] bg-[var(--surface-strong)] px-3 pt-2 pb-2.5 sm:px-4 lg:static lg:overflow-y-auto lg:border-r lg:border-b-0 lg:py-4">
-            <div className="flex justify-center [&>svg]:max-h-[26dvh] lg:[&>svg]:max-h-[52vh]">
+          <div
+            ref={drawingPanel}
+            className="sticky top-0 z-10 grid content-start gap-2 border-b border-[color:var(--line)] bg-[var(--surface-strong)] px-3 pt-2 pb-2.5 sm:px-4 lg:static lg:overflow-y-auto lg:border-r lg:border-b-0 lg:py-4"
+          >
+            <div className="relative flex justify-center">
               <PartDrawing
                 length={length}
                 width={width}
-                holes={holes}
-                highlighted={highlighted}
-                dims={
-                  selectedItem ? drawingDims(selectedItem, length, width) : null
-                }
+                thickness={thickness}
+                groups={groups}
+                selectedId={selected}
+                onSelect={selectFromDrawing}
+                onDrag={dragUpdate}
+                onDragStart={pushHistory}
                 side={side}
                 onSide={setSide}
                 milling={milling}
                 role={role}
+                focusField={focusField}
+                className={cn(
+                  "h-auto w-full touch-manipulation transition-[max-height] duration-300 ease-out select-none",
+                  bigDrawing ? "max-h-[56dvh]" : "max-h-[34dvh]",
+                  "lg:max-h-[52vh]",
+                )}
               />
+              <button
+                type="button"
+                onClick={() => setBigDrawing((current) => !current)}
+                aria-label={bigDrawing ? "Уменьшить чертёж" : "Чертёж крупнее"}
+                title={bigDrawing ? "Уменьшить чертёж" : "Чертёж крупнее"}
+                className="absolute top-0 right-0 flex size-8 items-center justify-center rounded-lg border border-[color:var(--line)] bg-[var(--surface-strong)]/90 text-[var(--muted)] backdrop-blur transition hover:text-[var(--foreground)] lg:hidden"
+              >
+                {bigDrawing ? (
+                  <Minimize2 className="size-4" />
+                ) : (
+                  <Maximize2 className="size-4" />
+                )}
+              </button>
             </div>
+            {holes.length > 0 ? (
+              <p className="text-center text-[11.5px] leading-4 text-[var(--muted)]">
+                {hasEditable
+                  ? "Нажмите на отверстие — увидите размеры. Потяните — сдвинется."
+                  : "Нажмите на отверстие — увидите его размеры."}
+              </p>
+            ) : null}
             <div className="flex [scrollbar-width:none] items-center gap-1 overflow-x-auto text-[12px]">
               <span className="shrink-0 pr-1 text-[var(--muted)]">
                 Сторона:
@@ -1054,6 +1053,18 @@ export function DrillingEditor({
               </div>
             ) : null}
 
+            {guideOpen ? (
+              <DrillingGuide
+                withRole={Boolean(onRoleChange)}
+                movable={hasEditable || value.length === 0}
+                steps={[
+                  Boolean(role) || value.length > 0,
+                  value.length > 0,
+                  touched,
+                ]}
+                onHide={() => toggleGuide(false)}
+              />
+            ) : null}
             {onRoleChange ? (
               <div className="grid gap-2 rounded-xl bg-[var(--surface)] p-3">
                 <p className="text-[13px] font-semibold text-[var(--foreground)]">
@@ -1121,7 +1132,7 @@ export function DrillingEditor({
                     selected={selected === item.id}
                     onSelect={() => setSelected(item.id)}
                     onRemove={() =>
-                      onChange(value.filter((other) => other.id !== item.id))
+                      change(value.filter((other) => other.id !== item.id))
                     }
                   />
                 );
@@ -1129,17 +1140,28 @@ export function DrillingEditor({
               return (
                 <div
                   key={item.id}
+                  id={`drill-card-${item.id}`}
                   onFocus={() => setSelected(item.id)}
                   onMouseEnter={() => setSelected(item.id)}
                   onClick={() => setSelected(item.id)}
                   className={cn(
-                    "grid gap-2 rounded-xl border px-3 py-2",
+                    "drill-rise grid gap-2 rounded-xl border px-3 py-2 transition-[border-color,box-shadow] duration-200 lg:scroll-mt-3",
                     selected === item.id
-                      ? "border-[var(--accent)]"
+                      ? "border-[var(--accent)] shadow-[0_0_0_3px_rgba(196,83,43,0.1)]"
                       : "border-[color:var(--line)]",
                   )}
                 >
                   <div className="flex items-center gap-2">
+                    <span
+                      aria-hidden
+                      className="size-2.5 shrink-0 rounded-full transition-colors"
+                      style={{
+                        background:
+                          selected === item.id
+                            ? "var(--accent)"
+                            : colorOf.get(item.id),
+                      }}
+                    />
                     <p className="min-w-0 flex-1 truncate text-[13px] font-semibold">
                       {itemLabel(item)}
                       <span className="ml-1.5 font-normal text-[var(--muted)]">
@@ -1165,7 +1187,7 @@ export function DrillingEditor({
                     <button
                       type="button"
                       onClick={() =>
-                        onChange(value.filter((other) => other.id !== item.id))
+                        change(value.filter((other) => other.id !== item.id))
                       }
                       aria-label="Убрать фурнитуру"
                       className="flex size-8 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--accent)]"
@@ -1180,10 +1202,40 @@ export function DrillingEditor({
                         label={fieldLabel(field, item)}
                         title={FIELD_LABELS[field]}
                         value={item[field]}
+                        step={field === "indent" ? 0.5 : 1}
+                        onFocus={() => {
+                          setSelected(item.id);
+                          setFocusField(field);
+                          editing.current = { pushed: false };
+                        }}
+                        onBlur={() => {
+                          setFocusField(null);
+                          editing.current = null;
+                        }}
+                        help={{
+                          open: help?.id === item.id && help.field === field,
+                          onToggle: () =>
+                            setHelp((current) =>
+                              current?.id === item.id && current.field === field
+                                ? null
+                                : { id: item.id, field },
+                            ),
+                        }}
                         onChange={(next) => update(item.id, { [field]: next })}
                       />
                     ))}
                   </div>
+                  {help?.id === item.id ? (
+                    <FieldHelp
+                      key={help.field}
+                      field={help.field}
+                      item={item}
+                      sideName={edgeName(item.side, role, SIDE_LABELS).replace(
+                        " край",
+                        "",
+                      )}
+                    />
+                  ) : null}
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px]">
                     <button
                       type="button"
@@ -1486,10 +1538,27 @@ export function DrillingEditor({
                   : ""}
               </>
             ) : (
-              "Отверстий пока нет."
+              <span className="text-[var(--muted)]">
+                Отверстий пока нет.
+                <span className="hidden sm:inline">
+                  {" "}
+                  Выберите деталь или добавьте фурнитуру.
+                </span>
+              </span>
             )}
           </p>
           <div className="flex gap-2">
+            {history.length > 0 ? (
+              <button
+                type="button"
+                onClick={undo}
+                title="Отменить последнее изменение (Ctrl+Z)"
+                className="drill-rise inline-flex h-10 items-center gap-1.5 rounded-full border border-[color:var(--line)] px-3 text-sm font-semibold text-[var(--foreground)] hover:border-[var(--foreground)] sm:px-4"
+              >
+                <Undo2 className="size-4" />
+                <span className="hidden sm:inline">Отменить</span>
+              </button>
+            ) : null}
             {onCopyTo && copyTargets.length > 0 ? (
               <button
                 type="button"
