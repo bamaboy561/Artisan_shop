@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy as CopyIcon,
@@ -400,7 +401,6 @@ function BazisHolesCard({
   );
 }
 
-const GUIDE_KEY = "artisan:drilling-guide:v1";
 const DRAG_HINT_KEY = "artisan:drilling-drag-hint:v1";
 
 // Подсказка «Как сделать присадку»: три шага, выполненные отмечаются
@@ -505,6 +505,248 @@ function DrillingGuide({
   );
 }
 
+// Маленькая деталь в окне «Добавить»: нажатием выбирается край.
+function EdgePicker({
+  length,
+  width,
+  side,
+  onSide,
+  role,
+}: {
+  length: number;
+  width: number;
+  side: PartSide;
+  onSide: (side: PartSide) => void;
+  role?: PartRole;
+}) {
+  const box = 96;
+  const scale = Math.min((box - 24) / length, (box - 24) / width);
+  const w = Math.max(18, length * scale);
+  const h = Math.max(18, width * scale);
+  const x = (box - w) / 2;
+  const y = (box - h) / 2;
+  const edges: Record<PartSide, [number, number, number, number]> = {
+    top: [x, y, x + w, y],
+    bottom: [x, y + h, x + w, y + h],
+    left: [x, y, x, y + h],
+    right: [x + w, y, x + w, y + h],
+  };
+  return (
+    <svg
+      viewBox={`0 0 ${box} ${box}`}
+      className="size-24 shrink-0"
+      role="group"
+      aria-label="Край детали"
+    >
+      <rect x={x} y={y} width={w} height={h} fill="#f3ece1" />
+      {SIDES.map((item) => {
+        const [x1, y1, x2, y2] = edges[item];
+        const active = item === side;
+        return (
+          <g key={item} className="cursor-pointer" onClick={() => onSide(item)}>
+            <line
+              x1={x1}
+              y1={y1}
+              x2={x2}
+              y2={y2}
+              stroke={active ? "var(--accent)" : "#b9a991"}
+              strokeWidth={active ? 5 : 1.5}
+              strokeLinecap="round"
+              className="transition-[stroke,stroke-width] duration-200"
+            />
+            <line
+              x1={x1}
+              y1={y1}
+              x2={x2}
+              y2={y2}
+              stroke="transparent"
+              strokeWidth={18}
+            >
+              <title>{edgeName(item, role, SIDE_LABELS)}</title>
+            </line>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+// Мини-картинки деталей для первого экрана: какие отверстия поставятся.
+function RolePicture({ role }: { role: PartRole }) {
+  const accent = "var(--accent)";
+  const panel = (x: number, y: number, w: number, h: number) => (
+    <rect
+      x={x}
+      y={y}
+      width={w}
+      height={h}
+      rx="2"
+      fill="#f3ece1"
+      stroke="#b9a991"
+      strokeWidth="1.2"
+    />
+  );
+  const dot = (cx: number, cy: number, r = 2.2) => (
+    <circle
+      key={`${cx}-${cy}`}
+      cx={cx}
+      cy={cy}
+      r={r}
+      fill="rgba(196,83,43,0.18)"
+      stroke={accent}
+      strokeWidth="1.1"
+    />
+  );
+  switch (role) {
+    case "side":
+      return (
+        <svg viewBox="0 0 80 64" className="h-16 w-20" aria-hidden>
+          {panel(24, 4, 32, 56)}
+          {[29, 51].flatMap((x) => [dot(x, 9), dot(x, 55)])}
+          {[24, 28, 32, 36, 40].map((y) => dot(30, y + 4, 1.4))}
+          {[24, 28, 32, 36, 40].map((y) => dot(50, y + 4, 1.4))}
+        </svg>
+      );
+    case "roof":
+      return (
+        <svg viewBox="0 0 80 64" className="h-16 w-20" aria-hidden>
+          {panel(6, 20, 68, 26)}
+          {[12, 68].flatMap((x) => [dot(x, 26, 3), dot(x, 40, 3)])}
+          {[18, 62].flatMap((x) => [dot(x, 26, 1.6), dot(x, 40, 1.6)])}
+        </svg>
+      );
+    case "shelf":
+      return (
+        <svg viewBox="0 0 80 64" className="h-16 w-20" aria-hidden>
+          {panel(6, 26, 68, 14)}
+          <text x="40" y="56" textAnchor="middle" fontSize="8" fill="#69716d">
+            без отверстий
+          </text>
+        </svg>
+      );
+    case "door":
+      return (
+        <svg viewBox="0 0 80 64" className="h-16 w-20" aria-hidden>
+          {panel(26, 4, 28, 56)}
+          {dot(33, 14, 4.5)}
+          {dot(33, 50, 4.5)}
+        </svg>
+      );
+    case "drawerFront":
+      return (
+        <svg viewBox="0 0 80 64" className="h-16 w-20" aria-hidden>
+          {panel(6, 20, 68, 26)}
+          {dot(32, 33, 1.8)}
+          {dot(48, 33, 1.8)}
+          <path
+            d="M30 29h20"
+            stroke={accent}
+            strokeWidth="1.2"
+            strokeDasharray="2 2"
+          />
+        </svg>
+      );
+    case "other":
+      return (
+        <svg viewBox="0 0 80 64" className="h-16 w-20" aria-hidden>
+          <rect
+            x="14"
+            y="12"
+            width="52"
+            height="40"
+            rx="2"
+            fill="none"
+            stroke="#b9a991"
+            strokeWidth="1.2"
+            strokeDasharray="3 3"
+          />
+          <text
+            x="40"
+            y="37"
+            textAnchor="middle"
+            fontSize="14"
+            fontWeight="700"
+            fill="#b9a991"
+          >
+            ?
+          </text>
+        </svg>
+      );
+  }
+}
+
+const ROLE_TILE_HINTS: Record<PartRole, string> = {
+  side: "Шток, шканты, полкодержатели",
+  roof: "Эксцентрики и шканты к боковинам",
+  shelf: "Съёмная — сверлить не нужно",
+  door: "Чашки петель Ø35",
+  drawerFront: "Отверстия под ручку",
+  other: "Поставлю отверстия сам",
+};
+
+// Первый экран окна: один вопрос крупными плитками. После выбора отверстия
+// уже стоят, остаётся проверить.
+function RoleScreen({
+  current,
+  hasHoles,
+  onPick,
+  onSkip,
+}: {
+  current: PartRole | undefined;
+  hasHoles: boolean;
+  onPick: (role: PartRole) => void;
+  onSkip: () => void;
+}) {
+  return (
+    <div className="drill-rise min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6">
+      <div className="mx-auto grid max-w-3xl gap-4">
+        <div className="grid gap-1 text-center">
+          <p className="text-[19px] font-semibold text-[var(--foreground)] sm:text-[22px]">
+            Что это за деталь?
+          </p>
+          <p className="text-[13px] leading-5 text-[var(--muted)]">
+            Поставим обычные отверстия сами. Потом любое можно поправить.
+            {hasHoles ? " Отверстия, что уже есть, заменятся." : ""}
+          </p>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
+          {PART_ROLES.map((item) => (
+            <button
+              key={item}
+              type="button"
+              onClick={() => onPick(item)}
+              aria-pressed={current === item}
+              className={cn(
+                "group grid justify-items-center gap-1 rounded-2xl border bg-[var(--surface-strong)] px-2 pt-3 pb-3 text-center transition duration-200 hover:-translate-y-0.5 hover:border-[var(--accent)] hover:shadow-[0_8px_24px_-12px_rgba(196,83,43,0.45)] active:translate-y-0",
+                current === item
+                  ? "border-[var(--accent)] shadow-[0_0_0_3px_rgba(196,83,43,0.12)]"
+                  : "border-[color:var(--line)]",
+              )}
+            >
+              <RolePicture role={item} />
+              <span className="text-[15px] font-semibold text-[var(--foreground)]">
+                {PART_ROLE_LABELS[item]}
+              </span>
+              <span className="text-[12px] leading-4 text-[var(--muted)]">
+                {ROLE_TILE_HINTS[item]}
+              </span>
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={onSkip}
+          className="justify-self-center text-[13px] text-[var(--muted)] underline underline-offset-2 hover:text-[var(--foreground)]"
+        >
+          {current
+            ? "Оставить как есть"
+            : "Пропустить — поставлю отверстия сам"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export type DrillingCopyTarget = {
   id: string;
   title: string;
@@ -583,15 +825,14 @@ export function DrillingEditor({
   );
   // На телефоне чертёж можно развернуть крупнее.
   const [bigDrawing, setBigDrawing] = useState(false);
+  // Первый экран «Что это за деталь?» — пока ничего не выбрано и нет
+  // отверстий; потом открывается кнопкой «изменить».
+  const [roleScreen, setRoleScreen] = useState(
+    () => Boolean(onRoleChange) && !role && value.length === 0,
+  );
   const drawingPanel = useRef<HTMLDivElement>(null);
-  const [guideOpen, setGuideOpen] = useState(() => {
-    if (typeof window === "undefined") return true;
-    try {
-      return window.localStorage.getItem(GUIDE_KEY) !== "hidden";
-    } catch {
-      return true;
-    }
-  });
+  // Подробная подсказка «Как сделать присадку» — по кнопке «?».
+  const [guideOpen, setGuideOpen] = useState(false);
   // Подсказка «потяните» у отверстия — пока человек ни разу не тянул.
   const [dragHintSeen, setDragHintSeen] = useState(() => {
     if (typeof window === "undefined") return true;
@@ -637,15 +878,7 @@ export function DrillingEditor({
       setSelected(null);
     }
   };
-  const toggleGuide = (open: boolean) => {
-    setGuideOpen(open);
-    try {
-      if (open) window.localStorage.removeItem(GUIDE_KEY);
-      else window.localStorage.setItem(GUIDE_KEY, "hidden");
-    } catch {
-      // Без localStorage подсказка просто покажется снова.
-    }
-  };
+  const toggleGuide = (open: boolean) => setGuideOpen(open);
   const undoRef = useRef(undo);
   useEffect(() => {
     undoRef.current = undo;
@@ -724,6 +957,39 @@ export function DrillingEditor({
     }
     return map;
   }, [byItem, length, value, width]);
+  const nextStep: {
+    key: string;
+    icon: string;
+    text: string;
+    tone: "info" | "warn" | "done";
+  } =
+    value.length === 0
+      ? {
+          key: "empty",
+          icon: "👉",
+          text: "Нажмите «Добавить фурнитуру» и выберите, что поставить.",
+          tone: "info",
+        }
+      : warnings.size > 0
+        ? {
+            key: "warn",
+            icon: "⚠",
+            text: "Проверьте фурнитуру с жёлтой отметкой — там ошибка в размерах.",
+            tone: "warn",
+          }
+        : !touched && hasEditable
+          ? {
+              key: "check",
+              icon: "👆",
+              text: "Отверстия стоят. Нажмите на отверстие или строку ниже — увидите размеры. Отверстие можно потянуть.",
+              tone: "info",
+            }
+          : {
+              key: "done",
+              icon: "✓",
+              text: "Готово. Цена — внизу окна. Если есть такая же деталь — «Копировать».",
+              tone: "done",
+            };
   // Нажали на отверстие на чертеже: выбираем фурнитуру и показываем её
   // карточку в списке.
   const selectFromDrawing = (id: string) => {
@@ -825,7 +1091,10 @@ export function DrillingEditor({
       setBeforeTemplate(null);
     }
     onRoleChange?.(next);
-    setNotice(null);
+    setNotice(
+      template.length > 0 || next === "shelf" ? PART_ROLE_HINTS[next] : null,
+    );
+    setRoleScreen(false);
   };
   const undoTemplate = () => {
     if (!beforeTemplate) return;
@@ -935,651 +1204,614 @@ export function DrillingEditor({
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:overflow-hidden">
-          {/* Чертёж всегда на виду: на телефоне прилипает к верху окна,
+        {roleScreen && onRoleChange ? (
+          <RoleScreen
+            current={role}
+            hasHoles={value.length > 0}
+            onPick={chooseRole}
+            onSkip={() => setRoleScreen(false)}
+          />
+        ) : (
+          <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:overflow-hidden">
+            {/* Чертёж всегда на виду: на телефоне прилипает к верху окна,
               на компьютере стоит слева, а листается только список. */}
-          <div
-            ref={drawingPanel}
-            className="sticky top-0 z-10 grid content-start gap-2 border-b border-[color:var(--line)] bg-[var(--surface-strong)] px-3 pt-2 pb-2.5 sm:px-4 lg:static lg:overflow-y-auto lg:border-r lg:border-b-0 lg:py-4"
-          >
-            <div className="relative flex justify-center">
-              <PartDrawing
-                length={length}
-                width={width}
-                thickness={thickness}
-                groups={groups}
-                selectedId={selected}
-                onSelect={selectFromDrawing}
-                onDrag={dragUpdate}
-                onDragStart={() => {
-                  pushHistory();
-                  markDragHintSeen();
-                }}
-                dragHint={!dragHintSeen}
-                side={side}
-                onSide={setSide}
-                milling={milling}
-                role={role}
-                focusField={focusField}
+            <div
+              ref={drawingPanel}
+              className="sticky top-0 z-10 grid content-start gap-2 border-b border-[color:var(--line)] bg-[var(--surface-strong)] px-3 pt-2 pb-2.5 sm:px-4 lg:static lg:overflow-y-auto lg:border-r lg:border-b-0 lg:py-4"
+            >
+              <div className="relative flex justify-center">
+                <PartDrawing
+                  length={length}
+                  width={width}
+                  thickness={thickness}
+                  groups={groups}
+                  selectedId={selected}
+                  onSelect={selectFromDrawing}
+                  onDrag={dragUpdate}
+                  onDragStart={() => {
+                    pushHistory();
+                    markDragHintSeen();
+                  }}
+                  dragHint={!dragHintSeen}
+                  side={side}
+                  onSide={setSide}
+                  milling={milling}
+                  role={role}
+                  focusField={focusField}
+                  className={cn(
+                    "h-auto w-full touch-manipulation transition-[max-height] duration-300 ease-out select-none",
+                    bigDrawing ? "max-h-[56dvh]" : "max-h-[34dvh]",
+                    "lg:max-h-[70vh]",
+                  )}
+                />
+                <button
+                  type="button"
+                  onClick={() => setBigDrawing((current) => !current)}
+                  aria-label={
+                    bigDrawing ? "Уменьшить чертёж" : "Чертёж крупнее"
+                  }
+                  title={bigDrawing ? "Уменьшить чертёж" : "Чертёж крупнее"}
+                  className="absolute top-0 right-0 flex size-8 items-center justify-center rounded-lg border border-[color:var(--line)] bg-[var(--surface-strong)]/90 text-[var(--muted)] backdrop-blur transition hover:text-[var(--foreground)] lg:hidden"
+                >
+                  {bigDrawing ? (
+                    <Minimize2 className="size-4" />
+                  ) : (
+                    <Maximize2 className="size-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid min-w-0 content-start gap-2 p-3 sm:p-4 lg:overflow-y-auto">
+              {copyOpen ? (
+                <div className="grid gap-2 rounded-xl border border-[var(--accent)] p-3">
+                  <p className="text-sm font-semibold">
+                    Скопировать присадку на детали
+                  </p>
+                  <p className="text-[12px] leading-5 text-[var(--muted)]">
+                    Фурнитура на выбранных деталях заменится этой. Детали того
+                    же размера отмечены сразу.
+                  </p>
+                  <div className="grid max-h-60 gap-1 overflow-y-auto">
+                    {copyTargets.map((target) => (
+                      <label
+                        key={target.id}
+                        className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] hover:bg-[var(--surface)]"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={copyIds.has(target.id)}
+                          onChange={() => toggleCopyId(target.id)}
+                        />
+                        <span className="min-w-0 flex-1 truncate">
+                          {target.title || "Деталь"}{" "}
+                          <span className="text-[var(--muted)]">
+                            {target.size}
+                            {target.holes > 0
+                              ? ` · уже ${target.holes} отв.`
+                              : ""}
+                          </span>
+                        </span>
+                        {target.sameSize ? (
+                          <span className="shrink-0 text-[11px] text-[var(--accent)]">
+                            тот же размер
+                          </span>
+                        ) : null}
+                      </label>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={applyCopy}
+                      disabled={copyIds.size === 0}
+                      className="inline-flex h-9 items-center rounded-full bg-[var(--accent)] px-4 text-[13px] font-semibold text-[var(--accent-ink)] disabled:opacity-40"
+                    >
+                      Скопировать ({copyIds.size})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCopyOpen(false)}
+                      className="inline-flex h-9 items-center rounded-full border border-[color:var(--line)] px-4 text-[13px]"
+                    >
+                      Отмена
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {guideOpen ? (
+                <DrillingGuide
+                  withRole={Boolean(onRoleChange)}
+                  movable={hasEditable || value.length === 0}
+                  steps={[
+                    Boolean(role) || value.length > 0,
+                    value.length > 0,
+                    touched,
+                  ]}
+                  onHide={() => toggleGuide(false)}
+                />
+              ) : null}
+              {/* Что делать дальше — одной строкой, по тому, что уже есть. */}
+              <p
+                key={`${nextStep.key}-${notice ?? ""}`}
+                role="status"
                 className={cn(
-                  "h-auto w-full touch-manipulation transition-[max-height] duration-300 ease-out select-none",
-                  bigDrawing ? "max-h-[56dvh]" : "max-h-[34dvh]",
-                  "lg:max-h-[52vh]",
+                  "drill-rise flex items-start gap-2 rounded-xl px-3 py-2 text-[13px] leading-5",
+                  nextStep.tone === "warn"
+                    ? "bg-[#fef3c7] text-[#7c3a06]"
+                    : nextStep.tone === "done"
+                      ? "bg-[#e8f3ec] text-[#1f5a37]"
+                      : "bg-[var(--surface)] text-[var(--foreground)]",
                 )}
-              />
+              >
+                <span aria-hidden className="shrink-0">
+                  {nextStep.icon}
+                </span>
+                <span className="grid gap-0.5">
+                  {/* Сообщение после действия (шаблон детали, копирование)
+                      идёт в ту же строку, а не отдельной плашкой. */}
+                  {notice ? (
+                    <span className="font-medium">{notice}</span>
+                  ) : null}
+                  <span className={notice ? "opacity-80" : undefined}>
+                    {nextStep.text}
+                  </span>
+                </span>
+              </p>
+              {onRoleChange ? (
+                <div className="flex items-center gap-2 text-[13px]">
+                  <span className="text-[var(--muted)]">Деталь:</span>
+                  <button
+                    type="button"
+                    onClick={() => setRoleScreen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[color:var(--line)] px-3 py-1 font-semibold hover:border-[var(--foreground)]"
+                  >
+                    {role ? PART_ROLE_LABELS[role] : "не выбрана"}
+                    <span className="font-normal text-[var(--muted)]">
+                      · изменить
+                    </span>
+                  </button>
+                  {beforeTemplate ? (
+                    <button
+                      type="button"
+                      onClick={undoTemplate}
+                      className="text-[12px] font-semibold text-[var(--accent)] underline underline-offset-2"
+                    >
+                      Вернуть как было
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
               <button
                 type="button"
-                onClick={() => setBigDrawing((current) => !current)}
-                aria-label={bigDrawing ? "Уменьшить чертёж" : "Чертёж крупнее"}
-                title={bigDrawing ? "Уменьшить чертёж" : "Чертёж крупнее"}
-                className="absolute top-0 right-0 flex size-8 items-center justify-center rounded-lg border border-[color:var(--line)] bg-[var(--surface-strong)]/90 text-[var(--muted)] backdrop-blur transition hover:text-[var(--foreground)] lg:hidden"
+                onClick={() => setPickerOpen(true)}
+                className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--accent)] text-[14px] font-semibold text-[var(--accent)] transition hover:bg-[var(--accent)]/5"
               >
-                {bigDrawing ? (
-                  <Minimize2 className="size-4" />
-                ) : (
-                  <Maximize2 className="size-4" />
-                )}
+                <Plus className="size-4" />
+                Добавить фурнитуру
               </button>
-            </div>
-            {value.length > 0 ? (
-              <div className="-mx-1 flex min-h-[30px] [scrollbar-width:none] gap-1 overflow-x-auto px-1 pb-0.5">
-                {value.map((item) => {
-                  const active = selected === item.id;
-                  const warn = warnings.has(item.id);
+              {value.map((item) => {
+                const definition = HARDWARE[item.kind];
+                const count = byItem.get(item.id)?.length ?? 0;
+                const open = selected === item.id;
+                const depthOpen = expanded.has(item.id);
+                const itemWarnings = warnings.get(item.id) ?? [];
+                if (item.kind === "bazis") {
                   return (
-                    <button
+                    <BazisHolesCard
                       key={item.id}
-                      type="button"
-                      onClick={() =>
-                        active ? setSelected(null) : selectFromDrawing(item.id)
+                      holes={byItem.get(item.id) ?? []}
+                      selected={selected === item.id}
+                      onSelect={() => setSelected(item.id)}
+                      onRemove={() =>
+                        change(value.filter((other) => other.id !== item.id))
                       }
-                      aria-pressed={active}
-                      className={cn(
-                        "flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] whitespace-nowrap transition-colors duration-200",
-                        active
-                          ? "border-[var(--accent)] bg-[var(--accent)]/8 text-[var(--foreground)]"
-                          : "border-[color:var(--line)] text-[var(--muted)] hover:text-[var(--foreground)]",
-                      )}
+                    />
+                  );
+                }
+                return (
+                  <div
+                    key={item.id}
+                    id={`drill-card-${item.id}`}
+                    className={cn(
+                      "drill-rise grid rounded-xl border transition-[border-color,box-shadow,background-color] duration-200",
+                      open
+                        ? "border-[var(--accent)] bg-[var(--surface-strong)] shadow-[0_0_0_3px_rgba(196,83,43,0.1)]"
+                        : "border-[color:var(--line)] hover:border-[#cbbfae]",
+                    )}
+                  >
+                    {/* Строка фурнитуры: нажатие раскрывает поля. */}
+                    <button
+                      type="button"
+                      onClick={() => setSelected(open ? null : item.id)}
+                      aria-expanded={open}
+                      className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left"
                     >
                       <span
                         aria-hidden
-                        className="size-2 rounded-full"
+                        className="mt-1.5 size-2.5 shrink-0 rounded-full transition-colors"
                         style={{
-                          background: active
+                          background: open
                             ? "var(--accent)"
                             : colorOf.get(item.id),
                         }}
                       />
-                      {itemLabel(item)}
-                      <span className="text-[var(--muted)]">
-                        {byItem.get(item.id)?.length ?? 0}
-                      </span>
-                      {warn ? (
-                        <span
-                          className="text-[#b45309]"
-                          title="Проверьте эту фурнитуру"
-                        >
-                          ⚠
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
-            {holes.length > 0 ? (
-              <p className="text-center text-[11.5px] leading-4 text-[var(--muted)]">
-                {hasEditable
-                  ? "Нажмите на отверстие — увидите размеры. Потяните — сдвинется."
-                  : "Нажмите на отверстие — увидите его размеры."}
-              </p>
-            ) : null}
-            <div className="flex min-h-[30px] [scrollbar-width:none] items-center gap-1 overflow-x-auto text-[12px]">
-              <span className="shrink-0 pr-1 text-[var(--muted)]">
-                Сторона:
-              </span>
-              {SIDES.map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  onClick={() => setSide(item)}
-                  className={cn(
-                    "shrink-0 rounded-full border px-2.5 py-1 whitespace-nowrap",
-                    item === side
-                      ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
-                      : "border-[color:var(--line)] hover:border-[var(--foreground)]",
-                  )}
-                >
-                  {edgeName(item, role, SIDE_LABELS).replace(" край", "")}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={() => setPickerOpen(true)}
-              className="flex h-10 items-center justify-center gap-1.5 rounded-full border border-dashed border-[var(--accent)] text-[14px] font-semibold text-[var(--accent)] lg:hidden"
-            >
-              <Plus className="size-4" />
-              Добавить фурнитуру
-            </button>
-            <HardwarePicker
-              className="hidden lg:grid"
-              role={role}
-              side={side}
-              sideName={edgeName(side, role, SIDE_LABELS).replace(" край", "")}
-              thickness={thickness}
-              length={length}
-              width={width}
-              onPick={add}
-            />
-          </div>
-
-          <div className="grid min-w-0 content-start gap-2 p-3 sm:p-4 lg:overflow-y-auto">
-            {notice ? (
-              <p
-                role="status"
-                className="rounded-lg bg-[var(--surface)] px-3 py-2 text-[13px] text-[var(--foreground)]"
-              >
-                {notice}
-              </p>
-            ) : null}
-
-            {copyOpen ? (
-              <div className="grid gap-2 rounded-xl border border-[var(--accent)] p-3">
-                <p className="text-sm font-semibold">
-                  Скопировать присадку на детали
-                </p>
-                <p className="text-[12px] leading-5 text-[var(--muted)]">
-                  Фурнитура на выбранных деталях заменится этой. Детали того же
-                  размера отмечены сразу.
-                </p>
-                <div className="grid max-h-60 gap-1 overflow-y-auto">
-                  {copyTargets.map((target) => (
-                    <label
-                      key={target.id}
-                      className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] hover:bg-[var(--surface)]"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={copyIds.has(target.id)}
-                        onChange={() => toggleCopyId(target.id)}
-                      />
-                      <span className="min-w-0 flex-1 truncate">
-                        {target.title || "Деталь"}{" "}
-                        <span className="text-[var(--muted)]">
-                          {target.size}
-                          {target.holes > 0
-                            ? ` · уже ${target.holes} отв.`
-                            : ""}
-                        </span>
-                      </span>
-                      {target.sameSize ? (
-                        <span className="shrink-0 text-[11px] text-[var(--accent)]">
-                          тот же размер
-                        </span>
-                      ) : null}
-                    </label>
-                  ))}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={applyCopy}
-                    disabled={copyIds.size === 0}
-                    className="inline-flex h-9 items-center rounded-full bg-[var(--accent)] px-4 text-[13px] font-semibold text-[var(--accent-ink)] disabled:opacity-40"
-                  >
-                    Скопировать ({copyIds.size})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCopyOpen(false)}
-                    className="inline-flex h-9 items-center rounded-full border border-[color:var(--line)] px-4 text-[13px]"
-                  >
-                    Отмена
-                  </button>
-                </div>
-              </div>
-            ) : null}
-
-            {guideOpen ? (
-              <DrillingGuide
-                withRole={Boolean(onRoleChange)}
-                movable={hasEditable || value.length === 0}
-                steps={[
-                  Boolean(role) || value.length > 0,
-                  value.length > 0,
-                  touched,
-                ]}
-                onHide={() => toggleGuide(false)}
-              />
-            ) : null}
-            {onRoleChange ? (
-              <div className="grid gap-2 rounded-xl bg-[var(--surface)] p-3">
-                <p className="text-[13px] font-semibold text-[var(--foreground)]">
-                  Что это за деталь?
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {PART_ROLES.map((item) => (
-                    <button
-                      key={item}
-                      type="button"
-                      onClick={() => chooseRole(item)}
-                      aria-pressed={role === item}
-                      className={cn(
-                        "rounded-full border px-3 py-1.5 text-[13px] leading-none whitespace-nowrap transition",
-                        role === item
-                          ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)]"
-                          : "border-[color:var(--line)] bg-[var(--surface-strong)] hover:border-[var(--foreground)]",
-                      )}
-                    >
-                      {role === item ? "✓ " : ""}
-                      {PART_ROLE_LABELS[item]}
-                    </button>
-                  ))}
-                </div>
-                <p
-                  className={cn(
-                    "text-[12px] leading-5",
-                    role ? "text-[#1f5a37]" : "text-[var(--muted)]",
-                  )}
-                >
-                  {role
-                    ? PART_ROLE_HINTS[role]
-                    : "Выберите — и мы поставим обычную присадку для такой детали. Отступы, диаметры и глубину потом можно поменять."}
-                  {beforeTemplate ? (
-                    <>
-                      {" "}
-                      <button
-                        type="button"
-                        onClick={undoTemplate}
-                        className="font-semibold text-[var(--accent)] underline underline-offset-2"
-                      >
-                        Вернуть как было
-                      </button>
-                    </>
-                  ) : null}
-                </p>
-              </div>
-            ) : null}
-            {value.length === 0 && !onRoleChange ? (
-              <p className="rounded-xl bg-[var(--surface)] p-3 text-[13px] leading-5 text-[var(--muted)]">
-                Нажмите на край детали на чертеже (или выберите сторону) и
-                добавьте фурнитуру кнопками «+». Отступы, диаметры и глубину
-                можно поменять — у каждого цеха свои.
-              </p>
-            ) : null}
-            {value.map((item) => {
-              const definition = HARDWARE[item.kind];
-              const count = byItem.get(item.id)?.length ?? 0;
-              const open = expanded.has(item.id);
-              if (item.kind === "bazis") {
-                return (
-                  <BazisHolesCard
-                    key={item.id}
-                    holes={byItem.get(item.id) ?? []}
-                    selected={selected === item.id}
-                    onSelect={() => setSelected(item.id)}
-                    onRemove={() =>
-                      change(value.filter((other) => other.id !== item.id))
-                    }
-                  />
-                );
-              }
-              return (
-                <div
-                  key={item.id}
-                  id={`drill-card-${item.id}`}
-                  onFocus={() => setSelected(item.id)}
-                  onMouseEnter={() => setSelected(item.id)}
-                  onClick={() => setSelected(item.id)}
-                  className={cn(
-                    "drill-rise grid gap-2 rounded-xl border px-3 py-2 transition-[border-color,box-shadow] duration-200 lg:scroll-mt-3",
-                    selected === item.id
-                      ? "border-[var(--accent)] shadow-[0_0_0_3px_rgba(196,83,43,0.1)]"
-                      : "border-[color:var(--line)]",
-                  )}
-                >
-                  <div className="flex items-center gap-2">
-                    <span
-                      aria-hidden
-                      className="size-2.5 shrink-0 rounded-full transition-colors"
-                      style={{
-                        background:
-                          selected === item.id
-                            ? "var(--accent)"
-                            : colorOf.get(item.id),
-                      }}
-                    />
-                    <p className="min-w-0 flex-1 truncate text-[13px] font-semibold">
-                      {itemLabel(item)}
-                      <span className="ml-1.5 font-normal text-[var(--muted)]">
-                        {count} отв.
-                      </span>
-                    </p>
-                    <select
-                      aria-label="Сторона"
-                      className={cn(inputClass, "h-8 w-auto text-[12px]")}
-                      value={item.side}
-                      onChange={(event) =>
-                        update(item.id, {
-                          side: event.target.value as PartSide,
-                        })
-                      }
-                    >
-                      {SIDES.map((option) => (
-                        <option key={option} value={option}>
-                          {edgeName(option, role, SIDE_LABELS)}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        change(value.filter((other) => other.id !== item.id))
-                      }
-                      aria-label="Убрать фурнитуру"
-                      className="flex size-8 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--accent)]"
-                    >
-                      <Trash2 className="size-4" />
-                    </button>
-                  </div>
-                  <p className="-mt-1 text-[12px] leading-5 text-[var(--muted)]">
-                    {describeItem(item, role)}
-                  </p>
-                  {(warnings.get(item.id) ?? []).map((text) => (
-                    <p
-                      key={text}
-                      role="alert"
-                      className="drill-rise flex gap-1.5 rounded-lg bg-[#fef3c7] px-2.5 py-1.5 text-[12px] leading-5 text-[#7c3a06]"
-                    >
-                      <span aria-hidden>⚠</span>
-                      {text}
-                    </p>
-                  ))}
-                  <div className="grid grid-cols-4 items-end gap-1.5">
-                    {definition.fields.map((field) => (
-                      <NumberField
-                        key={field}
-                        label={fieldLabel(field, item)}
-                        title={FIELD_LABELS[field]}
-                        value={item[field]}
-                        step={field === "indent" ? 0.5 : 1}
-                        onFocus={() => {
-                          setSelected(item.id);
-                          setFocusField(field);
-                          editing.current = { pushed: false };
-                        }}
-                        onBlur={() => {
-                          setFocusField(null);
-                          editing.current = null;
-                        }}
-                        help={{
-                          open: help?.id === item.id && help.field === field,
-                          onToggle: () =>
-                            setHelp((current) =>
-                              current?.id === item.id && current.field === field
-                                ? null
-                                : { id: item.id, field },
-                            ),
-                        }}
-                        onChange={(next) => update(item.id, { [field]: next })}
-                      />
-                    ))}
-                  </div>
-                  {help?.id === item.id ? (
-                    <FieldHelp
-                      key={help.field}
-                      field={help.field}
-                      item={item}
-                      sideName={edgeName(item.side, role, SIDE_LABELS).replace(
-                        " край",
-                        "",
-                      )}
-                    />
-                  ) : null}
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px]">
-                    <button
-                      type="button"
-                      onClick={() => toggleExpanded(item.id)}
-                      aria-expanded={open}
-                      className="text-[var(--muted)] underline underline-offset-2 hover:text-[var(--foreground)]"
-                    >
-                      {open
-                        ? "Скрыть диаметр и глубину"
-                        : `${item.holes.map((hole, index) => `Ø${String(hole.diameter).replace(".", ",")} ${depthText(item, index, hole.depth)}`).join(" и ")} · изменить`}
-                    </button>
-                    <label className="flex items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={item.mirror}
-                        onChange={(event) =>
-                          update(item.id, { mirror: event.target.checked })
-                        }
-                      />
-                      И у противоположного края («
-                      {edgeName(
-                        OPPOSITE_SIDE[item.side],
-                        role,
-                        SIDE_LABELS,
-                      ).replace(" край", "")}
-                      »)
-                    </label>
-                    {item.kind === "hole" ? (
-                      <label className="flex items-center gap-1.5">
-                        <input
-                          type="checkbox"
-                          checked={item.edge}
-                          onChange={(event) =>
-                            update(item.id, { edge: event.target.checked })
-                          }
-                        />
-                        В торец
-                      </label>
-                    ) : null}
-                  </div>
-                  {open
-                    ? item.holes.map((hole, index) => (
-                        <div
-                          key={index}
-                          className="grid grid-cols-[minmax(0,1fr)_72px_72px] items-end gap-1.5"
-                        >
-                          <span className="pb-2 text-[12px] leading-tight font-medium">
-                            {definition.holeLabels[index]}
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[14px] font-semibold text-[var(--foreground)]">
+                          {itemLabel(item)}
+                          <span className="ml-1.5 font-normal text-[var(--muted)]">
+                            {count} отв.
                           </span>
-                          <NumberField
-                            label="Ø, мм"
-                            value={hole.diameter}
-                            onChange={(next) =>
-                              update(item.id, {
-                                holes: item.holes.map((spec, specIndex) =>
-                                  specIndex === index
-                                    ? { ...spec, diameter: next }
-                                    : spec,
-                                ),
-                              })
-                            }
-                          />
-                          <NumberField
-                            label={
-                              isEdgeHole(item, index)
-                                ? "Глубина, мм"
-                                : "Глубина, 0 — насквозь"
-                            }
-                            value={hole.depth}
-                            onChange={(next) =>
-                              update(item.id, {
-                                holes: item.holes.map((spec, specIndex) =>
-                                  specIndex === index
-                                    ? { ...spec, depth: next }
-                                    : spec,
-                                ),
-                              })
-                            }
-                          />
-                        </div>
-                      ))
-                    : null}
-                </div>
-              );
-            })}
-
-            <details
-              open={hasMilling(milling)}
-              className="rounded-xl border border-[color:var(--line)] px-3 py-2"
-            >
-              <summary className="cursor-pointer text-[13px] font-semibold">
-                Фрезеровка: скругления, скосы, пазы
-              </summary>
-              <div className="mt-3 grid gap-3">
-                <div className="grid gap-2">
-                  {grooves.map((groove, index) => {
-                    const change = (patch: Partial<PartGroove>) =>
-                      setGrooves(
-                        grooves.map((item, itemIndex) =>
-                          itemIndex === index ? { ...item, ...patch } : item,
-                        ),
-                      );
-                    return (
-                      <div
-                        key={index}
-                        className="grid gap-2 rounded-lg bg-[var(--surface)] p-2"
+                          {itemWarnings.length > 0 ? (
+                            <span className="ml-1.5 text-[#b45309]">⚠</span>
+                          ) : null}
+                        </span>
+                        <span className="block text-[12px] leading-5 text-[var(--muted)]">
+                          {describeItem(item, role)}
+                        </span>
+                      </span>
+                      <ChevronDown
+                        aria-hidden
+                        className={cn(
+                          "mt-1 size-4 shrink-0 text-[var(--muted)] transition-transform duration-300",
+                          open && "rotate-180",
+                        )}
+                      />
+                    </button>
+                    {itemWarnings.map((text) => (
+                      <p
+                        key={text}
+                        role="alert"
+                        className="mx-3 mb-2 flex gap-1.5 rounded-lg bg-[#fef3c7] px-2.5 py-1.5 text-[12px] leading-5 text-[#7c3a06]"
                       >
-                        <div className="flex items-center justify-between gap-2 text-[12px] font-semibold">
-                          Паз {index + 1}: вдоль края
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setGrooves(
-                                grooves.filter(
-                                  (_, itemIndex) => itemIndex !== index,
-                                ),
-                              )
-                            }
-                            className="text-[12px] font-normal text-[var(--muted)] underline underline-offset-2"
-                          >
-                            Убрать
-                          </button>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                          <label className="grid gap-1 text-[11px] text-[var(--muted)]">
-                            Край
+                        <span aria-hidden>⚠</span>
+                        {text}
+                      </p>
+                    ))}
+                    {/* Поля — только у раскрытой: плавно, без прыжков. */}
+                    <div
+                      className={cn(
+                        "grid transition-[grid-template-rows] duration-300 ease-out",
+                        open ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+                      )}
+                    >
+                      <div className="min-h-0 overflow-hidden" inert={!open}>
+                        <div className="grid gap-2 border-t border-[color:var(--line)] px-3 pt-2.5 pb-3">
+                          <div className="flex items-center gap-2 text-[12px]">
+                            <span className="text-[var(--muted)]">Край:</span>
                             <select
-                              className={inputClass}
-                              value={groove.side}
+                              aria-label="Край"
+                              className={cn(
+                                inputClass,
+                                "h-8 w-auto text-[12px]",
+                              )}
+                              value={item.side}
                               onChange={(event) =>
-                                change({
+                                update(item.id, {
                                   side: event.target.value as PartSide,
                                 })
                               }
                             >
-                              {SIDES.map((item) => (
-                                <option key={item} value={item}>
-                                  {SIDE_LABELS[item]}
+                              {SIDES.map((option) => (
+                                <option key={option} value={option}>
+                                  {edgeName(option, role, SIDE_LABELS)}
                                 </option>
                               ))}
                             </select>
-                          </label>
-                          <NumberField
-                            label="От края, мм"
-                            value={groove.indent}
-                            onChange={(indent) => change({ indent })}
-                          />
-                          <NumberField
-                            label="Ширина, мм"
-                            value={groove.width}
-                            onChange={(next) => change({ width: next })}
-                          />
-                          <NumberField
-                            label="Глубина, мм"
-                            value={groove.depth}
-                            onChange={(depth) => change({ depth })}
-                          />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                change(
+                                  value.filter((other) => other.id !== item.id),
+                                )
+                              }
+                              className="ml-auto inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--accent)]"
+                            >
+                              <Trash2 className="size-4" />
+                              Убрать
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-4 items-end gap-1.5">
+                            {definition.fields.map((field) => (
+                              <NumberField
+                                key={field}
+                                label={fieldLabel(field, item)}
+                                title={FIELD_LABELS[field]}
+                                value={item[field]}
+                                step={field === "indent" ? 0.5 : 1}
+                                onFocus={() => {
+                                  setSelected(item.id);
+                                  setFocusField(field);
+                                  editing.current = { pushed: false };
+                                }}
+                                onBlur={() => {
+                                  setFocusField(null);
+                                  editing.current = null;
+                                }}
+                                help={{
+                                  open:
+                                    help?.id === item.id &&
+                                    help.field === field,
+                                  onToggle: () =>
+                                    setHelp((current) =>
+                                      current?.id === item.id &&
+                                      current.field === field
+                                        ? null
+                                        : { id: item.id, field },
+                                    ),
+                                }}
+                                onChange={(next) =>
+                                  update(item.id, { [field]: next })
+                                }
+                              />
+                            ))}
+                          </div>
+                          {help?.id === item.id ? (
+                            <FieldHelp
+                              key={help.field}
+                              field={help.field}
+                              item={item}
+                              sideName={edgeName(
+                                item.side,
+                                role,
+                                SIDE_LABELS,
+                              ).replace(" край", "")}
+                            />
+                          ) : null}
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px]">
+                            <button
+                              type="button"
+                              onClick={() => toggleExpanded(item.id)}
+                              aria-expanded={depthOpen}
+                              className="text-[var(--muted)] underline underline-offset-2 hover:text-[var(--foreground)]"
+                            >
+                              {depthOpen
+                                ? "Скрыть диаметр и глубину"
+                                : `${item.holes.map((hole, index) => `Ø${String(hole.diameter).replace(".", ",")} ${depthText(item, index, hole.depth)}`).join(" и ")} · изменить`}
+                            </button>
+                            <label className="flex items-center gap-1.5">
+                              <input
+                                type="checkbox"
+                                checked={item.mirror}
+                                onChange={(event) =>
+                                  update(item.id, {
+                                    mirror: event.target.checked,
+                                  })
+                                }
+                              />
+                              И у противоположного края («
+                              {edgeName(
+                                OPPOSITE_SIDE[item.side],
+                                role,
+                                SIDE_LABELS,
+                              ).replace(" край", "")}
+                              »)
+                            </label>
+                            {item.kind === "hole" ? (
+                              <label className="flex items-center gap-1.5">
+                                <input
+                                  type="checkbox"
+                                  checked={item.edge}
+                                  onChange={(event) =>
+                                    update(item.id, {
+                                      edge: event.target.checked,
+                                    })
+                                  }
+                                />
+                                В торец
+                              </label>
+                            ) : null}
+                          </div>
+                          {depthOpen
+                            ? item.holes.map((hole, index) => (
+                                <div
+                                  key={index}
+                                  className="grid grid-cols-[minmax(0,1fr)_72px_72px] items-end gap-1.5"
+                                >
+                                  <span className="pb-2 text-[12px] leading-tight font-medium">
+                                    {definition.holeLabels[index]}
+                                  </span>
+                                  <NumberField
+                                    label="Ø, мм"
+                                    value={hole.diameter}
+                                    onChange={(next) =>
+                                      update(item.id, {
+                                        holes: item.holes.map(
+                                          (spec, specIndex) =>
+                                            specIndex === index
+                                              ? { ...spec, diameter: next }
+                                              : spec,
+                                        ),
+                                      })
+                                    }
+                                  />
+                                  <NumberField
+                                    label={
+                                      isEdgeHole(item, index)
+                                        ? "Глубина, мм"
+                                        : "Глубина, 0 — насквозь"
+                                    }
+                                    value={hole.depth}
+                                    onChange={(next) =>
+                                      update(item.id, {
+                                        holes: item.holes.map(
+                                          (spec, specIndex) =>
+                                            specIndex === index
+                                              ? { ...spec, depth: next }
+                                              : spec,
+                                        ),
+                                      })
+                                    }
+                                  />
+                                </div>
+                              ))
+                            : null}
                         </div>
                       </div>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setGrooves([
-                        ...grooves,
-                        { side, indent: 20, ...LED_GROOVE },
-                      ])
-                    }
-                    className="justify-self-start rounded-full border border-[color:var(--line)] px-3 py-1.5 text-[13px] font-medium"
-                  >
-                    + Паз под LED-профиль 10×10
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {CORNERS.map((corner) => (
-                    <NumberField
-                      key={corner}
-                      label={`${CORNER_LABELS[corner]} угол, радиус мм`}
-                      value={milling?.corners[corner] ?? 0}
-                      onChange={(next) => {
-                        const base = milling ?? emptyMilling();
-                        const updated = {
-                          ...base,
-                          corners: { ...base.corners, [corner]: next },
-                        };
-                        onMillingChange(
-                          hasMilling(updated) ? updated : undefined,
+                    </div>
+                  </div>
+                );
+              })}
+
+              <details
+                open={hasMilling(milling)}
+                className="rounded-xl border border-[color:var(--line)] px-3 py-2"
+              >
+                <summary className="cursor-pointer text-[13px] font-semibold">
+                  Фрезеровка: скругления, скосы, пазы
+                </summary>
+                <div className="mt-3 grid gap-3">
+                  <div className="grid gap-2">
+                    {grooves.map((groove, index) => {
+                      const change = (patch: Partial<PartGroove>) =>
+                        setGrooves(
+                          grooves.map((item, itemIndex) =>
+                            itemIndex === index ? { ...item, ...patch } : item,
+                          ),
                         );
-                      }}
-                    />
-                  ))}
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {SIDES.map((item) => (
-                    <label
-                      key={item}
-                      className="grid gap-1 text-[11px] text-[var(--muted)]"
+                      return (
+                        <div
+                          key={index}
+                          className="grid gap-2 rounded-lg bg-[var(--surface)] p-2"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[12px] font-semibold">
+                            Паз {index + 1}: вдоль края
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setGrooves(
+                                  grooves.filter(
+                                    (_, itemIndex) => itemIndex !== index,
+                                  ),
+                                )
+                              }
+                              className="text-[12px] font-normal text-[var(--muted)] underline underline-offset-2"
+                            >
+                              Убрать
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                            <label className="grid gap-1 text-[11px] text-[var(--muted)]">
+                              Край
+                              <select
+                                className={inputClass}
+                                value={groove.side}
+                                onChange={(event) =>
+                                  change({
+                                    side: event.target.value as PartSide,
+                                  })
+                                }
+                              >
+                                {SIDES.map((item) => (
+                                  <option key={item} value={item}>
+                                    {SIDE_LABELS[item]}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <NumberField
+                              label="От края, мм"
+                              value={groove.indent}
+                              onChange={(indent) => change({ indent })}
+                            />
+                            <NumberField
+                              label="Ширина, мм"
+                              value={groove.width}
+                              onChange={(next) => change({ width: next })}
+                            />
+                            <NumberField
+                              label="Глубина, мм"
+                              value={groove.depth}
+                              onChange={(depth) => change({ depth })}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setGrooves([
+                          ...grooves,
+                          { side, indent: 20, ...LED_GROOVE },
+                        ])
+                      }
+                      className="justify-self-start rounded-full border border-[color:var(--line)] px-3 py-1.5 text-[13px] font-medium"
                     >
-                      Скос: {SIDE_LABELS[item]}
-                      <select
-                        className={inputClass}
-                        value={milling?.bevels[item] ?? 0}
-                        onChange={(event) => {
+                      + Паз под LED-профиль 10×10
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {CORNERS.map((corner) => (
+                      <NumberField
+                        key={corner}
+                        label={`${CORNER_LABELS[corner]} угол, радиус мм`}
+                        value={milling?.corners[corner] ?? 0}
+                        onChange={(next) => {
                           const base = milling ?? emptyMilling();
                           const updated = {
                             ...base,
-                            bevels: {
-                              ...base.bevels,
-                              [item]: Number(event.target.value),
-                            },
+                            corners: { ...base.corners, [corner]: next },
                           };
                           onMillingChange(
                             hasMilling(updated) ? updated : undefined,
                           );
                         }}
+                      />
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {SIDES.map((item) => (
+                      <label
+                        key={item}
+                        className="grid gap-1 text-[11px] text-[var(--muted)]"
                       >
-                        {BEVEL_ANGLES.map((angle) => (
-                          <option key={angle} value={angle}>
-                            {angle === 0
-                              ? "без скоса"
-                              : `${String(angle).replace(".", ",")}°`}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ))}
+                        Скос: {SIDE_LABELS[item]}
+                        <select
+                          className={inputClass}
+                          value={milling?.bevels[item] ?? 0}
+                          onChange={(event) => {
+                            const base = milling ?? emptyMilling();
+                            const updated = {
+                              ...base,
+                              bevels: {
+                                ...base.bevels,
+                                [item]: Number(event.target.value),
+                              },
+                            };
+                            onMillingChange(
+                              hasMilling(updated) ? updated : undefined,
+                            );
+                          }}
+                        >
+                          {BEVEL_ANGLES.map((angle) => (
+                            <option key={angle} value={angle}>
+                              {angle === 0
+                                ? "без скоса"
+                                : `${String(angle).replace(".", ",")}°`}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ))}
+                  </div>
+                  <p className="text-[12px] leading-5 text-[var(--muted)]">
+                    Скругление и паз уходят в файл GibLab фрезеровкой, скос — в
+                    заявку и в название детали. Паз идёт по лицевой пласти на
+                    всю длину края.{" "}
+                    {millingCost > 0
+                      ? `На ${quantity} шт.: ${formatPrice(Math.round(millingCost))} по прайсу за метр (скругления ${formatSitePrice(prices.milling)} сом/м, скосы ${formatSitePrice(prices.bevel)} сом/м, пазы ${formatSitePrice(prices.groove)} сом/м).`
+                      : `Цена за метр: скругления ${formatSitePrice(prices.milling)} сом, скосы ${formatSitePrice(prices.bevel)} сом, пазы ${formatSitePrice(prices.groove)} сом.`}
+                  </p>
                 </div>
-                <p className="text-[12px] leading-5 text-[var(--muted)]">
-                  Скругление и паз уходят в файл GibLab фрезеровкой, скос — в
-                  заявку и в название детали. Паз идёт по лицевой пласти на всю
-                  длину края.{" "}
-                  {millingCost > 0
-                    ? `На ${quantity} шт.: ${formatPrice(Math.round(millingCost))} по прайсу за метр (скругления ${formatSitePrice(prices.milling)} сом/м, скосы ${formatSitePrice(prices.bevel)} сом/м, пазы ${formatSitePrice(prices.groove)} сом/м).`
-                    : `Цена за метр: скругления ${formatSitePrice(prices.milling)} сом, скосы ${formatSitePrice(prices.bevel)} сом, пазы ${formatSitePrice(prices.groove)} сом.`}
-                </p>
-              </div>
-            </details>
+              </details>
+            </div>
           </div>
-        </div>
+        )}
 
         {pickerOpen ? (
-          <div className="absolute inset-x-0 top-0 bottom-0 z-30 flex flex-col bg-[var(--surface-strong)] lg:hidden">
+          <div className="drill-rise absolute inset-x-0 top-0 bottom-0 z-30 flex flex-col bg-[var(--surface-strong)]">
             <div className="flex items-center gap-2 border-b border-[color:var(--line)] px-3 py-2">
               <p className="min-w-0 flex-1 text-[15px] font-semibold">
                 Добавить фурнитуру
@@ -1594,36 +1826,54 @@ export function DrillingEditor({
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              <div className="mb-2 flex flex-wrap items-center gap-1 text-[12px]">
-                <span className="pr-1 text-[var(--muted)]">Край:</span>
-                {SIDES.map((item) => (
-                  <button
-                    key={item}
-                    type="button"
-                    onClick={() => setSide(item)}
-                    className={cn(
-                      "rounded-full border px-2.5 py-1 whitespace-nowrap",
-                      item === side
-                        ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
-                        : "border-[color:var(--line)]",
-                    )}
-                  >
-                    {edgeName(item, role, SIDE_LABELS).replace(" край", "")}
-                  </button>
-                ))}
+              <div className="mx-auto grid w-full max-w-3xl gap-3">
+                <div className="flex items-center gap-3 rounded-xl bg-[var(--surface)] p-2.5">
+                  <EdgePicker
+                    length={length}
+                    width={width}
+                    side={side}
+                    onSide={setSide}
+                    role={role}
+                  />
+                  <div className="grid min-w-0 gap-1.5">
+                    <p className="text-[13px] leading-5 text-[var(--foreground)]">
+                      <span className="font-semibold">1. Край детали.</span>{" "}
+                      Нажмите на нужный край на картинке.
+                    </p>
+                    <div className="flex flex-wrap gap-1 text-[12px]">
+                      {SIDES.map((item) => (
+                        <button
+                          key={item}
+                          type="button"
+                          onClick={() => setSide(item)}
+                          className={cn(
+                            "rounded-full border px-2.5 py-1 whitespace-nowrap transition-colors",
+                            item === side
+                              ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                              : "border-[color:var(--line)] bg-[var(--surface-strong)]",
+                          )}
+                        >
+                          {edgeName(item, role, SIDE_LABELS).replace(
+                            " край",
+                            "",
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <p className="text-[13px] font-semibold text-[var(--foreground)]">
+                  2. Что поставить
+                </p>
+                <HardwarePicker
+                  role={role}
+                  side={side}
+                  thickness={thickness}
+                  length={length}
+                  width={width}
+                  onPick={add}
+                />
               </div>
-              <HardwarePicker
-                role={role}
-                side={side}
-                sideName={edgeName(side, role, SIDE_LABELS).replace(
-                  " край",
-                  "",
-                )}
-                thickness={thickness}
-                length={length}
-                width={width}
-                onPick={add}
-              />
             </div>
           </div>
         ) : null}

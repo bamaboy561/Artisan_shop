@@ -731,7 +731,13 @@ export function PartDrawing({
     const h = smallFont * 1.35 * lines.length + px(10);
     // Плашка со стороны середины детали, чтобы не закрывать размеры у
     // края: отверстие в верхней половине — плашка под ним, и наоборот.
-    let x = hx - w / 2;
+    // По горизонтали тоже к середине: размерные цепочки стоят снаружи у края.
+    let x =
+      hx < length * 0.25
+        ? hx + px(10)
+        : hx > length * 0.75
+          ? hx - w - px(10)
+          : hx - w / 2;
     let y = hy < width / 2 ? hy + px(14) : hy - h - px(14);
     y = Math.min(width + pad - h, Math.max(-pad, y));
     x = Math.min(length + pad - w - px(2), Math.max(-pad + px(2), x));
@@ -1003,7 +1009,7 @@ export function PartDrawing({
         }),
       )}
 
-      {dragHint && !dragging && selected && selected.item.kind !== "bazis"
+      {dragHint && !dragging && !hover && selected && selected.item.kind !== "bazis"
         ? (() => {
             const hole = selected.holes[0];
             if (!hole) return null;

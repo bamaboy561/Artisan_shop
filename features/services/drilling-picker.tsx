@@ -251,7 +251,6 @@ function roleVariant(role: PartRole | undefined): Variant | null {
 export function HardwarePicker({
   role,
   side,
-  sideName,
   thickness,
   length,
   width,
@@ -260,8 +259,6 @@ export function HardwarePicker({
 }: {
   role?: PartRole;
   side: PartSide;
-  /** «перед», «к дну» или «левый край». */
-  sideName: string;
   thickness: number;
   /** Размеры детали, мм: «Длина» по x, «Ширина» по y. */
   length: number;
@@ -276,11 +273,6 @@ export function HardwarePicker({
 
   return (
     <div className={cn("grid content-start gap-1.5", className)}>
-      <p className="text-[12px] text-[var(--muted)]">
-        Добавить на край{" "}
-        <span className="font-semibold text-[var(--accent)]">«{sideName}»</span>
-        . Край меняется нажатием на чертёж.
-      </p>
       {GROUPS.map((group) => (
         <div key={group.title} className="grid gap-1.5">
           <p className="mt-1 text-[10.5px] font-bold tracking-[0.06em] text-[var(--muted)] uppercase">
