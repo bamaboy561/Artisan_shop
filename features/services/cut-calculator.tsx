@@ -4524,6 +4524,16 @@ export function CutCalculator({
                 onRoleChange={(partRole) =>
                   updateRow(drillingRow.id, { partRole })
                 }
+                onImport={() => {
+                  setDrillingRowId(null);
+                  window.setTimeout(
+                    () =>
+                      document
+                        .getElementById("cut-import")
+                        ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+                    120,
+                  );
+                }}
                 onClose={() => setDrillingRowId(null)}
               />
             ) : null}

@@ -56,6 +56,7 @@ import {
   isDrillingError,
   type DrillingWarning,
 } from "./drilling-insights";
+import { DrillingStart, type StartResult } from "./drilling-start";
 import {
   cloneItems,
   holeTable,
@@ -1002,64 +1003,53 @@ const ROLE_TILE_HINTS: Record<PartRole, string> = {
 
 // Первый экран окна: один вопрос крупными плитками. После выбора отверстия
 // уже стоят, остаётся проверить.
-function RoleScreen({
+// «У меня есть размеры»: типовая деталь одним нажатием.
+function RoleTiles({
   current,
   hasHoles,
   onPick,
-  onSkip,
 }: {
   current: PartRole | undefined;
   hasHoles: boolean;
   onPick: (role: PartRole) => void;
-  onSkip: () => void;
 }) {
   return (
-    <div className="drill-rise min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6">
-      <div className="mx-auto grid max-w-3xl gap-4">
-        <div className="grid gap-1 text-center">
-          <p className="text-[19px] font-semibold text-[var(--foreground)] sm:text-[22px]">
-            Что это за деталь?
-          </p>
-          <p className="text-[13px] leading-5 text-[var(--muted)]">
-            Поставим обычные отверстия сами. Потом любое можно поправить.
-            {hasHoles ? " Отверстия, что уже есть, заменятся." : ""}
-          </p>
-        </div>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
-          {PART_ROLES.map((item) => (
-            <button
-              key={item}
-              type="button"
-              onClick={() => onPick(item)}
-              aria-pressed={current === item}
-              className={cn(
-                "group grid justify-items-center gap-1 rounded-2xl border bg-[var(--surface-strong)] px-2 pt-3 pb-3 text-center transition duration-200 hover:-translate-y-0.5 hover:border-[var(--accent)] hover:shadow-[0_8px_24px_-12px_rgba(196,83,43,0.45)] active:translate-y-0",
-                current === item
-                  ? "border-[var(--accent)] shadow-[0_0_0_3px_rgba(196,83,43,0.12)]"
-                  : "border-[color:var(--line)]",
-              )}
-            >
-              <RolePicture role={item} />
-              <span className="text-[15px] font-semibold text-[var(--foreground)]">
-                {PART_ROLE_LABELS[item]}
-              </span>
-              <span className="text-[12px] leading-4 text-[var(--muted)]">
-                {ROLE_TILE_HINTS[item]}
-              </span>
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          onClick={onSkip}
-          className="justify-self-center text-[13px] text-[var(--muted)] underline underline-offset-2 hover:text-[var(--foreground)]"
-        >
-          {current
-            ? "Оставить как есть"
-            : "Пропустить — поставлю отверстия сам"}
-        </button>
+    <>
+      <div className="grid gap-1 text-center">
+        <p className="text-[19px] font-semibold text-[var(--foreground)] sm:text-[22px]">
+          Что это за деталь?
+        </p>
+        <p className="text-[13px] leading-5 text-[var(--muted)]">
+          Поставим типовую присадку, дальше правьте цифры, таблицу координат или
+          свои шаблоны.
+          {hasHoles ? " Отверстия, что уже есть, заменятся." : ""}
+        </p>
       </div>
-    </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
+        {PART_ROLES.map((item) => (
+          <button
+            key={item}
+            type="button"
+            onClick={() => onPick(item)}
+            aria-pressed={current === item}
+            className={cn(
+              "group grid justify-items-center gap-1 rounded-2xl border bg-[var(--surface-strong)] px-2 pt-3 pb-3 text-center transition duration-200 hover:-translate-y-0.5 hover:border-[var(--accent)] hover:shadow-[0_8px_24px_-12px_rgba(196,83,43,0.45)] active:translate-y-0",
+              current === item
+                ? "border-[var(--accent)] shadow-[0_0_0_3px_rgba(196,83,43,0.12)]"
+                : "border-[color:var(--line)]",
+            )}
+          >
+            <RolePicture role={item} />
+            <span className="text-[15px] font-semibold text-[var(--foreground)]">
+              {PART_ROLE_LABELS[item]}
+            </span>
+            <span className="text-[12px] leading-4 text-[var(--muted)]">
+              {ROLE_TILE_HINTS[item]}
+            </span>
+          </button>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -1338,6 +1328,7 @@ export function DrillingEditor({
   grain,
   role,
   onRoleChange,
+  onImport,
 }: {
   title: string;
   length: number;
@@ -1364,6 +1355,8 @@ export function DrillingEditor({
   /** Что это за деталь: от этого типовая присадка и названия краёв. */
   role?: PartRole;
   onRoleChange?: (role: PartRole | undefined) => void;
+  /** «Есть файл проекта»: закрыть окно и открыть загрузку файла. */
+  onImport?: () => void;
 }) {
   const prices = useSiteCuttingPrices();
   const [side, setSide] = useState<PartSide>("left");
@@ -1709,6 +1702,19 @@ export function DrillingEditor({
     );
     setRoleScreen(false);
   };
+  // Ответ с первого экрана: фурнитура под задачу или типовая деталь.
+  const applyStart = (result: StartResult) => {
+    if (result.items.length === 0 && result.role) {
+      chooseRole(result.role);
+      return;
+    }
+    setBeforeTemplate(value.length > 0 ? { items: value, role } : null);
+    change(result.items);
+    if (result.role && result.role !== role) onRoleChange?.(result.role);
+    setSelected(result.select ? (result.items[0]?.id ?? null) : null);
+    setNotice(result.notice || null);
+    setRoleScreen(false);
+  };
   const undoTemplate = () => {
     if (!beforeTemplate) return;
     change(beforeTemplate.items);
@@ -1818,11 +1824,22 @@ export function DrillingEditor({
         </div>
 
         {roleScreen && onRoleChange ? (
-          <RoleScreen
-            current={role}
+          <DrillingStart
+            length={length}
+            width={width}
+            thickness={thickness}
+            role={role}
             hasHoles={value.length > 0}
-            onPick={chooseRole}
+            onResult={applyStart}
             onSkip={() => setRoleScreen(false)}
+            onImport={onImport}
+            roleTiles={
+              <RoleTiles
+                current={role}
+                hasHoles={value.length > 0}
+                onPick={chooseRole}
+              />
+            }
           />
         ) : (
           <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:overflow-hidden">
