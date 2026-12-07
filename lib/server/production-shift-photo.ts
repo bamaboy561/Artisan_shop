@@ -2,12 +2,17 @@ import "server-only";
 
 import sharp from "sharp";
 
+import {
+  isFileStorageConfigured,
+  putStoredFile,
+} from "@/lib/server/file-storage";
+
 const maxBytes = 15 * 1024 * 1024;
 
-// Фото станка при сдаче смены: уменьшаем до 1600 px и кладём в Vercel Blob.
+// Фото станка при сдаче смены: уменьшаем до 1600 px и кладём в хранилище файлов.
 // Без хранилища фото просто не сохраняется — сдача смены не ломается.
 export async function uploadShiftPhoto(file: File, userId: string) {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) return null;
+  if (!isFileStorageConfigured()) return null;
   if (!file.type.startsWith("image/") || file.size > maxBytes) return null;
   const input = Buffer.from(await file.arrayBuffer());
   const output = await sharp(input)
@@ -20,12 +25,10 @@ export async function uploadShiftPhoto(file: File, userId: string) {
     })
     .jpeg({ quality: 78 })
     .toBuffer();
-  const { put } = await import("@vercel/blob");
   const safeUser = userId.replace(/[^\w-]/g, "").slice(0, 40) || "user";
-  const blob = await put(`shifts/${safeUser}/${Date.now()}.jpg`, output, {
-    access: "public",
+  const stored = await putStoredFile(`shifts/${safeUser}/${Date.now()}.jpg`, output, {
     addRandomSuffix: true,
     contentType: "image/jpeg",
   });
-  return blob.url;
+  return stored.url;
 }

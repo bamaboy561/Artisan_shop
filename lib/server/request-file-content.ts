@@ -3,11 +3,16 @@ import "server-only";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
+import {
+  resolveLocalStoragePath,
+  storagePathFromLocalUrl,
+} from "@/lib/server/file-storage";
+
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const uploadsRoot = path.join(process.cwd(), "public", "uploads", "requests");
 
 // Содержимое файла заявки. Читаем только из своего хранилища: локальная
-// папка загрузок или Vercel Blob. Любой другой адрес не открываем.
+// папка загрузок, папка хранилища файлов (/files/...) или Vercel Blob. Любой другой адрес не открываем.
 export async function readRequestFileBytes(fileUrl: string) {
   if (fileUrl.startsWith("/uploads/requests/")) {
     const target = path.join(process.cwd(), "public", fileUrl);
@@ -15,6 +20,24 @@ export async function readRequestFileBytes(fileUrl: string) {
     if (
       !path.resolve(target).startsWith(path.resolve(uploadsRoot) + path.sep)
     ) {
+      return null;
+    }
+
+    try {
+      const bytes = await readFile(target);
+
+      return bytes.length <= MAX_FILE_BYTES ? bytes : null;
+    } catch {
+      return null;
+    }
+  }
+
+  const storagePath = storagePathFromLocalUrl(fileUrl);
+
+  if (storagePath !== null) {
+    const target = storagePath ? resolveLocalStoragePath(storagePath) : null;
+
+    if (!target) {
       return null;
     }
 

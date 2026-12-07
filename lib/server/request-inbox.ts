@@ -28,6 +28,10 @@ import {
   saveCuttingPriceSnapshot,
 } from "@/lib/server/cutting-pricing";
 import { bazisExtrasFromUploads } from "@/lib/server/cutting-bazis-extras";
+import {
+  isFileStorageConfigured,
+  putStoredFile,
+} from "@/lib/server/file-storage";
 
 type DemoRequestRecord = Omit<
   AdminRequestItem,
@@ -205,8 +209,9 @@ export async function persistRequestFiles(
   }
 
   // На Vercel файловая система только для чтения, поэтому файлы заявок
-  // кладём в Vercel Blob, если он подключён, а локально пишем в public.
-  const useBlobStorage = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+  // кладём в хранилище файлов (своя папка на сервере или Vercel Blob), если
+  // оно подключено, а при локальной разработке пишем в public.
+  const useBlobStorage = isFileStorageConfigured();
   const directory = useBlobStorage
     ? null
     : await ensureRequestUploadsDirectory(requestId, options.directorySlug);
@@ -225,13 +230,11 @@ export async function persistRequestFiles(
       const bytes = Buffer.from(await file.arrayBuffer());
       await writeFile(path.join(directory, storedFileName), bytes);
     } else {
-      const { put } = await import("@vercel/blob");
-      const blob = await put(`requests/${relativePath}`, file, {
-        access: "public",
+      const stored = await putStoredFile(`requests/${relativePath}`, file, {
         addRandomSuffix: true,
         contentType: file.type || undefined,
       });
-      fileUrl = blob.url;
+      fileUrl = stored.url;
     }
 
     savedFiles.push({

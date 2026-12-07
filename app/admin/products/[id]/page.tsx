@@ -1,4 +1,8 @@
 import { ConfirmDeleteButton } from "@/components/admin/confirm-delete-button";
+import {
+  isFileStorageConfigured,
+  isLocalFileStorage,
+} from "@/lib/server/file-storage";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -309,7 +313,8 @@ export default async function EditProductPage({
           calculatorMaterials={options.calculatorMaterials}
           calculatorSheetFormats={options.calculatorSheetFormats}
           bundleProductOptions={options.bundleProductOptions}
-          canUploadImages={Boolean(process.env.BLOB_READ_WRITE_TOKEN)}
+          canUploadImages={isFileStorageConfigured()}
+            uploadToServer={isLocalFileStorage()}
           defaults={defaults}
         />
       </section>

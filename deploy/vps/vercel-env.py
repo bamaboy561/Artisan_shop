@@ -182,6 +182,9 @@ def main():
     # Код проверяет VERCEL_ENV === "production" (например, секрет вебхука Telegram).
     values["VERCEL_ENV"] = "production"
     values["ARTISAN_DEMO_MODE"] = "false"
+    # Новые файлы (фото, файлы заявок, проекты Базиса) сайт кладёт в папку на
+    # сервере и отдаёт по /files/... — Vercel Blob для них больше не нужен.
+    values["FILE_STORAGE_DIR"] = "/srv/artisan/shared/files"
 
     if args.phase == "test":
         # Проверочный запуск на копии базы с настоящими клиентами: ничего не
