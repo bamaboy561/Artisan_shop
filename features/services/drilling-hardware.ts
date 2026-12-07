@@ -8,6 +8,9 @@
 
 import type { DrillCounts, HardwareWorkHoles } from "@/lib/drilling-price";
 
+import { connectorModel } from "./connector-models";
+import { hingeModel } from "./hinge-models";
+
 export type PartSide = "top" | "right" | "bottom" | "left";
 
 export type HardwareKind =
@@ -19,6 +22,7 @@ export type HardwareKind =
   | "hinge"
   | "hingePlate"
   | "handle"
+  | "slide"
   | "hole"
   | "bazis";
 
@@ -45,6 +49,17 @@ export type HardwareItem = {
   holes: HoleSpec[];
   // Только для «bazis»: отверстия из проекта Базиса на своих местах.
   points?: PartHole[];
+  // Сверлить с обратной пласти (B). Вид на чертеже всё равно на A.
+  back?: boolean;
+  // Только у планки петли: id петли на двери, за которой планка идёт —
+  // меняют петли, калькулятор двигает и планки.
+  linkedFrom?: string;
+  // Только у петли, когда боковины нет в заказе: уже есть, сверлят сами
+  // или добавят позже — чтобы неполный заказ был виден, а не забыт.
+  partner?: "made" | "self" | "later";
+  // Модель из каталога: у петли (hinge-models.ts) к чашке добавляются
+  // отверстия под крепёж, у эксцентрика (connector-models.ts) — его размеры.
+  model?: string;
 };
 
 export type PartHole =
@@ -56,6 +71,9 @@ export type PartHole =
       depth: number;
       // Сверлится с обратной стороны детали (вид всё равно на лицевую).
       back?: boolean;
+      // Корпус стяжки без канала (Hettich VB 35): чуть выходит в торец,
+      // чтобы вошла головка дюбеля, — так и задумано.
+      opensEdge?: boolean;
     }
   | {
       kind: "edge";
@@ -161,7 +179,7 @@ export const HARDWARE: Record<HardwareKind, HardwareDefinition> = {
   hinge: {
     label: "Петля",
     hint: "Чашка петли Ø35 у края фасада. Ответную планку на боковину — пунктом «Планка петли».",
-    holeLabels: ["Чашка"],
+    holeLabels: ["Чашка", "Под крепёж (если выбрана модель)"],
     defaults: {
       count: 2,
       offset: 100,
@@ -169,7 +187,11 @@ export const HARDWARE: Record<HardwareKind, HardwareDefinition> = {
       spacing: 0,
       mirror: false,
       edge: false,
-      holes: [{ diameter: 35, depth: 13 }],
+      // Второе — кернения под саморезы петли: только если выбрана модель.
+      holes: [
+        { diameter: 35, depth: 13 },
+        { diameter: 3, depth: 5 },
+      ],
     },
     fields: ["count", "offset", "indent"],
   },
@@ -205,6 +227,24 @@ export const HARDWARE: Record<HardwareKind, HardwareDefinition> = {
       holes: [{ diameter: 5, depth: 0 }],
     },
     fields: ["offset", "indent", "spacing"],
+  },
+  // Направляющие ящика на боковине: на высоте ящика (места вдоль
+  // переднего края), кернения под саморезы — первое на 37 мм от переднего
+  // края, дальше по системе 32 в пределах длины направляющей.
+  slide: {
+    label: "Направляющие ящика (на боковину)",
+    hint: "Кернения Ø3 под саморезы направляющей: первое 37 мм от переднего края, дальше по системе 32 до конца направляющей.",
+    holeLabels: ["Кернение"],
+    defaults: {
+      count: 1,
+      offset: 0,
+      indent: 37,
+      spacing: 450,
+      mirror: false,
+      edge: false,
+      holes: [{ diameter: 3, depth: 5 }],
+    },
+    fields: ["count", "offset", "indent", "spacing"],
   },
   hole: {
     label: "Отверстие",
@@ -337,6 +377,10 @@ function holesForSide(
       diameter: spec.diameter,
       // Глубина 0 или больше толщины — сквозное.
       depth: spec.depth > 0 ? Math.min(spec.depth, thickness) : thickness,
+      ...(item.back ? { back: true } : {}),
+      ...(item.kind === "minifix" && item.holes.length === 1
+        ? { opensEdge: true }
+        : {}),
     });
   };
   const edge = (position: number, spec: HoleSpec) => {
@@ -368,6 +412,23 @@ function holesForSide(
         if (item.edge) edge(position, first);
         else face(position, first);
         break;
+      case "slide":
+        for (const depth of slideHoleDepths(item)) {
+          face(position, first, depth);
+        }
+        break;
+      case "hinge": {
+        face(position, first);
+        // Крепёж петли — по схеме модели: два отверстия вдоль края, чуть
+        // дальше от края, чем чашка.
+        const model = hingeModel(item.model);
+        if (model && second && second.diameter > 0) {
+          const { spacing, offset } = model.pattern;
+          face(position - spacing / 2, second, item.indent + offset);
+          face(position + spacing / 2, second, item.indent + offset);
+        }
+        break;
+      }
       default:
         face(position, first);
     }
@@ -376,10 +437,24 @@ function holesForSide(
   return holes;
 }
 
+/**
+ * Где по глубине кернения направляющей: первое на «от края» (37), дальше
+ * по сетке 32 мм — середина и последнее, что помещается в длину NL
+ * (до конца направляющей не меньше 13 мм).
+ */
+export function slideHoleDepths(item: HardwareItem) {
+  const first = item.indent;
+  const steps = Math.floor((item.spacing - first - 13) / 32);
+  if (!(steps > 0)) return [first];
+  const middle = Math.round(steps / 2);
+  return [...new Set([0, middle, steps])].map((step) => first + step * 32);
+}
+
 function isInside(hole: PartHole, length: number, width: number) {
   if (!(hole.diameter > 0 && hole.depth > 0)) return false;
   if (hole.kind === "face") {
-    const radius = hole.diameter / 2;
+    // Корпус VB 35 выходит в торец до 1 мм — это нормально.
+    const radius = hole.diameter / 2 - (hole.opensEdge ? 1 : 0);
     return (
       hole.x - radius >= -0.01 &&
       hole.y - radius >= -0.01 &&
@@ -389,6 +464,27 @@ function isInside(hole: PartHole, length: number, width: number) {
   }
   const available = sideLength(hole.side, length, width);
   return hole.position > 0 && hole.position < available;
+}
+
+// Отверстия фурнитуры, которые не помещаются на детали. Их не сверлят,
+// но чертёж показывает их красным, чтобы было видно, что пошло не так.
+export function outsideHoles(
+  item: HardwareItem,
+  length: number,
+  width: number,
+  thickness: number,
+): PartHole[] {
+  if (item.kind === "bazis" || !(length > 0 && width > 0)) return [];
+  const safeThickness = thickness > 0 ? thickness : 16;
+  const sides = item.mirror ? [item.side, OPPOSITE[item.side]] : [item.side];
+  return sides
+    .flatMap((side) => holesForSide(item, side, length, width, safeThickness))
+    .filter(
+      (hole) =>
+        hole.diameter > 0 &&
+        hole.depth > 0 &&
+        !isInside(hole, length, width),
+    );
 }
 
 // Все отверстия детали из её фурнитуры. Отверстия, которые выходят за
@@ -515,6 +611,21 @@ export function sanitizeHardware(value: unknown): HardwareItem[] | undefined {
         edge: item.edge === true,
         holes,
         ...(kind === "bazis" ? { points: sanitizePoints(item.points) } : {}),
+        ...(item.back === true && kind !== "bazis" ? { back: true } : {}),
+        ...(kind === "hinge" &&
+        (item.partner === "made" ||
+          item.partner === "self" ||
+          item.partner === "later")
+          ? { partner: item.partner }
+          : {}),
+        ...(kind === "hingePlate" && typeof item.linkedFrom === "string"
+          ? { linkedFrom: item.linkedFrom }
+          : {}),
+        ...(typeof item.model === "string" &&
+        ((kind === "hinge" && hingeModel(item.model)) ||
+          (kind === "minifix" && connectorModel(item.model)))
+          ? { model: item.model }
+          : {}),
       },
     ];
   });
@@ -629,11 +740,15 @@ export function hardwareWorkHoles(
           ? "confirmatHoles"
           : item.kind === "dowelEdge"
             ? "dowelHoles"
-            : item.kind === "hingePlate"
+            : item.kind === "hingePlate" ||
+                item.kind === "hinge" ||
+                item.kind === "slide"
               ? "markHoles"
               : null;
     if (!key) continue;
     for (const hole of hardwareHoles([item], length, width, thickness)) {
+      // У петли кернением считаются только отверстия под крепёж.
+      if (item.kind === "hinge" && hole.diameter > 5) continue;
       // У минификса своя цена только у корпуса в пласти.
       if (item.kind === "minifix" && hole.kind !== "face") continue;
       const diameter = Math.round(hole.diameter * 10) / 10;
@@ -644,4 +759,35 @@ export function hardwareWorkHoles(
     }
   }
   return [...counts.values()];
+}
+
+/** Планка на боковину под петли двери: то же число и те же места. */
+export function plateForHinge(hinge: HardwareItem): HardwareItem {
+  return {
+    ...createHardware("hingePlate", "top"),
+    count: hinge.count,
+    offset: hinge.offset,
+    linkedFrom: hinge.id,
+  };
+}
+
+/**
+ * Петли на детали поменялись — планки на других деталях, связанные с
+ * ними, встают так же. Вернёт те же объекты, если менять нечего.
+ */
+export function syncLinkedPlates(
+  items: HardwareItem[] | undefined,
+  hinges: HardwareItem[],
+): HardwareItem[] | undefined {
+  if (!items?.length) return items;
+  let changed = false;
+  const next = items.map((item) => {
+    if (item.kind !== "hingePlate" || !item.linkedFrom) return item;
+    const hinge = hinges.find((entry) => entry.id === item.linkedFrom);
+    if (!hinge) return item;
+    if (item.count === hinge.count && item.offset === hinge.offset) return item;
+    changed = true;
+    return { ...item, count: hinge.count, offset: hinge.offset };
+  });
+  return changed ? next : items;
 }

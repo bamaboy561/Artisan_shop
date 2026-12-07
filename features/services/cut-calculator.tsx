@@ -52,6 +52,14 @@ import {
 import { optimizeCutting } from "@/features/services/cut-optimizer";
 import type { DetailGroup } from "@/features/services/cut-list-import";
 import { DrillingEditor } from "@/features/services/drilling-editor";
+import { copyOnto } from "@/features/services/drilling-pro";
+import { OrderReview } from "@/features/services/order-review";
+import { drillingWarnings, isDrillingError } from "@/features/services/drilling-insights";
+import { connectorModel } from "@/features/services/connector-models";
+import {
+  hingeModel,
+  hingeModelLabel,
+} from "@/features/services/hinge-models";
 import {
   PART_ROLE_LABELS,
   isPartRole,
@@ -66,6 +74,8 @@ import {
   hardwareWorkHoles,
   holesToDrillCounts,
   mergeDrillCounts,
+  plateForHinge,
+  syncLinkedPlates,
   rotateHoles,
   sanitizeHardware,
   type HardwareItem,
@@ -137,6 +147,49 @@ type DetailRow = {
   // с шага «Материал».
   presetId?: string;
 };
+
+// Состояние присадки строк: ошибка в фурнитуре (с текстами для заявки)
+// или «не нужна» — полка без отверстий.
+function drillingStateOf(details: DetailRow[], materialThickness: number) {
+  const status: Record<string, "error" | "none"> = {};
+  const problemsById: Record<string, string[]> = {};
+  for (const row of details) {
+    const length = parsePositive(row.width);
+    const width = parsePositive(row.height);
+    const items = row.hardware ?? [];
+    if (items.length === 0) {
+      if (row.partRole === "shelf" && !hasMilling(row.milling)) {
+        status[row.id] = "none";
+      }
+      continue;
+    }
+    if (!(length > 0 && width > 0)) continue;
+    const problems = drillingWarnings(
+      items,
+      (id) =>
+        hardwareHoles(
+          items.filter((item) => item.id === id),
+          length,
+          width,
+          materialThickness,
+        ),
+      length,
+      width,
+      (item) => HARDWARE[item.kind].label,
+      materialThickness,
+    ).filter(isDrillingError);
+    if (problems.length > 0) {
+      status[row.id] = "error";
+      problemsById[row.id] = problems.map((problem) => {
+        const item = items.find((entry) => entry.id === problem.itemId);
+        return item
+          ? `${HARDWARE[item.kind].label}: ${problem.text}`
+          : problem.text;
+      });
+    }
+  }
+  return { drillingStatus: status, drillingProblems: problemsById };
+}
 
 type CalculatedDetailRow = Omit<DetailRow, "width" | "height" | "quantity"> & {
   // Группа раскроя: основной материал или свой материал детали.
@@ -2654,6 +2707,15 @@ export function CutCalculator({
     });
   }, [calculation.rows, cutGroups, multiMaterial]);
 
+  // Состояние присадки строки: ошибка в фурнитуре или «не нужна» (полка
+  // без отверстий). Иначе кнопка показывает отверстия или «+ Присадка».
+  // Тексты ошибок идут в заявку, чтобы менеджер увидел их сразу.
+  const materialThickness = material.thicknessMm ?? 16;
+  const { drillingStatus, drillingProblems } = useMemo(
+    () => drillingStateOf(details, materialThickness),
+    [details, materialThickness],
+  );
+
   const exportableRows = useMemo(
     () =>
       calculation.rows.filter(
@@ -2795,11 +2857,11 @@ export function CutCalculator({
                 ]
                   .map(
                     (item) =>
-                      `${HARDWARE[item.kind].label} ×${item.kind === "handle" ? 1 : item.count} (${SIDE_LABELS[item.side]}${item.mirror ? " и напротив" : ""})`,
+                      `${HARDWARE[item.kind].label}${hingeModel(item.model) ? ` ${hingeModelLabel(hingeModel(item.model)!)}` : connectorModel(item.model) ? ` ${connectorModel(item.model)!.name}` : ""} ×${item.kind === "handle" ? 1 : item.count} (${SIDE_LABELS[item.side]}${item.mirror ? " и напротив" : ""}${item.back ? ", пласть B" : ""}${item.partner === "made" ? ", боковина уже есть" : item.partner === "self" ? ", планки клиент сверлит сам" : item.partner === "later" ? ", боковину добавит позже" : ""})`,
                   )
                   .concat(describeMilling(row.milling) || [])
                   .concat(describeChamfers(row.milling) || [])
-                  .join("; ")}`,
+                  .join("; ")}${drillingProblems[row.id]?.length ? `. ⚠ ОШИБКА В ПРИСАДКЕ: ${drillingProblems[row.id].join(" ")}` : ""}`,
             ),
         ),
       }),
@@ -2839,6 +2901,7 @@ export function CutCalculator({
       },
     };
   }, [
+    drillingProblems,
     activePreset,
     calculation,
     cutGroups,
@@ -2864,7 +2927,7 @@ export function CutCalculator({
   ]);
 
   const exportToGibLab = () => {
-    if (exportableRows.length === 0) {
+    if (exportableRows.length === 0 || drillingErrorCount > 0) {
       return;
     }
 
@@ -3333,6 +3396,36 @@ export function CutCalculator({
     }),
   );
 
+  // Счётчик присадки по проекту: сколько деталей настроено и где ошибки.
+  const sizedRows = details.filter(
+    (row) => parsePositive(row.width) > 0 && parsePositive(row.height) > 0,
+  );
+  const drillingDoneCount = sizedRows.filter(
+    (row) =>
+      (row.hardware?.length ?? 0) > 0 ||
+      hasMilling(row.milling) ||
+      drillingStatus[row.id] === "none",
+  ).length;
+  const drillingErrorRows = sizedRows.filter(
+    (row) => drillingStatus[row.id] === "error",
+  );
+  const drillingErrorCount = drillingErrorRows.length;
+  // Модели из каталога, у которых схема крепежа ещё не сверена.
+  const unverifiedModels = [
+    ...new Set(
+      sizedRows.flatMap((row) =>
+        (row.hardware ?? []).flatMap((item) => {
+          const hinge = item.kind === "hinge" ? hingeModel(item.model) : null;
+          if (hinge && !hinge.verified) return [`петель ${hinge.brand}`];
+          const connector =
+            item.kind === "minifix" ? connectorModel(item.model) : null;
+          if (connector && !connector.verified) return [connector.name];
+          return [];
+        }),
+      ),
+    ),
+  ];
+
   const duplicateRow = (id: string) => {
     setDetails((current) => {
       const targetIndex = current.findIndex((row) => row.id === id);
@@ -3527,7 +3620,54 @@ export function CutCalculator({
     );
   };
 
+  // «Очистить» можно отменить: держим, что было, до следующей правки.
+  const [clearedSnapshot, setClearedSnapshot] = useState<{
+    details: DetailRow[];
+    extraPresetIds: string[];
+    manualPresetId: typeof manualPresetId;
+    manualThicknessMm: string;
+    manualSheetWidthMm: string;
+    manualSheetHeightMm: string;
+    edgeThicknessMm: string;
+    edgeWidthMm: string;
+    comment: string;
+    attachments: File[];
+  } | null>(null);
+  const restoreCleared = () => {
+    if (!clearedSnapshot) return;
+    const snap = clearedSnapshot;
+    if (!lockedPreset) setManualPresetId(snap.manualPresetId);
+    setManualThicknessMm(snap.manualThicknessMm);
+    setManualSheetWidthMm(snap.manualSheetWidthMm);
+    setManualSheetHeightMm(snap.manualSheetHeightMm);
+    setEdgeThicknessMm(snap.edgeThicknessMm);
+    setEdgeWidthMm(snap.edgeWidthMm);
+    setRequestDraft((current) => ({ ...current, comment: snap.comment }));
+    setDetails(snap.details);
+    setExtraPresetIds(snap.extraPresetIds);
+    setAttachments(snap.attachments);
+    setClearedSnapshot(null);
+  };
   const resetCalculator = () => {
+    const hasWork =
+      details.some((row) => row.width || row.height || row.title) ||
+      attachments.length > 0;
+    setClearedSnapshot(
+      hasWork
+        ? {
+            details,
+            extraPresetIds,
+            manualPresetId,
+            manualThicknessMm,
+            manualSheetWidthMm,
+            manualSheetHeightMm,
+            edgeThicknessMm,
+            edgeWidthMm,
+            comment: requestDraft.comment,
+            attachments,
+          }
+        : null,
+    );
     if (!lockedPreset) {
       setManualPresetId(defaultPresetId);
     }
@@ -4174,6 +4314,7 @@ export function CutCalculator({
               onFillGrid={fillGrid}
               onInsertDetails={insertDetails}
               drillingLabels={drillingLabels}
+              drillingStatus={drillingStatus}
               onDrilling={setDrillingRowId}
               materialOptions={materialOptions}
               materialValues={materialValues}
@@ -4181,6 +4322,78 @@ export function CutCalculator({
                 updateRow(id, { presetId: presetId || undefined })
               }
             />
+
+            {drillingDoneCount > 0 || drillingErrorCount > 0 ? (
+              <div
+                className={`mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-3 py-2 text-[13px] ${
+                  drillingErrorCount > 0
+                    ? "border-[#f3c7c1] bg-[#fef3f2] text-[#b42318]"
+                    : "border-[color:var(--line)] bg-[var(--surface)] text-[var(--muted)]"
+                }`}
+              >
+                <span>
+                  Присадка: настроено{" "}
+                  <b className="text-[var(--foreground)]">
+                    {drillingDoneCount} из {sizedRows.length}
+                  </b>{" "}
+                  {sizedRows.length === 1 ? "детали" : "деталей"}
+                  {drillingErrorCount > 0
+                    ? `, с ошибками — ${drillingErrorCount}`
+                    : ""}
+                  .
+                </span>
+                {drillingErrorRows.slice(0, 4).map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={() => setDrillingRowId(row.id)}
+                    className="font-semibold underline underline-offset-2"
+                  >
+                    Исправить: {row.title.trim() || `деталь ${details.indexOf(row) + 1}`}
+                  </button>
+                ))}
+                {drillingErrorCount > 0 ? (
+                  <span className="basis-full text-[12px]">
+                    Пока есть ошибки, файл для GibLab не скачивается. Заявку
+                    отправить можно — технолог проверит и позвонит.
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+
+            {clearedSnapshot ? (
+              <div
+                role="status"
+                className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[color:var(--line)] bg-[var(--surface)] px-3 py-2 text-[13px] text-[var(--foreground)]"
+              >
+                <span>
+                  Очистили {clearedSnapshot.details.length}{" "}
+                  {clearedSnapshot.details.length === 1
+                    ? "деталь"
+                    : clearedSnapshot.details.length < 5
+                      ? "детали"
+                      : "деталей"}{" "}
+                  и настройки.
+                </span>
+                <span className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={restoreCleared}
+                    className="font-semibold text-[var(--accent)] underline underline-offset-2"
+                  >
+                    Вернуть всё
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setClearedSnapshot(null)}
+                    aria-label="Скрыть"
+                    className="text-[var(--muted)] hover:text-[var(--foreground)]"
+                  >
+                    ×
+                  </button>
+                </span>
+              </div>
+            ) : null}
 
             {removedRow ? (
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[color:var(--line)] bg-[var(--surface)] px-3 py-2 text-[13px] text-[var(--foreground)]">
@@ -4230,12 +4443,28 @@ export function CutCalculator({
                         setDrillingRowId(drillableRows[drillingIndex + 1].id)
                     : undefined
                 }
+                parts={drillableRows.map((row) => ({
+                  id: row.id,
+                  title: row.title,
+                  size: `${row.width}×${row.height}`,
+                  state:
+                    drillingStatus[row.id] === "error"
+                      ? "error"
+                      : drillingStatus[row.id] === "none"
+                        ? "none"
+                        : (row.hardware?.length ?? 0) > 0 ||
+                            hasMilling(row.milling)
+                          ? "ok"
+                          : "empty",
+                }))}
+                onOpenPart={setDrillingRowId}
                 copyTargets={drillableRows
                   .filter((row) => row.id !== drillingRow.id)
                   .map((row) => ({
                     id: row.id,
                     title: row.title,
                     size: `${row.width} × ${row.height}`,
+                    role: row.partRole,
                     // Только точное совпадение: у повёрнутой детали те же
                     // стороны оказались бы на других краях.
                     sameSize:
@@ -4250,23 +4479,23 @@ export function CutCalculator({
                       ).reduce((sum, count) => sum + count, 0),
                     ),
                   }))}
-                onCopyTo={(ids) => {
+                onCopyTo={(ids, options) => {
                   const source = drillingRow.hardware ?? [];
                   setDetails((current) =>
                     current.map((row) =>
                       ids.includes(row.id)
                         ? {
                             ...row,
-                            partRole: drillingRow.partRole,
-                            hardware: source.length
-                              ? source.map((item) => ({
-                                  ...item,
-                                  id: `hw-${Math.random().toString(36).slice(2, 9)}`,
-                                  holes: item.holes.map((hole) => ({
-                                    ...hole,
-                                  })),
-                                }))
-                              : undefined,
+                            partRole:
+                              options.mode === "add" && row.partRole
+                                ? row.partRole
+                                : drillingRow.partRole,
+                            hardware: copyOnto(
+                              row.hardware,
+                              source,
+                              options,
+                              parsePositive(row.height),
+                            ),
                           }
                         : row,
                     ),
@@ -4276,13 +4505,49 @@ export function CutCalculator({
                 length={parsePositive(drillingRow.width)}
                 width={parsePositive(drillingRow.height)}
                 thickness={material.thicknessMm ?? 16}
+                edgedSides={drillingRow.edgedSides}
+                edgeThickness={edgeThicknessValue}
+                grain={drillingRow.orientationMode === "fixed"}
                 quantity={parsePositive(drillingRow.quantity) || 1}
                 value={drillingRow.hardware ?? []}
-                onChange={(hardware) =>
-                  updateRow(drillingRow.id, {
-                    hardware: hardware.length ? hardware : undefined,
-                  })
-                }
+                onChange={(hardware) => {
+                  const hinges = hardware.filter(
+                    (item) => item.kind === "hinge",
+                  );
+                  setDetails((current) =>
+                    current.map((row) =>
+                      row.id === drillingRow.id
+                        ? {
+                            ...row,
+                            hardware: hardware.length ? hardware : undefined,
+                          }
+                        : hinges.length
+                          ? {
+                              ...row,
+                              hardware: syncLinkedPlates(row.hardware, hinges),
+                            }
+                          : row,
+                    ),
+                  );
+                }}
+                onLinkPlates={(ids, hinge) => {
+                  setDetails((current) =>
+                    current.map((row) =>
+                      ids.includes(row.id)
+                        ? {
+                            ...row,
+                            partRole: row.partRole ?? "side",
+                            hardware: [
+                              ...(row.hardware ?? []).filter(
+                                (item) => item.linkedFrom !== hinge.id,
+                              ),
+                              plateForHinge(hinge),
+                            ],
+                          }
+                        : row,
+                    ),
+                  );
+                }}
                 milling={drillingRow.milling}
                 onMillingChange={(milling) =>
                   updateRow(drillingRow.id, { milling })
@@ -4291,6 +4556,16 @@ export function CutCalculator({
                 onRoleChange={(partRole) =>
                   updateRow(drillingRow.id, { partRole })
                 }
+                onImport={() => {
+                  setDrillingRowId(null);
+                  window.setTimeout(
+                    () =>
+                      document
+                        .getElementById("cut-import")
+                        ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+                    120,
+                  );
+                }}
                 onClose={() => setDrillingRowId(null)}
               />
             ) : null}
@@ -4316,12 +4591,16 @@ export function CutCalculator({
                   type="button"
                   onClick={exportToGibLab}
                   disabled={
-                    exportableRows.length === 0 || lockedRowIds.size > 0
+                    exportableRows.length === 0 ||
+                    lockedRowIds.size > 0 ||
+                    drillingErrorCount > 0
                   }
                   title={
                     lockedRowIds.size > 0
                       ? "Файл с мебелью из конструктора получит менеджер вместе с заявкой"
-                      : undefined
+                      : drillingErrorCount > 0
+                        ? "Сначала исправьте ошибки в присадке"
+                        : undefined
                   }
                   className="inline-flex items-center gap-1.5 border-b border-[color:var(--line-strong)] pb-0.5 font-medium text-[var(--foreground)] transition-colors hover:border-[color:var(--foreground)] disabled:border-transparent disabled:text-[var(--muted)]"
                 >
@@ -4356,6 +4635,38 @@ export function CutCalculator({
           </div>
 
           <div className={step === 4 ? "" : "hidden"}>
+            {sizedRows.length > 0 ? (
+              <OrderReview
+                rows={sizedRows.map((row) => ({
+                  id: row.id,
+                  title: row.title.trim() || "Деталь",
+                  length: parsePositive(row.width),
+                  width: parsePositive(row.height),
+                  quantity: parsePositive(row.quantity) || 1,
+                  role: row.partRole,
+                  hardware: row.hardware ?? [],
+                  milling:
+                    [describeMilling(row.milling), describeChamfers(row.milling)]
+                      .filter(Boolean)
+                      .join("; ") || undefined,
+                  status: drillingStatus[row.id],
+                  problems: drillingProblems[row.id],
+                }))}
+                material={[
+                  ...new Set(
+                    requestPayload.material
+                      .replace(/^Материал:\s*/, "")
+                      .split(" · "),
+                  ),
+                ].join(" · ")}
+                edge={edgeOptionLabel}
+                thickness={materialThickness}
+                onOpenDrilling={(id) => {
+                  goToStep(2);
+                  setDrillingRowId(id);
+                }}
+              />
+            ) : null}
             <div
               id="cut-request-form"
               className="mt-4 rounded-[20px] border border-[color:var(--line)] bg-[var(--surface)] p-3 sm:p-4"
@@ -5194,6 +5505,29 @@ export function CutCalculator({
                 </p>
               </div>
             ) : null}
+            {drillingErrorCount > 0 || unverifiedModels.length > 0 ? (
+              <div className="grid gap-1 rounded-lg bg-[var(--surface)] px-2.5 py-2 text-xs leading-5">
+                {drillingErrorCount > 0 ? (
+                  <p className="text-[#b42318]">
+                    <b>Не рассчитано:</b> присадка на {drillingErrorCount}{" "}
+                    {drillingErrorCount === 1 ? "детали" : "деталях"} с
+                    ошибками — итог неполный.
+                  </p>
+                ) : null}
+                {unverifiedModels.length > 0 ? (
+                  <p className="text-[#7c3a06]">
+                    <b>Предварительно:</b> крепёж {unverifiedModels.join(", ")}{" "}
+                    — схему сверит технолог.
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+            {estimate.drilling.holes > 0 ? (
+              <p className="text-xs leading-5 text-[var(--muted)]">
+                В цене — только сверление. Петли, эксцентрики и ручки в
+                присадку не входят, их можно купить у нас в магазине.
+              </p>
+            ) : null}
             {estimate.setupFee > 0 ? (
               <div className="flex items-center justify-between gap-3 text-sm text-[var(--muted)]">
                 <span>Подготовка</span>
@@ -5201,7 +5535,14 @@ export function CutCalculator({
               </div>
             ) : null}
             <div className="flex items-center justify-between gap-3 border-t border-[color:var(--line-strong)]/10 pt-3 text-[15px] font-semibold text-[var(--foreground)]">
-              <span>Итого ориентир</span>
+              <span>
+                Итого ориентир
+                {drillingErrorCount > 0 ? (
+                  <span className="ml-1 text-xs font-normal text-[#b42318]">
+                    (неполный)
+                  </span>
+                ) : null}
+              </span>
               <span>{formatPrice(Math.round(estimate.totalEstimate))}</span>
             </div>
           </div>

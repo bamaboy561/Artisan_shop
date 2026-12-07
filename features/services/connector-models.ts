@@ -1,0 +1,148 @@
+// Стяжки из каталога artisan.shop.kg (7.12.2026): корпус в пласть полки,
+// канал под шток в её торец, ответное отверстие — в боковину.
+//
+// verified: true — числа из схемы крепежа самого цеха в Базисе
+// («Фурнитура/Italiana Ferramenta/Менсолодержатели/Схема крепежа
+// Менсолодержатели.config», март 2026): «Эксцентрк Supra в комплекте»,
+// «Эксцентрики Hettich» (Rastex 15 + Twister, Rastex + Rapid S, Rapid S
+// 18 мм, VB 35). TARGET J10 — из технического справочника Italiana
+// Ferramenta; глубину поперечного отверстия подтверждает технолог.
+
+import type { HoleSpec } from "./drilling-hardware";
+
+export type ConnectorModel = {
+  id: string;
+  brand: string;
+  name: string;
+  /** Корпус в пласть и (если есть) канал под шток в торец. */
+  holes: HoleSpec[];
+  /** От края до центра корпуса, мм. */
+  indent: number;
+  /** Ответное отверстие в боковине (под шток или дюбель). */
+  partner: HoleSpec;
+  /** Для какой толщины плиты. */
+  thickness: [number, number];
+  verified: boolean;
+};
+
+export const CONNECTOR_MODELS: ConnectorModel[] = [
+  {
+    id: "cam15-34",
+    brand: "Эксцентрик",
+    name: "Эксцентрик Ø15 + шток (комплект серии 153, CAM5000)",
+    holes: [
+      { diameter: 15, depth: 13 },
+      { diameter: 8, depth: 34 },
+    ],
+    indent: 34,
+    partner: { diameter: 5, depth: 12 },
+    thickness: [15, 18],
+    verified: true,
+  },
+  {
+    id: "rastex15",
+    brand: "Hettich",
+    name: "Hettich Rastex 15 + дюбель Twister",
+    holes: [
+      { diameter: 15, depth: 13 },
+      { diameter: 8, depth: 34 },
+    ],
+    indent: 34,
+    partner: { diameter: 5, depth: 12 },
+    thickness: [15, 16],
+    verified: true,
+  },
+  {
+    id: "rastex15-rapid",
+    brand: "Hettich",
+    name: "Hettich Rastex 15 + дюбель Rapid S",
+    holes: [
+      { diameter: 15, depth: 13 },
+      { diameter: 8, depth: 32 },
+    ],
+    indent: 34,
+    partner: { diameter: 8, depth: 12 },
+    thickness: [15, 16],
+    verified: true,
+  },
+  {
+    id: "rastex-rapid-18",
+    brand: "Hettich",
+    name: "Hettich Rastex + Rapid S для плиты 18 мм",
+    holes: [
+      { diameter: 15, depth: 14 },
+      { diameter: 8, depth: 34 },
+    ],
+    indent: 34,
+    partner: { diameter: 8, depth: 12 },
+    thickness: [18, 19],
+    verified: true,
+  },
+  {
+    // Стяжка-полкодержатель: корпус Ø20 у самого края полки, без канала
+    // в торец, в боковину — дюбель Ø5 по сетке 37/32.
+    id: "vb35",
+    brand: "Hettich",
+    name: "Hettich VB 35 M/16 (стяжка-полкодержатель)",
+    holes: [{ diameter: 20, depth: 13 }],
+    indent: 9.5,
+    partner: { diameter: 5, depth: 12 },
+    thickness: [16, 16],
+    verified: true,
+  },
+  {
+    // Справочник Italiana Ferramenta: корпус Ø10 длиной 40 в торец,
+    // поперечное Ø10 в пласть на 20 мм от края, в ответную деталь Ø5
+    // на 9 или 12 мм.
+    id: "if-target-j10",
+    brand: "Italiana Ferramenta",
+    name: "Italiana Ferramenta TARGET J10",
+    holes: [
+      { diameter: 10, depth: 13 },
+      { diameter: 10, depth: 40 },
+    ],
+    indent: 20,
+    partner: { diameter: 5, depth: 12 },
+    thickness: [15, 25],
+    verified: false,
+  },
+];
+
+const BY_ID = new Map(CONNECTOR_MODELS.map((model) => [model.id, model]));
+
+export function connectorModel(id: string | undefined) {
+  return id ? BY_ID.get(id) : undefined;
+}
+
+// Полкодержатели: отверстия в боковину рядом с шагом 32 мм.
+export type ShelfPinModel = {
+  id: string;
+  name: string;
+  hole: HoleSpec;
+  indent: number;
+  spacing: number;
+  /** Что сверлят на самой полке, если нужно. */
+  shelfNote?: string;
+  source: string;
+};
+
+export const SHELF_PIN_MODELS: ShelfPinModel[] = [
+  {
+    id: "pin-5",
+    name: "Полкодержатель Ø5",
+    hole: { diameter: 5, depth: 12 },
+    indent: 37,
+    spacing: 32,
+    source: "схема крепежа цеха в Базисе",
+  },
+  {
+    id: "if-kintai",
+    name: "Italiana Ferramenta KINTAI (скрытый)",
+    hole: { diameter: 5, depth: 9 },
+    indent: 37,
+    spacing: 32,
+    shelfNote:
+      "На полке (от 16 мм): Ø15 × 15 снизу в пласть и Ø8 × 22 в торец, ось в 6 мм от низа полки.",
+    source: "справочник Italiana Ferramenta",
+  },
+];

@@ -16,6 +16,10 @@ import {
   type CuttingRequestSubmission,
 } from "@/lib/server/request-inbox";
 import { withBazisExtensions } from "@/lib/bazis-file";
+import {
+  checkGibLabProject,
+  type ProgramIssue,
+} from "@/lib/giblab-program-check";
 
 export type SubmitCuttingRequestInput = CuttingRequestSubmission;
 
@@ -61,7 +65,7 @@ export async function submitCuttingRequestAction(
 ): Promise<SubmitCuttingRequestResult> {
   const files = await withBazisExtensions(readAttachments(attachments));
   const subject = normalizeRequiredText(input.subject);
-  const message = normalizeRequiredText(input.message);
+  let message = normalizeRequiredText(input.message);
   const contactName = normalizeRequiredText(input.contactName);
   const contactPhone = normalizeRequiredText(input.contactPhone);
   const material = normalizeRequiredText(input.material);
@@ -82,6 +86,27 @@ export async function submitCuttingRequestAction(
       ok: false,
       message: "Заполните контактные данные и добавьте хотя бы одну деталь.",
     };
+  }
+
+  // Сервер ещё раз проверяет программы станка в файле GibLab: ошибка в
+  // присадке не должна дойти до цеха незамеченной.
+  if (message) {
+    const issues: ProgramIssue[] = [];
+    for (const file of files) {
+      if (!/\.(project|xml)$/i.test(file.name) || file.size > 5_000_000) {
+        continue;
+      }
+      const text = await file.text();
+      if (text.includes('typeId="XNC"')) {
+        issues.push(...checkGibLabProject(text));
+      }
+    }
+    if (issues.length > 0) {
+      message = `${message}\n\n⚠ Проверка программы станка: ${issues
+        .slice(0, 20)
+        .map((issue) => `${issue.part} — ${issue.text}`)
+        .join("; ")}${issues.length > 20 ? ` и ещё ${issues.length - 20}` : ""}. Нужна проверка технолога.`;
+    }
   }
 
   if (!(await takeRateLimit("cutting"))) {

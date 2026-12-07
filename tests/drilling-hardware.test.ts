@@ -8,6 +8,8 @@ import {
   holesToDrillCounts,
   rotateHoles,
   sanitizeHardware,
+  plateForHinge,
+  syncLinkedPlates,
 } from "../features/services/drilling-hardware";
 
 test("minifix on the left edge gives face cams and edge channels", () => {
@@ -85,7 +87,17 @@ test("draft data is checked before use", () => {
     { kind: "hinge", side: "left", count: "x" },
   ])!;
   assert.equal(item.count, 2);
-  assert.deepEqual(item.holes, [{ diameter: 35, depth: 13 }]);
+  // Второе — кернения под крепёж; без модели петли они не сверлятся.
+  assert.deepEqual(item.holes, [
+    { diameter: 35, depth: 13 },
+    { diameter: 3, depth: 5 },
+  ]);
+  assert.equal(item.model, undefined);
+  const [withModel] = sanitizeHardware([
+    { kind: "hinge", side: "left", model: "sensys-8645-overlay" },
+    { kind: "hinge", side: "left", model: "nope" },
+  ])!;
+  assert.equal(withModel.model, "sensys-8645-overlay");
   assert.equal(sanitizeHardware([{ kind: "evil", side: "left" }]), undefined);
 });
 
@@ -104,4 +116,19 @@ test("hinge plate gives two Ø3 marks 32 mm apart, 37 mm from the front edge", (
     ],
   );
   assert.deepEqual(holesToDrillCounts(holes), { "3": 4 });
+});
+
+test("hinge plates follow their hinges", () => {
+  const hinge = { ...createHardware("hinge", "bottom"), count: 3, offset: 90 };
+  const plate = plateForHinge(hinge);
+  assert.equal(plate.kind, "hingePlate");
+  assert.equal(plate.side, "top");
+  assert.equal(plate.count, 3);
+  assert.equal(plate.linkedFrom, hinge.id);
+  const items = [plate];
+  assert.equal(syncLinkedPlates(items, [hinge]), items);
+  const moved = syncLinkedPlates(items, [{ ...hinge, offset: 120, count: 2 }])!;
+  assert.equal(moved[0].offset, 120);
+  assert.equal(moved[0].count, 2);
+  assert.equal(sanitizeHardware(moved)![0].linkedFrom, hinge.id);
 });
