@@ -1086,6 +1086,8 @@ export function DrillingEditor({
   copyTargets = [],
   onCopyTo,
   onLinkPlates,
+  edgedSides,
+  grain,
   role,
   onRoleChange,
 }: {
@@ -1107,6 +1109,10 @@ export function DrillingEditor({
   onCopyTo?: (ids: string[]) => void;
   /** Поставить на эти детали планки под петлю — они пойдут за петлёй. */
   onLinkPlates?: (ids: string[], hinge: HardwareItem) => void;
+  /** Края с кромкой: на чертеже пунктиром снаружи. */
+  edgedSides?: PartSide[];
+  /** Текстура вдоль длины («Как введено»): стрелка на чертеже. */
+  grain?: boolean;
   /** Что это за деталь: от этого типовая присадка и названия краёв. */
   role?: PartRole;
   onRoleChange?: (role: PartRole | undefined) => void;
@@ -1501,8 +1507,8 @@ export function DrillingEditor({
               {title || "Деталь"}
             </p>
             <p className="truncate text-xs text-[var(--muted)]">
-              {length} × {width} × {thickness} мм · {quantity} шт. · вид на
-              лицевую сторону
+              {length} × {width} × {thickness} мм · {quantity} шт. · вид со
+              стороны A (лицевая)
             </p>
           </div>
           <button
@@ -1576,6 +1582,8 @@ export function DrillingEditor({
                   milling={milling}
                   role={role}
                   focusField={focusField}
+                  edgedSides={edgedSides}
+                  grain={grain}
                   className={cn(
                     "h-auto w-full touch-manipulation transition-[max-height] duration-300 ease-out select-none",
                     bigDrawing ? "max-h-[56dvh]" : "max-h-[34dvh]",
@@ -1598,6 +1606,18 @@ export function DrillingEditor({
                   )}
                 </button>
               </div>
+              {/* Условные знаки: как читать чертёж. */}
+              <p className="mt-1 flex flex-wrap justify-center gap-x-3 gap-y-0.5 text-[10.5px] leading-4 text-[var(--muted)]">
+                <span>○ глухое</span>
+                <span>● насквозь</span>
+                <span>◌ с обратной (B)</span>
+                <span>▭ в торец</span>
+                {edgedSides?.length ? <span>┅ кромка</span> : null}
+                <span>0 — начало координат</span>
+                <span className="basis-full text-center">
+                  Отступы — от края готовой детали с кромкой.
+                </span>
+              </p>
             </div>
 
             <div className="grid min-w-0 content-start gap-2 p-3 sm:p-4 lg:overflow-y-auto">
@@ -2006,6 +2026,25 @@ export function DrillingEditor({
                               ).replace(" край", "")}
                               »)
                             </label>
+                            {item.kind !== "confirmatEdge" &&
+                            item.kind !== "dowelEdge" &&
+                            !(item.kind === "hole" && item.edge) ? (
+                              <label
+                                className="flex items-center gap-1.5"
+                                title="Пласть B — обратная сторона детали. На чертеже такие отверстия пунктиром."
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={item.back === true}
+                                  onChange={(event) =>
+                                    update(item.id, {
+                                      back: event.target.checked || undefined,
+                                    })
+                                  }
+                                />
+                                С обратной стороны (пласть B)
+                              </label>
+                            ) : null}
                             {item.kind === "hole" ? (
                               <label className="flex items-center gap-1.5">
                                 <input

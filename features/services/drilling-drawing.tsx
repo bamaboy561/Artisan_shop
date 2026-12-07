@@ -184,6 +184,8 @@ export function PartDrawing({
   role,
   focusField,
   dragHint = false,
+  edgedSides = [],
+  grain = false,
   className,
 }: {
   length: number;
@@ -203,6 +205,10 @@ export function PartDrawing({
   focusField?: HardwareField | null;
   /** Первый раз: пульсирующее кольцо и «потяните» у выбранного отверстия. */
   dragHint?: boolean;
+  /** Края с кромкой. */
+  edgedSides?: PartSide[];
+  /** Текстура вдоль длины. */
+  grain?: boolean;
   className?: string;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
@@ -801,6 +807,77 @@ export function PartDrawing({
         stroke={LINE}
         strokeWidth={stroke}
       />
+      {/* Кромка: пунктир снаружи края. */}
+      {edgedSides.map((edgeSide) => {
+        const gap = px(3.5);
+        const [x1, y1, x2, y2] =
+          edgeSide === "top"
+            ? [0, -gap, length, -gap]
+            : edgeSide === "bottom"
+              ? [0, width + gap, length, width + gap]
+              : edgeSide === "left"
+                ? [-gap, 0, -gap, width]
+                : [length + gap, 0, length + gap, width];
+        return (
+          <line
+            key={`edge-${edgeSide}`}
+            x1={x1}
+            y1={y1}
+            x2={x2}
+            y2={y2}
+            stroke="#9a7b4f"
+            strokeWidth={px(2)}
+            strokeDasharray={`${px(4)} ${px(2.5)}`}
+            pointerEvents="none"
+          />
+        );
+      })}
+      {/* Начало координат: левый нижний угол, x вправо, y вверх. */}
+      <g pointerEvents="none" opacity={0.7}>
+        <circle cx={0} cy={width} r={px(3)} fill={INK} />
+        <text
+          x={px(6)}
+          y={width - px(6)}
+          fontSize={smallFont * 0.9}
+          fill={INK}
+        >
+          0
+        </text>
+      </g>
+      {grain ? (
+        <g pointerEvents="none" opacity={0.55}>
+          <line
+            x1={length * 0.1}
+            y1={width * 0.5}
+            x2={length * 0.3}
+            y2={width * 0.5}
+            stroke={INK}
+            strokeWidth={stroke}
+            markerEnd="url(#drill-grain-arrow)"
+          />
+          <text
+            x={length * 0.1}
+            y={width * 0.5 - px(5)}
+            fontSize={smallFont * 0.9}
+            fill={INK}
+          >
+            текстура
+          </text>
+          <defs>
+            <marker
+              id="drill-grain-arrow"
+              viewBox="0 0 10 10"
+              refX="9"
+              refY="5"
+              markerWidth="6"
+              markerHeight="6"
+              orient="auto"
+            >
+              <path d="M0 0L10 5L0 10z" fill={INK} />
+            </marker>
+          </defs>
+        </g>
+      ) : null}
       {(milling?.grooves ?? []).map((groove, index) => {
         const rect = grooveRect(groove, length, width);
         return (
@@ -936,9 +1013,13 @@ export function PartDrawing({
                     fill={
                       hole.back
                         ? "none"
-                        : isSelected
-                          ? "rgba(196,83,43,0.2)"
-                          : `${group.color}24`
+                        : hole.depth >= thickness - 0.05
+                          ? isSelected
+                            ? "rgba(196,83,43,0.75)"
+                            : `${group.color}b0`
+                          : isSelected
+                            ? "rgba(196,83,43,0.2)"
+                            : `${group.color}24`
                     }
                     stroke={color}
                     strokeWidth={isSelected ? stroke * 1.6 : stroke * 1.2}

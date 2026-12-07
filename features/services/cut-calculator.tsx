@@ -4401,6 +4401,8 @@ export function CutCalculator({
                 length={parsePositive(drillingRow.width)}
                 width={parsePositive(drillingRow.height)}
                 thickness={material.thicknessMm ?? 16}
+                edgedSides={drillingRow.edgedSides}
+                grain={drillingRow.orientationMode === "fixed"}
                 quantity={parsePositive(drillingRow.quantity) || 1}
                 value={drillingRow.hardware ?? []}
                 onChange={(hardware) => {

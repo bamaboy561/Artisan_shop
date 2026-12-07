@@ -49,6 +49,8 @@ export type HardwareItem = {
   holes: HoleSpec[];
   // Только для «bazis»: отверстия из проекта Базиса на своих местах.
   points?: PartHole[];
+  // Сверлить с обратной пласти (B). Вид на чертеже всё равно на A.
+  back?: boolean;
   // Только у планки петли: id петли на двери, за которой планка идёт —
   // меняют петли, калькулятор двигает и планки.
   linkedFrom?: string;
@@ -369,6 +371,7 @@ function holesForSide(
       diameter: spec.diameter,
       // Глубина 0 или больше толщины — сквозное.
       depth: spec.depth > 0 ? Math.min(spec.depth, thickness) : thickness,
+      ...(item.back ? { back: true } : {}),
     });
   };
   const edge = (position: number, spec: HoleSpec) => {
@@ -598,6 +601,7 @@ export function sanitizeHardware(value: unknown): HardwareItem[] | undefined {
         edge: item.edge === true,
         holes,
         ...(kind === "bazis" ? { points: sanitizePoints(item.points) } : {}),
+        ...(item.back === true && kind !== "bazis" ? { back: true } : {}),
         ...(kind === "hingePlate" && typeof item.linkedFrom === "string"
           ? { linkedFrom: item.linkedFrom }
           : {}),

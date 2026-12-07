@@ -200,7 +200,12 @@ export function drillingWarnings(
           field: "depth",
           text: `Глубина ${fmt(spec.depth)} мм больше толщины плиты ${fmt(thickness)} мм — отверстие выйдет насквозь. Нужно сквозное — поставьте глубину 0, иначе уменьшите.`,
         });
-      } else if (!edge && spec.depth > 0 && spec.depth > thickness - 2 && spec.depth < thickness) {
+      } else if (
+        !edge &&
+        spec.depth > 0 &&
+        spec.depth > thickness - 2 &&
+        spec.depth < thickness
+      ) {
         warnings.push({
           itemId: item.id,
           field: "depth",
@@ -243,9 +248,20 @@ export function drillingWarnings(
       const a = faces[i];
       const b = faces[j];
       if (a.item.id === b.item.id) continue;
-      if (Boolean(a.hole.back) !== Boolean(b.hole.back)) continue;
       const distance = Math.hypot(a.hole.x - b.hole.x, a.hole.y - b.hole.y);
       if (distance >= (a.hole.diameter + b.hole.diameter) / 2) continue;
+      // С разных пластей мешают только если вместе глубже плиты.
+      if (Boolean(a.hole.back) !== Boolean(b.hole.back)) {
+        if (a.hole.depth + b.hole.depth < thickness - 1) continue;
+        const key = [a.item.id, b.item.id, "depth"].sort().join("|");
+        if (reported.has(key)) continue;
+        reported.add(key);
+        warnings.push({
+          itemId: a.item.id,
+          text: `С обратной стороны в том же месте «${labelOf(b.item)}»: вместе ${fmt(a.hole.depth + b.hole.depth)} мм при плите ${fmt(thickness)} мм — отверстия встретятся. Сдвиньте одно или уменьшите глубину.`,
+        });
+        continue;
+      }
       const key = [a.item.id, b.item.id].sort().join("|");
       if (reported.has(key)) continue;
       reported.add(key);
@@ -299,7 +315,10 @@ export function roleWarnings(
       }
     } else if (item.kind === "minifix" && connectorModel(item.model)) {
       const model = connectorModel(item.model)!;
-      if (thickness && (thickness < model.thickness[0] || thickness > model.thickness[1])) {
+      if (
+        thickness &&
+        (thickness < model.thickness[0] || thickness > model.thickness[1])
+      ) {
         warnings.push({
           itemId: item.id,
           text: `${model.name} рассчитан на плиту ${fmt(model.thickness[0])}–${fmt(model.thickness[1])} мм, а деталь ${fmt(thickness)} мм.`,

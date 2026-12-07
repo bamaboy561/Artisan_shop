@@ -226,3 +226,44 @@ test("connector model warns about board thickness", () => {
   assert.equal(roleWarnings([minifix], "roof", 16).length, 0);
   assert.match(roleWarnings([minifix], "roof", 18)[0].text, /15–16 мм/);
 });
+
+test("back holes are marked and clash with front holes only by depth", () => {
+  const front = {
+    ...createHardware("hole", "left"),
+    indent: 50,
+    offset: 100,
+    holes: [{ diameter: 8, depth: 10 }],
+  };
+  const back = { ...front, id: "hw-back", back: true };
+  const holes = hardwareHoles([back], 700, 400, 16);
+  assert.equal(holes[0].kind === "face" && holes[0].back, true);
+  const all = (id: string) =>
+    hardwareHoles(
+      [front, back].filter((item) => item.id === id),
+      700,
+      400,
+      16,
+    );
+  const clash = drillingWarnings(
+    [front, back],
+    all,
+    700,
+    400,
+    () => "Отверстие",
+    16,
+  );
+  assert.match(clash[0].text, /встретятся/);
+  const shallow = { ...back, holes: [{ diameter: 8, depth: 4 }] };
+  const ok = (id: string) =>
+    hardwareHoles(
+      [front, shallow].filter((item) => item.id === id),
+      700,
+      400,
+      16,
+    );
+  assert.equal(
+    drillingWarnings([front, shallow], ok, 700, 400, () => "Отверстие", 16)
+      .length,
+    0,
+  );
+});
