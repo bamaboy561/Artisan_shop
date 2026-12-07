@@ -2750,8 +2750,20 @@ export function DrillingEditor({
           <p className="min-w-0 flex-1 text-[13px] text-[var(--foreground)]">
             {price.holes > 0 ? (
               <>
-                {price.holes} отв. на {quantity} шт. —{" "}
+                {quantity > 1 ? (
+                  <>
+                    {Math.round(price.holes / quantity)} отв. ·{" "}
+                    {formatPrice(Math.round(price.cost / quantity))} за шт. ×{" "}
+                    {quantity} ={" "}
+                  </>
+                ) : (
+                  <>{price.holes} отв. — </>
+                )}
                 <span className="font-semibold">{formatPrice(price.cost)}</span>
+                <span className="hidden text-[var(--muted)] sm:inline">
+                  {" "}
+                  · только сверление
+                </span>
                 {price.unpricedHoles > 0
                   ? ` (ещё ${price.unpricedHoles} отв. без цены, посчитает менеджер)`
                   : ""}

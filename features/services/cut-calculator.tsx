@@ -3409,6 +3409,21 @@ export function CutCalculator({
     (row) => drillingStatus[row.id] === "error",
   );
   const drillingErrorCount = drillingErrorRows.length;
+  // Модели из каталога, у которых схема крепежа ещё не сверена.
+  const unverifiedModels = [
+    ...new Set(
+      sizedRows.flatMap((row) =>
+        (row.hardware ?? []).flatMap((item) => {
+          const hinge = item.kind === "hinge" ? hingeModel(item.model) : null;
+          if (hinge && !hinge.verified) return [`петель ${hinge.brand}`];
+          const connector =
+            item.kind === "minifix" ? connectorModel(item.model) : null;
+          if (connector && !connector.verified) return [connector.name];
+          return [];
+        }),
+      ),
+    ),
+  ];
 
   const duplicateRow = (id: string) => {
     setDetails((current) => {
@@ -5441,6 +5456,29 @@ export function CutCalculator({
                 </p>
               </div>
             ) : null}
+            {drillingErrorCount > 0 || unverifiedModels.length > 0 ? (
+              <div className="grid gap-1 rounded-lg bg-[var(--surface)] px-2.5 py-2 text-xs leading-5">
+                {drillingErrorCount > 0 ? (
+                  <p className="text-[#b42318]">
+                    <b>Не рассчитано:</b> присадка на {drillingErrorCount}{" "}
+                    {drillingErrorCount === 1 ? "детали" : "деталях"} с
+                    ошибками — итог неполный.
+                  </p>
+                ) : null}
+                {unverifiedModels.length > 0 ? (
+                  <p className="text-[#7c3a06]">
+                    <b>Предварительно:</b> крепёж {unverifiedModels.join(", ")}{" "}
+                    — схему сверит технолог.
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+            {estimate.drilling.holes > 0 ? (
+              <p className="text-xs leading-5 text-[var(--muted)]">
+                В цене — только сверление. Петли, эксцентрики и ручки в
+                присадку не входят, их можно купить у нас в магазине.
+              </p>
+            ) : null}
             {estimate.setupFee > 0 ? (
               <div className="flex items-center justify-between gap-3 text-sm text-[var(--muted)]">
                 <span>Подготовка</span>
@@ -5448,7 +5486,14 @@ export function CutCalculator({
               </div>
             ) : null}
             <div className="flex items-center justify-between gap-3 border-t border-[color:var(--line-strong)]/10 pt-3 text-[15px] font-semibold text-[var(--foreground)]">
-              <span>Итого ориентир</span>
+              <span>
+                Итого ориентир
+                {drillingErrorCount > 0 ? (
+                  <span className="ml-1 text-xs font-normal text-[#b42318]">
+                    (неполный)
+                  </span>
+                ) : null}
+              </span>
               <span>{formatPrice(Math.round(estimate.totalEstimate))}</span>
             </div>
           </div>
