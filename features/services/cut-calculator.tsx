@@ -4443,6 +4443,21 @@ export function CutCalculator({
                         setDrillingRowId(drillableRows[drillingIndex + 1].id)
                     : undefined
                 }
+                parts={drillableRows.map((row) => ({
+                  id: row.id,
+                  title: row.title,
+                  size: `${row.width}×${row.height}`,
+                  state:
+                    drillingStatus[row.id] === "error"
+                      ? "error"
+                      : drillingStatus[row.id] === "none"
+                        ? "none"
+                        : (row.hardware?.length ?? 0) > 0 ||
+                            hasMilling(row.milling)
+                          ? "ok"
+                          : "empty",
+                }))}
+                onOpenPart={setDrillingRowId}
                 copyTargets={drillableRows
                   .filter((row) => row.id !== drillingRow.id)
                   .map((row) => ({

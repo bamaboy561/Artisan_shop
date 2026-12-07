@@ -1097,6 +1097,23 @@ function RoleTiles({
   );
 }
 
+export type DrillingPart = {
+  id: string;
+  title: string;
+  size: string;
+  state: "ok" | "error" | "none" | "empty";
+};
+
+const PART_STATE: Record<
+  DrillingPart["state"],
+  { mark: string; className: string; label: string }
+> = {
+  ok: { mark: "✓", className: "text-[#1f7a4d]", label: "настроена" },
+  error: { mark: "!", className: "text-[#b42318]", label: "ошибка" },
+  none: { mark: "–", className: "text-[var(--muted)]", label: "не нужна" },
+  empty: { mark: "•", className: "text-[var(--muted)]", label: "не настроена" },
+};
+
 export type DrillingCopyTarget = {
   id: string;
   title: string;
@@ -1384,6 +1401,8 @@ export function DrillingEditor({
   onRoleChange,
   onImport,
   edgeThickness,
+  parts = [],
+  onOpenPart,
 }: {
   title: string;
   length: number;
@@ -1414,6 +1433,9 @@ export function DrillingEditor({
   onImport?: () => void;
   /** Толщина кромки, мм: подпись «пила отрежет … кромка доведёт». */
   edgeThickness?: number;
+  /** Все детали заказа — список слева на широком экране. */
+  parts?: DrillingPart[];
+  onOpenPart?: (id: string) => void;
 }) {
   const prices = useSiteCuttingPrices();
   const [side, setSide] = useState<PartSide>("left");
@@ -1813,7 +1835,10 @@ export function DrillingEditor({
       onClick={onClose}
     >
       <div
-        className="relative flex h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl bg-[var(--surface-strong)] shadow-xl sm:h-auto sm:max-h-[94vh] sm:rounded-2xl"
+        className={cn(
+          "relative flex h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl bg-[var(--surface-strong)] shadow-xl sm:h-auto sm:max-h-[94vh] sm:rounded-2xl",
+          parts.length > 1 && "xl:max-w-[86rem]",
+        )}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2 border-b border-[color:var(--line)] px-3 py-2 sm:px-4">
@@ -1899,7 +1924,66 @@ export function DrillingEditor({
             }
           />
         ) : (
-          <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:overflow-hidden">
+          <div
+            className={cn(
+              "min-h-0 flex-1 overflow-x-hidden overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:overflow-hidden",
+              parts.length > 1 &&
+                "xl:grid-cols-[13rem_minmax(0,1.15fr)_minmax(0,1fr)]",
+            )}
+          >
+            {parts.length > 1 ? (
+              <nav
+                aria-label="Детали заказа"
+                className="hidden min-h-0 content-start gap-0.5 overflow-y-auto border-r border-[color:var(--line)] bg-[var(--surface)] p-2 xl:grid"
+              >
+                <p className="px-2 pt-1 pb-1.5 text-[11px] font-semibold tracking-wide text-[var(--muted)] uppercase">
+                  Детали ·{" "}
+                  {
+                    parts.filter(
+                      (part) => part.state === "ok" || part.state === "none",
+                    ).length
+                  }{" "}
+                  из {parts.length}
+                </p>
+                {parts.map((part, index) => {
+                  const look = PART_STATE[part.state];
+                  const current = position?.index === index;
+                  return (
+                    <button
+                      key={part.id}
+                      type="button"
+                      onClick={() => !current && onOpenPart?.(part.id)}
+                      aria-current={current ? "true" : undefined}
+                      title={look.label}
+                      className={cn(
+                        "flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors",
+                        current
+                          ? "bg-[var(--surface-strong)] font-semibold shadow-sm"
+                          : "hover:bg-[var(--surface-strong)]/70",
+                      )}
+                    >
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "w-3 shrink-0 text-center font-bold",
+                          look.className,
+                        )}
+                      >
+                        {look.mark}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">
+                          {part.title || `Деталь ${index + 1}`}
+                        </span>
+                        <span className="block text-[11px] font-normal text-[var(--muted)]">
+                          {part.size} · {look.label}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </nav>
+            ) : null}
             {/* Чертёж всегда на виду: на телефоне прилипает к верху окна,
               на компьютере стоит слева, а листается только список. */}
             <div
