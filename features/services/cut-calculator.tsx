@@ -52,6 +52,7 @@ import {
 import { optimizeCutting } from "@/features/services/cut-optimizer";
 import type { DetailGroup } from "@/features/services/cut-list-import";
 import { DrillingEditor } from "@/features/services/drilling-editor";
+import { drillingWarnings } from "@/features/services/drilling-insights";
 import {
   PART_ROLE_LABELS,
   isPartRole,
@@ -3333,6 +3334,40 @@ export function CutCalculator({
     }),
   );
 
+  // Состояние присадки строки: ошибка в фурнитуре или «не нужна» (полка
+  // без отверстий). Иначе кнопка показывает отверстия или «+ Присадка».
+  const drillingStatus: Record<string, "error" | "none"> = {};
+  for (const row of details) {
+    const length = parsePositive(row.width);
+    const width = parsePositive(row.height);
+    const items = row.hardware ?? [];
+    if (items.length === 0) {
+      if (row.partRole === "shelf" && !hasMilling(row.milling)) {
+        drillingStatus[row.id] = "none";
+      }
+      continue;
+    }
+    if (!(length > 0 && width > 0)) continue;
+    const thickness = material.thicknessMm ?? 16;
+    const problems = [
+      ...drillingWarnings(
+        items,
+        (id) =>
+          hardwareHoles(
+            items.filter((item) => item.id === id),
+            length,
+            width,
+            thickness,
+          ),
+        length,
+        width,
+        () => "",
+        thickness,
+      ),
+    ];
+    if (problems.length > 0) drillingStatus[row.id] = "error";
+  }
+
   const duplicateRow = (id: string) => {
     setDetails((current) => {
       const targetIndex = current.findIndex((row) => row.id === id);
@@ -3527,7 +3562,54 @@ export function CutCalculator({
     );
   };
 
+  // «Очистить» можно отменить: держим, что было, до следующей правки.
+  const [clearedSnapshot, setClearedSnapshot] = useState<{
+    details: DetailRow[];
+    extraPresetIds: string[];
+    manualPresetId: typeof manualPresetId;
+    manualThicknessMm: string;
+    manualSheetWidthMm: string;
+    manualSheetHeightMm: string;
+    edgeThicknessMm: string;
+    edgeWidthMm: string;
+    comment: string;
+    attachments: File[];
+  } | null>(null);
+  const restoreCleared = () => {
+    if (!clearedSnapshot) return;
+    const snap = clearedSnapshot;
+    if (!lockedPreset) setManualPresetId(snap.manualPresetId);
+    setManualThicknessMm(snap.manualThicknessMm);
+    setManualSheetWidthMm(snap.manualSheetWidthMm);
+    setManualSheetHeightMm(snap.manualSheetHeightMm);
+    setEdgeThicknessMm(snap.edgeThicknessMm);
+    setEdgeWidthMm(snap.edgeWidthMm);
+    setRequestDraft((current) => ({ ...current, comment: snap.comment }));
+    setDetails(snap.details);
+    setExtraPresetIds(snap.extraPresetIds);
+    setAttachments(snap.attachments);
+    setClearedSnapshot(null);
+  };
   const resetCalculator = () => {
+    const hasWork =
+      details.some((row) => row.width || row.height || row.title) ||
+      attachments.length > 0;
+    setClearedSnapshot(
+      hasWork
+        ? {
+            details,
+            extraPresetIds,
+            manualPresetId,
+            manualThicknessMm,
+            manualSheetWidthMm,
+            manualSheetHeightMm,
+            edgeThicknessMm,
+            edgeWidthMm,
+            comment: requestDraft.comment,
+            attachments,
+          }
+        : null,
+    );
     if (!lockedPreset) {
       setManualPresetId(defaultPresetId);
     }
@@ -4174,6 +4256,7 @@ export function CutCalculator({
               onFillGrid={fillGrid}
               onInsertDetails={insertDetails}
               drillingLabels={drillingLabels}
+              drillingStatus={drillingStatus}
               onDrilling={setDrillingRowId}
               materialOptions={materialOptions}
               materialValues={materialValues}
@@ -4181,6 +4264,40 @@ export function CutCalculator({
                 updateRow(id, { presetId: presetId || undefined })
               }
             />
+
+            {clearedSnapshot ? (
+              <div
+                role="status"
+                className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[color:var(--line)] bg-[var(--surface)] px-3 py-2 text-[13px] text-[var(--foreground)]"
+              >
+                <span>
+                  Очистили {clearedSnapshot.details.length}{" "}
+                  {clearedSnapshot.details.length === 1
+                    ? "деталь"
+                    : clearedSnapshot.details.length < 5
+                      ? "детали"
+                      : "деталей"}{" "}
+                  и настройки.
+                </span>
+                <span className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={restoreCleared}
+                    className="font-semibold text-[var(--accent)] underline underline-offset-2"
+                  >
+                    Вернуть всё
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setClearedSnapshot(null)}
+                    aria-label="Скрыть"
+                    className="text-[var(--muted)] hover:text-[var(--foreground)]"
+                  >
+                    ×
+                  </button>
+                </span>
+              </div>
+            ) : null}
 
             {removedRow ? (
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[color:var(--line)] bg-[var(--surface)] px-3 py-2 text-[13px] text-[var(--foreground)]">

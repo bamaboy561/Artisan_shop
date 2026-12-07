@@ -4,11 +4,13 @@ import test from "node:test";
 import {
   createHardware,
   hardwareHoles,
+  outsideHoles,
 } from "../features/services/drilling-hardware";
 import {
   describeItem,
   drillingWarnings,
   expectedHoles,
+  roleWarnings,
 } from "../features/services/drilling-insights";
 
 const holesFor =
@@ -120,4 +122,46 @@ test("drillingWarnings: typical side panel template has no warnings", () => {
     drillingWarnings(items, holesFor(items, 720, 560), 720, 560, () => "x"),
     [],
   );
+});
+
+test("drillingWarnings: hinge cup too close to the edge points to indent", () => {
+  const hinge = { ...createHardware("hinge", "left"), indent: 5 };
+  const warnings = drillingWarnings(
+    [hinge],
+    holesFor([hinge], 700, 400),
+    700,
+    400,
+    () => "Петля",
+    16,
+  );
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].field, "indent");
+  assert.match(warnings[0].text, /Ø35/);
+  assert.match(warnings[0].text, /не меньше 17,5 мм/);
+  assert.equal(outsideHoles(hinge, 700, 400, 16).length, hinge.count);
+});
+
+test("drillingWarnings: blind hole deeper than the board", () => {
+  const pins = {
+    ...createHardware("shelfPins", "top"),
+    holes: [{ diameter: 5, depth: 20 }],
+  };
+  const warnings = drillingWarnings(
+    [pins],
+    holesFor([pins], 700, 400),
+    700,
+    400,
+    () => "Полкодержатели",
+    16,
+  );
+  assert.ok(warnings.some((warning) => warning.field === "depth"));
+});
+
+test("roleWarnings: hinge plate on a door, hinge cup on a side", () => {
+  const plate = createHardware("hingePlate", "left");
+  const cup = createHardware("hinge", "left");
+  assert.match(roleWarnings([plate], "door")[0].text, /боковину/);
+  assert.match(roleWarnings([cup], "side")[0].text, /в двери/);
+  assert.equal(roleWarnings([cup], "door").length, 0);
+  assert.equal(roleWarnings([plate], "side").length, 0);
 });

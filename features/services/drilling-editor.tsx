@@ -26,6 +26,7 @@ import {
   hardwareHoles,
   hardwareWorkHoles,
   holesToDrillCounts,
+  outsideHoles,
   type HardwareField,
   type HardwareItem,
   type HardwareKind,
@@ -46,7 +47,12 @@ import {
 import { formatSitePrice } from "@/features/cutting/site-prices";
 import { HardwarePicker } from "./drilling-picker";
 import { ITEM_COLORS, PartDrawing } from "./drilling-drawing";
-import { describeItem, drillingWarnings } from "./drilling-insights";
+import {
+  describeItem,
+  drillingWarnings,
+  roleWarnings,
+  type DrillingWarning,
+} from "./drilling-insights";
 import {
   PART_ROLES,
   PART_ROLE_HINTS,
@@ -70,6 +76,8 @@ function NumberField({
   onBlur,
   step = 1,
   help,
+  field,
+  invalid = false,
 }: {
   label: string;
   title?: string;
@@ -81,6 +89,10 @@ function NumberField({
   step?: number;
   /** Кнопка «?» у подписи: что это за размер. */
   help?: { open: boolean; onToggle: () => void };
+  /** Имя поля для кнопки «Исправить» у предупреждения. */
+  field?: string;
+  /** В поле ошибка: красная рамка. */
+  invalid?: boolean;
 }) {
   const [text, setText] = useState(String(value));
   const [shown, setShown] = useState(value);
@@ -117,7 +129,13 @@ function NumberField({
       </span>
       <input
         aria-label={label}
-        className={inputClass}
+        aria-invalid={invalid || undefined}
+        data-field={field}
+        className={cn(
+          inputClass,
+          invalid &&
+            "border-[#b42318] bg-[#fef3f2] focus:border-[#b42318] focus:ring-[#b42318]/15",
+        )}
         value={text}
         inputMode="decimal"
         onFocus={(event) => {
@@ -935,8 +953,9 @@ export function DrillingEditor({
         item,
         holes: byItem.get(item.id) ?? [],
         color: colorOf.get(item.id) ?? "#252b29",
+        outside: outsideHoles(item, length, width, thickness),
       })),
-    [byItem, colorOf, value],
+    [byItem, colorOf, length, thickness, value, width],
   );
   const hasEditable = value.some((item) => item.kind !== "bazis");
   // Где может быть ошибка: по фурнитуре, чтобы показать в её карточке.
@@ -947,16 +966,33 @@ export function DrillingEditor({
       length,
       width,
       itemLabel,
+      thickness,
     );
-    const map = new Map<string, string[]>();
-    for (const warning of list) {
-      map.set(warning.itemId, [
-        ...(map.get(warning.itemId) ?? []),
-        warning.text,
-      ]);
+    const map = new Map<string, DrillingWarning[]>() as Map<
+      string,
+      DrillingWarning[]
+    > & { errors: number };
+    for (const warning of [...list, ...roleWarnings(value, role)]) {
+      map.set(warning.itemId, [...(map.get(warning.itemId) ?? []), warning]);
     }
+    // Ошибки в размерах; подсказки «не та деталь» сюда не входят.
+    map.errors = list.length;
     return map;
-  }, [byItem, length, value, width]);
+  }, [byItem, length, role, thickness, value, width]);
+  // «Исправить»: открываем фурнитуру и ставим курсор в поле с ошибкой.
+  const fixWarning = (id: string, field: DrillingWarning["field"]) => {
+    setSelected(id);
+    if (field === "depth") {
+      setExpanded((current) => new Set(current).add(id));
+    }
+    window.setTimeout(() => {
+      const input = document.querySelector<HTMLInputElement>(
+        `#drill-card-${id} input[data-field="${field ?? "offset"}"]`,
+      );
+      input?.focus({ preventScroll: true });
+      input?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 80);
+  };
   const nextStep: {
     key: string;
     icon: string;
@@ -974,7 +1010,7 @@ export function DrillingEditor({
         ? {
             key: "warn",
             icon: "⚠",
-            text: "Проверьте фурнитуру с жёлтой отметкой — там ошибка в размерах.",
+            text: "Проверьте фурнитуру с жёлтой отметкой — там написано, что поправить.",
             tone: "warn",
           }
         : !touched && hasEditable
@@ -1351,10 +1387,17 @@ export function DrillingEditor({
                 <span className="grid gap-0.5">
                   {/* Сообщение после действия (шаблон детали, копирование)
                       идёт в ту же строку, а не отдельной плашкой. */}
-                  {notice ? (
+                  {/* При ошибке «Поставили…» сбивает с толку: прячем. */}
+                  {notice && nextStep.tone !== "warn" ? (
                     <span className="font-medium">{notice}</span>
                   ) : null}
-                  <span className={notice ? "opacity-80" : undefined}>
+                  <span
+                    className={
+                      notice && nextStep.tone !== "warn"
+                        ? "opacity-80"
+                        : undefined
+                    }
+                  >
                     {nextStep.text}
                   </span>
                 </span>
@@ -1459,15 +1502,24 @@ export function DrillingEditor({
                         )}
                       />
                     </button>
-                    {itemWarnings.map((text) => (
-                      <p
-                        key={text}
+                    {itemWarnings.map((warning) => (
+                      <div
+                        key={warning.text}
                         role="alert"
-                        className="mx-3 mb-2 flex gap-1.5 rounded-lg bg-[#fef3c7] px-2.5 py-1.5 text-[12px] leading-5 text-[#7c3a06]"
+                        className="mx-3 mb-2 flex items-start gap-1.5 rounded-lg bg-[#fef3c7] px-2.5 py-1.5 text-[12px] leading-5 text-[#7c3a06]"
                       >
                         <span aria-hidden>⚠</span>
-                        {text}
-                      </p>
+                        <span className="min-w-0 flex-1">{warning.text}</span>
+                        {warning.field ? (
+                          <button
+                            type="button"
+                            onClick={() => fixWarning(item.id, warning.field)}
+                            className="shrink-0 rounded-md bg-[#7c3a06] px-2 py-0.5 text-[12px] font-semibold text-white hover:bg-[#5c2b05]"
+                          >
+                            Исправить
+                          </button>
+                        ) : null}
+                      </div>
                     ))}
                     {/* Поля — только у раскрытой: плавно, без прыжков. */}
                     <div
@@ -1516,6 +1568,10 @@ export function DrillingEditor({
                             {definition.fields.map((field) => (
                               <NumberField
                                 key={field}
+                                field={field}
+                                invalid={itemWarnings.some(
+                                  (warning) => warning.field === field,
+                                )}
                                 label={fieldLabel(field, item)}
                                 title={FIELD_LABELS[field]}
                                 value={item[field]}
@@ -1627,6 +1683,10 @@ export function DrillingEditor({
                                     }
                                   />
                                   <NumberField
+                                    field="depth"
+                                    invalid={itemWarnings.some(
+                                      (warning) => warning.field === "depth",
+                                    )}
                                     label={
                                       isEdgeHole(item, index)
                                         ? "Глубина, мм"
@@ -1887,7 +1947,18 @@ export function DrillingEditor({
                 {price.unpricedHoles > 0
                   ? ` (ещё ${price.unpricedHoles} отв. без цены, посчитает менеджер)`
                   : ""}
+                {warnings.errors > 0 ? (
+                  <span className="font-medium text-[#b42318]">
+                    {" "}
+                    · ⚠ есть ошибки, цена может измениться
+                  </span>
+                ) : null}
               </>
+            ) : warnings.errors > 0 ? (
+              <span className="font-medium text-[#b42318]">
+                ⚠ Отверстия не посчитаны — в фурнитуре ошибка. Нажмите
+                «Исправить».
+              </span>
             ) : (
               <span className="text-[var(--muted)]">
                 Отверстий пока нет.

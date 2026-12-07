@@ -391,6 +391,27 @@ function isInside(hole: PartHole, length: number, width: number) {
   return hole.position > 0 && hole.position < available;
 }
 
+// Отверстия фурнитуры, которые не помещаются на детали. Их не сверлят,
+// но чертёж показывает их красным, чтобы было видно, что пошло не так.
+export function outsideHoles(
+  item: HardwareItem,
+  length: number,
+  width: number,
+  thickness: number,
+): PartHole[] {
+  if (item.kind === "bazis" || !(length > 0 && width > 0)) return [];
+  const safeThickness = thickness > 0 ? thickness : 16;
+  const sides = item.mirror ? [item.side, OPPOSITE[item.side]] : [item.side];
+  return sides
+    .flatMap((side) => holesForSide(item, side, length, width, safeThickness))
+    .filter(
+      (hole) =>
+        hole.diameter > 0 &&
+        hole.depth > 0 &&
+        !isInside(hole, length, width),
+    );
+}
+
 // Все отверстия детали из её фурнитуры. Отверстия, которые выходят за
 // деталь, отбрасываются: их не просверлить.
 export function hardwareHoles(

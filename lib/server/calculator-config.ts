@@ -1,6 +1,7 @@
 import "server-only";
 
 import { CategoryKind, ProductStatus } from "@/generated/prisma";
+import { isEdgeBandProduct } from "@/lib/calculator-edge-band";
 import { getDb, hasDatabaseUrl } from "@/lib/db";
 
 export type CalculatorMaterialDto = {
@@ -954,6 +955,7 @@ export async function getCalculatorPresets(): Promise<CalculatorPresetDto[]> {
     });
 
     return rows
+      .filter((row) => !isEdgeBandProduct(row))
       .map((row) => {
         const materialId = inferMaterialId(row);
         const sheetPresetId = inferSheetPresetId(row, materialId);

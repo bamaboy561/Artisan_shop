@@ -7,7 +7,7 @@ import {
   type ClipboardEvent,
   type KeyboardEvent,
 } from "react";
-import { Copy, Drill, Plus, Trash2 } from "lucide-react";
+import { Check, Copy, Drill, Plus, Trash2, TriangleAlert } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { parseCutListText, type ImportedDetail } from "./cut-list-import";
@@ -55,6 +55,8 @@ type CutDetailTableProps = {
   onInsertDetails: (id: string, details: ImportedDetail[]) => void;
   // Присадка детали: подпись «12 отв.» и открытие чертежа.
   drillingLabels?: Record<string, string>;
+  /** «error» — в присадке ошибка, «none» — присадка не нужна (полка). */
+  drillingStatus?: Record<string, "error" | "none">;
   onDrilling?: (id: string) => void;
   // Несколько материалов в заявке: у каждой детали свой выбор материала.
   materialOptions?: Array<{ value: string; label: string }>;
@@ -211,6 +213,7 @@ export function CutDetailTable({
   onFillGrid,
   onInsertDetails,
   drillingLabels = {},
+  drillingStatus = {},
   onDrilling,
   materialOptions,
   materialValues = {},
@@ -557,26 +560,44 @@ export function CutDetailTable({
                     title={
                       !(Number(row.width) > 0 && Number(row.height) > 0)
                         ? "Сначала введите длину и ширину детали"
-                        : drillingLabels[row.id]
-                          ? `Присадка: ${drillingLabels[row.id].replace("\n", " · ")}`
-                          : "Присадка: фурнитура на чертеже детали"
+                        : drillingStatus[row.id] === "error"
+                          ? "Присадка: есть ошибка — откройте и нажмите «Исправить»"
+                          : drillingStatus[row.id] === "none"
+                            ? "Присадка не нужна (полка). Нажмите, чтобы добавить"
+                            : drillingLabels[row.id]
+                              ? `Присадка: ${drillingLabels[row.id].replace("\n", " · ")}`
+                              : "Присадка: фурнитура на чертеже детали"
                     }
                     className={cn(
                       "mr-1 flex h-9 items-center justify-center gap-1 rounded-full border px-3 text-[12px] font-semibold whitespace-nowrap text-[var(--accent)] transition aria-disabled:opacity-35 @min-[780px]:w-[100px] @min-[780px]:justify-start @min-[780px]:gap-0.5 @min-[780px]:px-2",
-                      drillingLabels[row.id]
-                        ? "border-[var(--accent)] bg-[var(--accent)]/10 hover:bg-[var(--accent)]/15"
-                        : "border-dashed border-[var(--accent)]/60 hover:border-[var(--accent)] hover:bg-[var(--accent)]/5",
+                      drillingStatus[row.id] === "error"
+                        ? "border-[#b42318] bg-[#fef3f2] text-[#b42318] hover:bg-[#fee4e2]"
+                        : drillingStatus[row.id] === "none"
+                          ? "border-[color:var(--line)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                          : drillingLabels[row.id]
+                            ? "border-[var(--accent)] bg-[var(--accent)]/10 hover:bg-[var(--accent)]/15"
+                            : "border-dashed border-[var(--accent)]/60 hover:border-[var(--accent)] hover:bg-[var(--accent)]/5",
                     )}
                   >
-                    {drillingLabels[row.id] ? (
+                    {drillingStatus[row.id] === "error" ? (
+                      <TriangleAlert className="size-4 shrink-0" />
+                    ) : drillingStatus[row.id] === "none" ? (
+                      <Check className="size-4 shrink-0" />
+                    ) : drillingLabels[row.id] ? (
                       <Drill className="size-4 shrink-0" />
                     ) : (
                       <Plus className="size-4 shrink-0" />
                     )}
-                    {drillingLabels[row.id] ? (
+                    {drillingStatus[row.id] === "none" ? (
+                      "Не нужна"
+                    ) : drillingLabels[row.id] ? (
                       <span className="text-left text-[11px] leading-[1.15] whitespace-pre-line">
-                        {drillingLabels[row.id]}
+                        {drillingStatus[row.id] === "error"
+                          ? drillingLabels[row.id].split("\n")[0] + "\nошибка"
+                          : drillingLabels[row.id]}
                       </span>
+                    ) : drillingStatus[row.id] === "error" ? (
+                      "Ошибка"
                     ) : (
                       "Присадка"
                     )}

@@ -59,10 +59,14 @@ const INK = "#252b29";
 const MUTED = "#69716d";
 const LINE = "#b9a991";
 
+const ERROR = "#b42318";
+
 export type DrawingGroup = {
   item: HardwareItem;
   holes: PartHole[];
   color: string;
+  /** Отверстия, которые не помещаются: не сверлятся, видны красным. */
+  outside?: PartHole[];
 };
 
 export type DragPatch = Partial<Pick<HardwareItem, "offset" | "indent">>;
@@ -972,6 +976,54 @@ export function PartDrawing({
           </g>
         );
       })}
+
+      {/* Не помещаются на детали: красный пунктир, чтобы ошибку было видно
+          на чертеже, а не только по цене. */}
+      {groups.map((group) =>
+        (group.outside ?? []).map((hole, index) => {
+          const [cx, cy] =
+            hole.kind === "face"
+              ? [hole.x, flip(hole.y)]
+              : edgeAt(hole.side, hole.position);
+          const r =
+            hole.kind === "face"
+              ? Math.max(hole.diameter / 2, px(8))
+              : Math.max(hole.diameter / 2, px(8));
+          return (
+            <g
+              key={`${group.item.id}-out-${index}`}
+              pointerEvents="none"
+              className="drill-pop"
+            >
+              <circle
+                cx={cx}
+                cy={cy}
+                r={r}
+                fill="rgba(180,35,24,0.12)"
+                stroke={ERROR}
+                strokeWidth={stroke * 1.4}
+                strokeDasharray={`${px(3)} ${px(2)}`}
+              />
+              <line
+                x1={cx - r * 0.6}
+                y1={cy - r * 0.6}
+                x2={cx + r * 0.6}
+                y2={cy + r * 0.6}
+                stroke={ERROR}
+                strokeWidth={stroke * 1.4}
+              />
+              <line
+                x1={cx - r * 0.6}
+                y1={cy + r * 0.6}
+                x2={cx + r * 0.6}
+                y2={cy - r * 0.6}
+                stroke={ERROR}
+                strokeWidth={stroke * 1.4}
+              />
+            </g>
+          );
+        }),
+      )}
 
       {renderChain()}
       {renderIndent()}

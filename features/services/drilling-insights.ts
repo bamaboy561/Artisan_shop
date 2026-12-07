@@ -4,6 +4,7 @@
 import {
   HARDWARE,
   SIDE_LABELS,
+  outsideHoles,
   type HardwareItem,
   type PartHole,
   type PartSide,
@@ -102,7 +103,23 @@ export function describeItem(item: HardwareItem, role: PartRole | undefined) {
 export type DrillingWarning = {
   itemId: string;
   text: string;
+  /** Какое поле поправить: на него ведёт кнопка «Исправить». */
+  field?: "count" | "offset" | "indent" | "depth";
 };
+
+// Группы отверстий фурнитуры: какая сверлится в пласть, какая в торец.
+function holeGroups(item: HardwareItem) {
+  const [first, second] = item.holes;
+  const groups: { spec: NonNullable<typeof first>; edge: boolean }[] = [];
+  if (!first) return groups;
+  if (item.kind === "minifix") {
+    groups.push({ spec: first, edge: false });
+    if (second) groups.push({ spec: second, edge: true });
+  } else {
+    groups.push({ spec: first, edge: isEdgeOnly(item) });
+  }
+  return groups;
+}
 
 /**
  * Где может быть ошибка: отверстия не помещаются на детали, стоят почти
@@ -114,6 +131,7 @@ export function drillingWarnings(
   length: number,
   width: number,
   labelOf: (item: HardwareItem) => string,
+  thickness = 16,
 ): DrillingWarning[] {
   const warnings: DrillingWarning[] = [];
   const faces: {
@@ -126,10 +144,53 @@ export function drillingWarnings(
     const holes = holesOf(item.id);
     const lost = expectedHoles(item) - holes.length;
     if (lost > 0) {
-      warnings.push({
-        itemId: item.id,
-        text: `${lost} ${plural(lost, "отверстие не помещается", "отверстия не помещаются", "отверстий не помещаются")} на детали и не будут просверлены. Уменьшите количество или отступ.`,
+      const missing = outsideHoles(item, length, width, thickness);
+      // Не влезает поперёк края — виноват отступ «от края до центра».
+      const across = missing.find((hole) => {
+        if (hole.kind !== "face") return false;
+        const r = hole.diameter / 2;
+        return item.side === "left" || item.side === "right"
+          ? hole.x - r < -0.01 || hole.x + r > length + 0.01
+          : hole.y - r < -0.01 || hole.y + r > width + 0.01;
       });
+      const what = `${lost} ${plural(lost, "отверстие не помещается", "отверстия не помещаются", "отверстий не помещаются")} на детали и не будут просверлены`;
+      if (across && across.kind === "face") {
+        const need = across.diameter / 2;
+        warnings.push({
+          itemId: item.id,
+          field: "indent",
+          text: `${what}: Ø${fmt(across.diameter)} при ${fmt(item.indent)} мм от края до центра вылезает за край. Нужно не меньше ${fmt(need)} мм.`,
+        });
+      } else {
+        warnings.push({
+          itemId: item.id,
+          field: item.kind === "shelfPins" ? "count" : "offset",
+          text: `${what} — выходят за край вдоль детали. Уменьшите количество или «от угла».`,
+        });
+      }
+    }
+    // Глубина: в пласть — не глубже плиты, в торец — не толще плиты.
+    for (const { spec, edge } of holeGroups(item)) {
+      if (!(spec.diameter > 0)) continue;
+      if (!edge && spec.depth > thickness) {
+        warnings.push({
+          itemId: item.id,
+          field: "depth",
+          text: `Глубина ${fmt(spec.depth)} мм больше толщины плиты ${fmt(thickness)} мм — отверстие выйдет насквозь. Нужно сквозное — поставьте глубину 0, иначе уменьшите.`,
+        });
+      } else if (!edge && spec.depth > 0 && spec.depth > thickness - 3 && spec.depth < thickness) {
+        warnings.push({
+          itemId: item.id,
+          field: "depth",
+          text: `Глубина ${fmt(spec.depth)} мм при плите ${fmt(thickness)} мм — с обратной стороны остаётся меньше 3 мм, может продавить.`,
+        });
+      } else if (edge && (thickness - spec.diameter) / 2 < 1) {
+        warnings.push({
+          itemId: item.id,
+          field: "depth",
+          text: `Ø${fmt(spec.diameter)} в торец плиты ${fmt(thickness)} мм не помещается — стенка меньше 1 мм. Нужна плита толще или отверстие меньше.`,
+        });
+      }
     }
     let nearEdge: number | null = null;
     for (const hole of holes) {
@@ -171,6 +232,41 @@ export function drillingWarnings(
       warnings.push({
         itemId: b.item.id,
         text: `Налезает на «${labelOf(a.item)}». Сдвиньте одну из них.`,
+      });
+    }
+  }
+  return warnings;
+}
+
+/**
+ * Фурнитура не на своей детали: планка петли на двери, чашка петли на
+ * боковине, полкодержатели на фасаде. Это подсказка, а не запрет: бывает,
+ * что так и нужно.
+ */
+export function roleWarnings(
+  items: HardwareItem[],
+  role: PartRole | undefined,
+): DrillingWarning[] {
+  if (!role || role === "other") return [];
+  const facade = role === "door" || role === "drawerFront";
+  const warnings: DrillingWarning[] = [];
+  for (const item of items) {
+    if (item.kind === "hingePlate" && role !== "side") {
+      warnings.push({
+        itemId: item.id,
+        text: facade
+          ? "Планку петли ставят на боковину шкафа, напротив петли. На двери сверлят чашку петли Ø35."
+          : "Планку петли обычно ставят на боковину, напротив петли двери.",
+      });
+    } else if (item.kind === "hinge" && !facade) {
+      warnings.push({
+        itemId: item.id,
+        text: "Чашку петли Ø35 сверлят в двери. На боковину ставят «Планку петли».",
+      });
+    } else if (item.kind === "shelfPins" && facade) {
+      warnings.push({
+        itemId: item.id,
+        text: "Полкодержатели ставят на боковины или перегородки, не на фасад.",
       });
     }
   }
