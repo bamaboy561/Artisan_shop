@@ -1193,7 +1193,10 @@ export function NewProductForm({
                 >
                   <Input
                     name="imageUrl"
-                    type="url"
+                    type="text"
+                    inputMode="url"
+                    pattern="(https?://|/).+"
+                    title="Адрес фото: https://... или /files/..."
                     placeholder="https://..."
                     value={imageUrl}
                     onChange={(event) =>

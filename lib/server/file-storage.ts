@@ -24,6 +24,11 @@ function localRoot() {
   return dir ? path.resolve(dir) : null;
 }
 
+// Папка хранилища на сервере (или null, если файлы лежат в Vercel Blob).
+export function localStorageRoot() {
+  return localRoot();
+}
+
 export function isLocalFileStorage() {
   return Boolean(localRoot());
 }

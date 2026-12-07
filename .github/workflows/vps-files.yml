@@ -45,7 +45,8 @@ jobs:
       - name: Ключ Vercel Blob с сервера
         run: |
           umask 077
-          ssh vps 'grep -h "^BLOB_READ_WRITE_TOKEN=" /srv/artisan/shared/.env | head -1 | cut -d= -f2-' > blob.token
+          # Значения в .env в кавычках: читаем тем же разбором, что и сайт.
+          ssh vps "node --env-file=/srv/artisan/shared/.env -p 'process.env.BLOB_READ_WRITE_TOKEN || \"\"'" > blob.token
           test -s blob.token || { echo "На сервере нет BLOB_READ_WRITE_TOKEN"; exit 1; }
           echo "::add-mask::$(cat blob.token)"
 

@@ -6,6 +6,11 @@ import { get, type RequestOptions } from "node:https";
 import { BlockList } from "node:net";
 import sharp from "sharp";
 import { canUseNextImageOptimization } from "@/lib/image-optimization";
+import {
+  localStorageRoot,
+  resolveLocalStoragePath,
+  storagePathFromLocalUrl,
+} from "@/lib/server/file-storage";
 
 const blocked = new BlockList();
 for (const [address, prefix] of [
@@ -108,7 +113,18 @@ export async function catalogThumbnail(
   if (!src || !isAllowedCatalogImage(src)) return null;
   try {
     let bytes: Buffer;
-    if (src.startsWith("/")) {
+    const storagePath = storagePathFromLocalUrl(src);
+    if (storagePath !== null) {
+      // Файлы из хранилища на сервере (/files/...) лежат в FILE_STORAGE_DIR.
+      const file = storagePath ? resolveLocalStoragePath(storagePath) : null;
+      const storageRoot = localStorageRoot();
+      if (!file || !storageRoot) return null;
+      const root = await realpath(storageRoot);
+      const resolved = await realpath(file);
+      if (!resolved.startsWith(root + path.sep)) return null;
+      if ((await stat(resolved)).size > 8 * 1024 * 1024) return null;
+      bytes = await readFile(resolved);
+    } else if (src.startsWith("/")) {
       const root = await realpath(path.resolve(process.cwd(), "public"));
       const file = path.resolve(
         root,
