@@ -45,6 +45,7 @@ import {
 import { formatSitePrice } from "@/features/cutting/site-prices";
 import { HardwarePicker } from "./drilling-picker";
 import { ITEM_COLORS, PartDrawing } from "./drilling-drawing";
+import { describeItem, drillingWarnings } from "./drilling-insights";
 import {
   PART_ROLES,
   PART_ROLE_HINTS,
@@ -400,6 +401,7 @@ function BazisHolesCard({
 }
 
 const GUIDE_KEY = "artisan:drilling-guide:v1";
+const DRAG_HINT_KEY = "artisan:drilling-drag-hint:v1";
 
 // Подсказка «Как сделать присадку»: три шага, выполненные отмечаются
 // галочкой. Скрывается кнопкой и не мешает, пока её не позовут «?».
@@ -590,6 +592,24 @@ export function DrillingEditor({
       return true;
     }
   });
+  // Подсказка «потяните» у отверстия — пока человек ни разу не тянул.
+  const [dragHintSeen, setDragHintSeen] = useState(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      return window.localStorage.getItem(DRAG_HINT_KEY) === "seen";
+    } catch {
+      return true;
+    }
+  });
+  const markDragHintSeen = () => {
+    if (dragHintSeen) return;
+    setDragHintSeen(true);
+    try {
+      window.localStorage.setItem(DRAG_HINT_KEY, "seen");
+    } catch {
+      // Без localStorage подсказка просто покажется в следующий раз.
+    }
+  };
   // Пользователь уже что-то поправил сам: третий шаг подсказки выполнен.
   const [touched, setTouched] = useState(false);
 
@@ -686,6 +706,24 @@ export function DrillingEditor({
     [byItem, colorOf, value],
   );
   const hasEditable = value.some((item) => item.kind !== "bazis");
+  // Где может быть ошибка: по фурнитуре, чтобы показать в её карточке.
+  const warnings = useMemo(() => {
+    const list = drillingWarnings(
+      value,
+      (id) => byItem.get(id) ?? [],
+      length,
+      width,
+      itemLabel,
+    );
+    const map = new Map<string, string[]>();
+    for (const warning of list) {
+      map.set(warning.itemId, [
+        ...(map.get(warning.itemId) ?? []),
+        warning.text,
+      ]);
+    }
+    return map;
+  }, [byItem, length, value, width]);
   // Нажали на отверстие на чертеже: выбираем фурнитуру и показываем её
   // карточку в списке.
   const selectFromDrawing = (id: string) => {
@@ -913,7 +951,11 @@ export function DrillingEditor({
                 selectedId={selected}
                 onSelect={selectFromDrawing}
                 onDrag={dragUpdate}
-                onDragStart={pushHistory}
+                onDragStart={() => {
+                  pushHistory();
+                  markDragHintSeen();
+                }}
+                dragHint={!dragHintSeen}
                 side={side}
                 onSide={setSide}
                 milling={milling}
@@ -939,6 +981,52 @@ export function DrillingEditor({
                 )}
               </button>
             </div>
+            {value.length > 0 ? (
+              <div className="-mx-1 flex min-h-[30px] [scrollbar-width:none] gap-1 overflow-x-auto px-1 pb-0.5">
+                {value.map((item) => {
+                  const active = selected === item.id;
+                  const warn = warnings.has(item.id);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() =>
+                        active ? setSelected(null) : selectFromDrawing(item.id)
+                      }
+                      aria-pressed={active}
+                      className={cn(
+                        "flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] whitespace-nowrap transition-colors duration-200",
+                        active
+                          ? "border-[var(--accent)] bg-[var(--accent)]/8 text-[var(--foreground)]"
+                          : "border-[color:var(--line)] text-[var(--muted)] hover:text-[var(--foreground)]",
+                      )}
+                    >
+                      <span
+                        aria-hidden
+                        className="size-2 rounded-full"
+                        style={{
+                          background: active
+                            ? "var(--accent)"
+                            : colorOf.get(item.id),
+                        }}
+                      />
+                      {itemLabel(item)}
+                      <span className="text-[var(--muted)]">
+                        {byItem.get(item.id)?.length ?? 0}
+                      </span>
+                      {warn ? (
+                        <span
+                          className="text-[#b45309]"
+                          title="Проверьте эту фурнитуру"
+                        >
+                          ⚠
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
             {holes.length > 0 ? (
               <p className="text-center text-[11.5px] leading-4 text-[var(--muted)]">
                 {hasEditable
@@ -946,7 +1034,7 @@ export function DrillingEditor({
                   : "Нажмите на отверстие — увидите его размеры."}
               </p>
             ) : null}
-            <div className="flex [scrollbar-width:none] items-center gap-1 overflow-x-auto text-[12px]">
+            <div className="flex min-h-[30px] [scrollbar-width:none] items-center gap-1 overflow-x-auto text-[12px]">
               <span className="shrink-0 pr-1 text-[var(--muted)]">
                 Сторона:
               </span>
@@ -1195,6 +1283,19 @@ export function DrillingEditor({
                       <Trash2 className="size-4" />
                     </button>
                   </div>
+                  <p className="-mt-1 text-[12px] leading-5 text-[var(--muted)]">
+                    {describeItem(item, role)}
+                  </p>
+                  {(warnings.get(item.id) ?? []).map((text) => (
+                    <p
+                      key={text}
+                      role="alert"
+                      className="drill-rise flex gap-1.5 rounded-lg bg-[#fef3c7] px-2.5 py-1.5 text-[12px] leading-5 text-[#7c3a06]"
+                    >
+                      <span aria-hidden>⚠</span>
+                      {text}
+                    </p>
+                  ))}
                   <div className="grid grid-cols-4 items-end gap-1.5">
                     {definition.fields.map((field) => (
                       <NumberField

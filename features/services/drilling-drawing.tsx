@@ -16,7 +16,6 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -180,6 +179,7 @@ export function PartDrawing({
   milling,
   role,
   focusField,
+  dragHint = false,
   className,
 }: {
   length: number;
@@ -197,6 +197,8 @@ export function PartDrawing({
   role?: PartRole;
   /** Поле, в котором сейчас курсор: его размер на чертеже ярче. */
   focusField?: HardwareField | null;
+  /** Первый раз: пульсирующее кольцо и «потяните» у выбранного отверстия. */
+  dragHint?: boolean;
   className?: string;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
@@ -240,7 +242,7 @@ export function PartDrawing({
 
   // Отверстия выбранной фурнитуры только у основного края (без зеркала):
   // по ним строится цепочка размеров.
-  const chain = useMemo(() => {
+  const chain = (() => {
     if (!selectedItem || selectedItem.kind === "bazis") return null;
     const main = hardwareHoles(
       [{ ...selectedItem, mirror: false }],
@@ -269,7 +271,7 @@ export function PartDrawing({
             }
           : null,
     };
-  }, [length, selectedItem, thickness, width]);
+  })();
 
   // Точка на краю детали в координатах SVG и направление наружу.
   const edgeAt = (s: PartSide, along: number): [number, number] => {
@@ -1001,6 +1003,53 @@ export function PartDrawing({
         }),
       )}
 
+      {dragHint && !dragging && selected && selected.item.kind !== "bazis"
+        ? (() => {
+            const hole = selected.holes[0];
+            if (!hole) return null;
+            const [hx, hy] =
+              hole.kind === "face"
+                ? [hole.x, flip(hole.y)]
+                : edgeAt(hole.side, hole.position);
+            const lx = Math.min(length + pad - px(60), hx + px(14));
+            const ly = hy < width / 2 ? hy + px(26) : hy - px(18);
+            return (
+              <g pointerEvents="none">
+                <circle
+                  cx={hx}
+                  cy={hy}
+                  r={px(9)}
+                  fill="none"
+                  stroke={ACCENT}
+                  strokeWidth={px(2)}
+                  className="drill-pulse"
+                  style={{ transformOrigin: `${hx}px ${hy}px` }}
+                />
+                <g className="drill-fade">
+                  <rect
+                    x={lx}
+                    y={ly - smallFont * 0.8}
+                    width={smallFont * 5.6}
+                    height={smallFont * 1.6}
+                    rx={smallFont * 0.8}
+                    fill={ACCENT}
+                  />
+                  <text
+                    x={lx + smallFont * 2.8}
+                    y={ly}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize={smallFont}
+                    fontWeight={700}
+                    fill="#fff"
+                  >
+                    потяните
+                  </text>
+                </g>
+              </g>
+            );
+          })()
+        : null}
       {renderTip()}
     </svg>
   );
