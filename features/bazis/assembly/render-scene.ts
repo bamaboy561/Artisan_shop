@@ -390,7 +390,7 @@ export function buildRenderScene(
   // Где у изделия лицо: фасады дальше от стены, чем середина корпуса.
   // Сцену строим «лицом к +Z», поэтому изделие задом наперёд разворачиваем.
   const frontZ = panels
-    .filter((panel, index) => !hidden.has(index) && FRONT.test(panel.name))
+    .filter((panel) => FRONT.test(panel.name))
     .map((panel) => panel.box.matrix[11] * MM);
   if (frontZ.length > 0) {
     const average = frontZ.reduce((sum, z) => sum + z, 0) / frontZ.length;
