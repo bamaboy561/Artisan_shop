@@ -269,14 +269,18 @@ export function AssemblyView({
   }, [plan]);
   const hiddenBoxes = useMemo(() => {
     if (stepIndex !== null) {
-      // В сборке по шагам видно то, что уже поставлено, и текущую деталь.
-      return plan.steps.slice(stepIndex + 1).map((item) => item.panel);
+      // В сборке по шагам видно то, что отмечено «Поставил», и текущую деталь.
+      const current = plan.steps[stepIndex]?.panel;
+
+      return plan.steps
+        .map((item) => item.panel)
+        .filter((panel) => panel !== current && !done.has(panel));
     }
 
     return hideFronts
       ? fronts.filter((index) => index !== selected)
       : undefined;
-  }, [fronts, hideFronts, plan, selected, stepIndex]);
+  }, [done, fronts, hideFronts, plan, selected, stepIndex]);
   const doneList = useMemo(() => [...done], [done]);
 
   const goToStep = (index: number) => {

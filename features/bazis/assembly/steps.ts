@@ -121,8 +121,6 @@ export function planAssemblySteps(project: BazisViewProject) {
       panels: number[];
       bottom: number;
       left: number;
-      root: string;
-      depth: number;
     }
   >();
 
@@ -134,8 +132,6 @@ export function planAssemblySteps(project: BazisViewProject) {
       panels: [],
       bottom: Infinity,
       left: Infinity,
-      root: (panel.blockId || key).split("/")[0],
-      depth: (panel.blockId || "").split("/").length,
     };
 
     block.panels.push(index);
@@ -144,32 +140,56 @@ export function planAssemblySteps(project: BazisViewProject) {
     blocks.set(key, block);
   });
 
-  // Сначала нижние модули слева направо, потом верхние. Вложенные блоки
-  // (ящики) идут сразу после своего модуля. Детали без блока — в конце.
-  const roots = new Map<string, { bottom: number; left: number }>();
+  // Сначала нижние модули слева направо, потом верхние. Обходим дерево
+  // блоков: модуль, сразу его вложенные блоки (ящики), потом соседний модуль.
+  // Соседи на одном уровне — снизу вверх и слева направо. Без блока — в конце.
+  const pathOf = (block: { key: string }) =>
+    block.key === NO_BLOCK ? [NO_BLOCK] : block.key.split("/");
+  const subtrees = new Map<string, { bottom: number; left: number }>();
 
   for (const block of blocks.values()) {
-    const root = roots.get(block.root) ?? { bottom: Infinity, left: Infinity };
+    const path = pathOf(block);
 
-    root.bottom = Math.min(root.bottom, block.bottom);
-    root.left = Math.min(root.left, block.left);
-    roots.set(block.root, root);
+    for (let depth = 1; depth <= path.length; depth += 1) {
+      const prefix = path.slice(0, depth).join("/");
+      const box = subtrees.get(prefix) ?? { bottom: Infinity, left: Infinity };
+
+      box.bottom = Math.min(box.bottom, block.bottom);
+      box.left = Math.min(box.left, block.left);
+      subtrees.set(prefix, box);
+    }
   }
 
   const orderedBlocks = [...blocks.values()].sort((a, b) => {
     const noA = a.key === NO_BLOCK ? 1 : 0;
     const noB = b.key === NO_BLOCK ? 1 : 0;
-    const rootA = roots.get(a.root)!;
-    const rootB = roots.get(b.root)!;
+
+    if (noA !== noB) return noA - noB;
+
+    const pathA = pathOf(a);
+    const pathB = pathOf(b);
+    let level = 0;
+
+    while (
+      level < pathA.length &&
+      level < pathB.length &&
+      pathA[level] === pathB[level]
+    ) {
+      level += 1;
+    }
+
+    // Один блок внутри другого: сначала внешний.
+    if (level === pathA.length || level === pathB.length) {
+      return pathA.length - pathB.length;
+    }
+
+    const boxA = subtrees.get(pathA.slice(0, level + 1).join("/"))!;
+    const boxB = subtrees.get(pathB.slice(0, level + 1).join("/"))!;
 
     return (
-      noA - noB ||
-      Math.round(rootA.bottom / 200) - Math.round(rootB.bottom / 200) ||
-      rootA.left - rootB.left ||
-      a.root.localeCompare(b.root) ||
-      a.depth - b.depth ||
-      a.bottom - b.bottom ||
-      a.left - b.left
+      Math.round(boxA.bottom / 200) - Math.round(boxB.bottom / 200) ||
+      boxA.left - boxB.left ||
+      pathA[level].localeCompare(pathB[level])
     );
   });
 

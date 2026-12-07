@@ -119,3 +119,18 @@ test("tools follow fastener names", () => {
     "Молоток",
   ]);
 });
+
+test("nested blocks stay right after their own module", () => {
+  const { blocks } = planAssemblySteps(
+    project([
+      panel("Боковина", "1/4", 600, 100),
+      panel("Дно ящика", "1/2/3", 0, 150),
+      panel("Боковина", "1/2", 0, 100),
+    ]),
+  );
+
+  assert.deepEqual(
+    blocks.map((block) => block.key),
+    ["1/2", "1/2/3", "1/4"],
+  );
+});
