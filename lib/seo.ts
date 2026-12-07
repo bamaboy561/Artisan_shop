@@ -17,7 +17,12 @@ export type JsonLdData = Record<string, unknown>;
 
 const fallbackSiteUrl = "https://artisan.shop.kg";
 const locale = "ru_KG";
-const defaultOgImage = "/opengraph-image";
+// Картинка превью ссылки (WhatsApp, Telegram, соцсети). При замене картинки
+// меняйте и имя файла: мессенджеры кэшируют превью по адресу.
+export const defaultOgImage = "/og/artisan-preview-2026-12.jpg";
+export const defaultOgImageAlt =
+  "Artisan — ЛДСП, фурнитура и распил в Бишкеке";
+const brandLogoImage = "/brand/artisan-icon-512.png";
 const localMarket = "Бишкеке";
 const dayNames = [
   "Sunday",
@@ -229,7 +234,8 @@ function openingHoursSpecification(branch: CompanyBranch) {
 
 export function organizationJsonLd(): JsonLdData {
   const branch = companyBranches[0];
-  const logoUrl = absoluteUrl(defaultOgImage);
+  const logoUrl = absoluteUrl(brandLogoImage);
+  const imageUrl = absoluteUrl(defaultOgImage);
 
   return {
     "@context": "https://schema.org",
@@ -241,7 +247,7 @@ export function organizationJsonLd(): JsonLdData {
         url: getSiteUrl(),
         sameAs: companySocialProfiles,
         logo: logoUrl,
-        image: logoUrl,
+        image: imageUrl,
         email: companyContacts.email,
         telephone: companyContacts.phone,
         address: {
@@ -294,7 +300,7 @@ export function organizationJsonLd(): JsonLdData {
         "@id": `${getSiteUrl()}/#branch-${companyBranch.slug}`,
         name: `${companyName} — ${companyBranch.name}`,
         url: absoluteUrl("/contacts"),
-        image: logoUrl,
+        image: imageUrl,
         telephone: companyContacts.phone,
         email: companyContacts.email,
         priceRange: "сом",

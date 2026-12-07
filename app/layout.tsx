@@ -4,7 +4,13 @@ import { IBM_Plex_Mono, Manrope, Onest, Unbounded } from "next/font/google";
 import { PwaInstallPrompt } from "@/components/pwa/pwa-install-prompt";
 import { PwaRegistration } from "@/components/pwa/pwa-registration";
 import { StructuredData } from "@/components/seo/structured-data";
-import { getSiteUrl, indexRobots, organizationJsonLd } from "@/lib/seo";
+import {
+  defaultOgImage,
+  defaultOgImageAlt,
+  getSiteUrl,
+  indexRobots,
+  organizationJsonLd,
+} from "@/lib/seo";
 import { companyName, siteDescription } from "@/lib/site-config";
 
 import "./globals.css";
@@ -62,11 +68,21 @@ export const metadata: Metadata = {
     siteName: companyName,
     locale: "ru_KG",
     type: "website",
+    images: [
+      {
+        url: defaultOgImage,
+        width: 1200,
+        height: 630,
+        alt: defaultOgImageAlt,
+        type: "image/jpeg",
+      },
+    ],
   },
   twitter: {
     card: "summary_large_image",
     title: `${companyName} | Материалы и сервис для мебельных проектов`,
     description: siteDescription,
+    images: [defaultOgImage],
   },
 };
 
