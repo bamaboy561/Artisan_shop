@@ -53,6 +53,7 @@ import { optimizeCutting } from "@/features/services/cut-optimizer";
 import type { DetailGroup } from "@/features/services/cut-list-import";
 import { DrillingEditor } from "@/features/services/drilling-editor";
 import { copyOnto } from "@/features/services/drilling-pro";
+import { OrderReview } from "@/features/services/order-review";
 import { drillingWarnings, isDrillingError } from "@/features/services/drilling-insights";
 import { connectorModel } from "@/features/services/connector-models";
 import {
@@ -4618,6 +4619,38 @@ export function CutCalculator({
           </div>
 
           <div className={step === 4 ? "" : "hidden"}>
+            {sizedRows.length > 0 ? (
+              <OrderReview
+                rows={sizedRows.map((row) => ({
+                  id: row.id,
+                  title: row.title.trim() || "Деталь",
+                  length: parsePositive(row.width),
+                  width: parsePositive(row.height),
+                  quantity: parsePositive(row.quantity) || 1,
+                  role: row.partRole,
+                  hardware: row.hardware ?? [],
+                  milling:
+                    [describeMilling(row.milling), describeChamfers(row.milling)]
+                      .filter(Boolean)
+                      .join("; ") || undefined,
+                  status: drillingStatus[row.id],
+                  problems: drillingProblems[row.id],
+                }))}
+                material={[
+                  ...new Set(
+                    requestPayload.material
+                      .replace(/^Материал:\s*/, "")
+                      .split(" · "),
+                  ),
+                ].join(" · ")}
+                edge={edgeOptionLabel}
+                thickness={materialThickness}
+                onOpenDrilling={(id) => {
+                  goToStep(2);
+                  setDrillingRowId(id);
+                }}
+              />
+            ) : null}
             <div
               id="cut-request-form"
               className="mt-4 rounded-[20px] border border-[color:var(--line)] bg-[var(--surface)] p-3 sm:p-4"
