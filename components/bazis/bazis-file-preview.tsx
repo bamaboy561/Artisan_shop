@@ -1,18 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
-import { BazisViewer } from "@/components/bazis/bazis-viewer";
-import { guessDecorColor } from "@/features/bazis/decor-color";
-import {
-  toBazisPartInfo,
-  type BazisViewProject,
-  type BazisViewResponse,
+import { AssemblyView } from "@/features/bazis/assembly/assembly-view";
+import type {
+  BazisViewProject,
+  BazisViewResponse,
 } from "@/features/bazis/project-view";
+import { companyContacts } from "@/lib/site-config";
 
-// Объёмный вид проекта Базиса сразу после выбора файла: в калькуляторе
-// распила и в форме приёма заказа. Файл только читается, копия на сайте
-// здесь не сохраняется.
+// Проект Базиса сразу после выбора файла: в калькуляторе распила и в форме
+// приёма заказа. Тот же вид, что на странице сборки по QR: 3D, сборка по
+// шагам с крепежом, фото как в рендере. Файл только читается, копия на
+// сайте здесь не сохраняется.
 export function BazisFilePreview({ file }: { file: File | null }) {
   const [project, setProject] = useState<BazisViewProject | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "error">("idle");
@@ -57,21 +57,6 @@ export function BazisFilePreview({ file }: { file: File | null }) {
     return () => controller.abort();
   }, [file]);
 
-  const boxes = useMemo(
-    () =>
-      (project?.panels ?? []).map((panel) => ({
-        ...panel.box,
-        thickness: panel.thickness,
-        tone: panel.material,
-        info: toBazisPartInfo(panel, project?.materials ?? []),
-      })),
-    [project],
-  );
-  const toneColors = useMemo(
-    () => (project?.materials ?? []).map((name) => guessDecorColor(name)),
-    [project],
-  );
-
   if (!file) {
     return null;
   }
@@ -93,18 +78,15 @@ export function BazisFilePreview({ file }: { file: File | null }) {
         </p>
       ) : null}
       {project ? (
-        <>
-          <p className="text-xs text-[var(--muted)]">
-            Деталей: {project.panels.length}. Материалы:{" "}
-            {project.materials.filter(Boolean).join("; ") || "не указаны"}.
-          </p>
-          <BazisViewer
-            boxes={boxes}
-            joints={project.joints}
-            toneColors={toneColors}
-            heightClassName="h-[42vh] min-h-64"
-          />
-        </>
+        <AssemblyView
+          // Новый файл — новый просмотр с чистыми отметками.
+          key={`${file.name}:${file.size}:${file.lastModified}`}
+          project={project}
+          initialPanel={null}
+          storageKey={`file:${file.name}:${file.size}`}
+          whatsapp={companyContacts.whatsapp}
+          embedded
+        />
       ) : null}
     </div>
   );
