@@ -64,6 +64,8 @@ export type PartHole =
       position: number;
       diameter: number;
       depth: number;
+      // Высота от лицевой пласти; нет — посередине толщины.
+      z?: number;
     };
 
 export type HardwareField = "count" | "offset" | "indent" | "spacing";
@@ -468,6 +470,7 @@ function sanitizePoints(value: unknown): PartHole[] {
           position: hole.position,
           diameter: hole.diameter,
           depth: hole.depth,
+          ...(finite(hole.z) ? { z: hole.z } : {}),
         },
       ];
     }
@@ -570,11 +573,12 @@ export function buildDrillingProgram(
     }
     const name = `Bore${round(hole.diameter)}`;
     tools.set(name, hole.diameter);
-    const z = round(thickness / 2);
+    const centered = hole.z === undefined;
+    const z = round(hole.z ?? thickness / 2);
     const tag = { top: "bt", bottom: "bb", left: "bl", right: "br" }[hole.side];
     const alongX = hole.side === "top" || hole.side === "bottom";
     const position = alongX ? hole.position : width - hole.position;
-    body += `<${tag} ver="2" ${alongX ? "x" : "y"}="${round(position)}" z="${z}" dp="${round(hole.depth)}" m="true" name="${name}"/>`;
+    body += `<${tag} ver="2" ${alongX ? "x" : "y"}="${round(position)}" z="${z}" dp="${round(hole.depth)}" m="${centered}" name="${name}"/>`;
   }
 
   const toolsXml = [...tools.entries()]

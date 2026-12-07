@@ -128,6 +128,8 @@ export type BazisPartHole =
       position: number;
       diameter: number;
       depth: number;
+      // Высота от лицевой пласти, если отверстие не посередине толщины.
+      z?: number;
     };
 
 export type BazisProject = {
@@ -925,7 +927,9 @@ export function bazisPartHoles(panel: BazisPanel): BazisPartHole[] {
       continue;
     }
 
-    // В торец: какой край ближе к точке входа.
+    // В торец: какой край ближе к точке входа. Высоту считаем от лицевой
+    // пласти, как в выгрузке GibLab.
+    const height = flip ? hole.z : thickness - hole.z;
     const distances = {
       left: Math.abs(point.x),
       right: Math.abs(length - point.x),
@@ -943,6 +947,9 @@ export function bazisPartHoles(panel: BazisPanel): BazisPartHole[] {
       ),
       diameter: hole.diameter,
       depth: holeRound(hole.depth),
+      ...(Math.abs(height - thickness / 2) > 0.05
+        ? { z: holeRound(height) }
+        : {}),
     });
   }
 
@@ -954,7 +961,7 @@ function holesKey(holes: BazisPartHole[]) {
     .map((hole) =>
       hole.kind === "face"
         ? `f${hole.x},${hole.y},${hole.diameter},${hole.depth},${hole.back ? 1 : 0}`
-        : `e${hole.side},${hole.position},${hole.diameter},${hole.depth}`,
+        : `e${hole.side},${hole.position},${hole.diameter},${hole.depth},${hole.z ?? ""}`,
     )
     .sort()
     .join(";");

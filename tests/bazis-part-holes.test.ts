@@ -128,3 +128,30 @@ test("imported detail carries holes in place and back program", () => {
   assert.doesNotMatch(front, /x="300"/);
   assert.match(back ?? "", /<bf x="300" y="513"/);
 });
+
+test("edge hole off the middle keeps its height in the program", () => {
+  const [row] = groupBazisPanels([
+    panel([
+      hole({ x: 100, y: 37 }),
+      hole({ x: 0, y: 200, z: 5, dx: 1, dz: 0, kind: "edge", depth: 34 }),
+    ]),
+  ]);
+  assert.deepEqual(row.partHoles[1], {
+    kind: "edge",
+    side: "left",
+    position: 200,
+    diameter: 5,
+    depth: 34,
+    z: 11,
+  });
+  const items = sanitizeHardware(
+    JSON.parse(JSON.stringify(bazisRowToDetail(row).hardware)),
+  );
+  const program = buildDrillingProgram(
+    hardwareHoles(items, 2000, 550, 16),
+    2000,
+    550,
+    16,
+  );
+  assert.match(program, /<bl ver="2" y="350" z="11" dp="34" m="false"/);
+});
