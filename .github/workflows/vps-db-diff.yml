@@ -77,14 +77,14 @@ jobs:
             [ -n "$table" ] || continue
             col=createdAt; [ "$has_created" = 1 ] || col=updatedAt
             psql "$(cat source.url)" -tA -c "select id::text from public.\"$table\" where \"$col\" >= '$SINCE_CLEAN'" | sort > new-src.txt
-            [ -s new-src.txt ] || continue
-            psql "$TARGET" -tA -c "select id::text from public.\"$table\"" | sort > all-dst.txt
-            MISSING=$(comm -23 new-src.txt all-dst.txt | wc -l)
-            CHANGED=0
+            : > upd-src.txt
             if [ "$has_updated" = 1 ]; then
               psql "$(cat source.url)" -tA -c "select id::text from public.\"$table\" where \"updatedAt\" >= '$SINCE_CLEAN'" | sort > upd-src.txt
-              CHANGED=$(comm -12 upd-src.txt all-dst.txt | wc -l)
             fi
+            [ -s new-src.txt ] || [ -s upd-src.txt ] || continue
+            psql "$TARGET" -tA -c "select id::text from public.\"$table\"" | sort > all-dst.txt
+            MISSING=$(comm -23 new-src.txt all-dst.txt | wc -l)
+            CHANGED=$(comm -12 upd-src.txt all-dst.txt | wc -l)
             if [ "$MISSING" != 0 ] || [ "$CHANGED" != 0 ]; then
               echo "$table: новых только в старой базе $MISSING, изменённых в старой базе $CHANGED"
               FOUND=1
