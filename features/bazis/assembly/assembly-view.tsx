@@ -1,7 +1,9 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import {
+  Camera,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -26,6 +28,12 @@ import {
   type BazisViewProject,
   toBazisPartInfo,
 } from "@/features/bazis/project-view";
+
+// Фото «как в рендере» тяжёлое (трассировка лучей): грузим только по кнопке.
+const PhotoRender = dynamic(
+  () => import("./photo-render").then((module) => module.PhotoRender),
+  { ssr: false },
+);
 
 // Страница сборки заказа по QR-коду (свой стиль Artisan, «Тёмный орех»).
 // Отметки «поставил» хранятся только в браузере сборщика.
@@ -204,6 +212,7 @@ export function AssemblyView({
   const [stepIndex, setStepIndex] = useState<number | null>(null);
   const [hideFronts, setHideFronts] = useState(false);
   const [exploded, setExploded] = useState(false);
+  const [photo, setPhoto] = useState(false);
   // Каждый выбор детали запускает показ её места заново.
   const [replay, setReplay] = useState(0);
   const [done, updateDone] = useDoneParts(storageKey, panels.length);
@@ -387,6 +396,14 @@ export function AssemblyView({
 
   return (
     <div className="theme-walnut min-h-svh">
+      {photo ? (
+        <PhotoRender
+          project={project}
+          hidden={hideFronts ? fronts : undefined}
+          title={project.orderName}
+          onClose={() => setPhoto(false)}
+        />
+      ) : null}
       <header className="sticky top-0 z-30 border-b border-[color:var(--line)] bg-[var(--background)]/95 backdrop-blur">
         <div className="flex items-center gap-4 px-4 py-3 sm:px-6">
           <ArtisanLogo className="h-[18px] w-auto shrink-0 sm:h-5" />
@@ -487,6 +504,14 @@ export function AssemblyView({
                   onClick={() => setExploded((current) => !current)}
                 >
                   Разнести
+                </button>
+                <button
+                  type="button"
+                  className={chip(false)}
+                  onClick={() => setPhoto(true)}
+                >
+                  <Camera className="size-4" />
+                  Фото как в рендере
                 </button>
               </>
             ) : null}
