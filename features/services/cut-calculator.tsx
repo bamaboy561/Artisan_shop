@@ -3859,7 +3859,7 @@ export function CutCalculator({
     <section
       id="cut-calculator"
       ref={calculatorSectionRef}
-      className="overflow-hidden rounded-[24px] border border-[color:var(--line)] bg-[var(--surface-strong)]"
+      className="overflow-clip rounded-[24px] border border-[color:var(--line)] bg-[var(--surface-strong)]"
     >
       <div className="grid gap-0 xl:grid-cols-[minmax(0,1fr)_340px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="p-3 sm:p-6 lg:p-7 xl:p-8">

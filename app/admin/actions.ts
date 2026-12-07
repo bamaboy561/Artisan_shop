@@ -177,6 +177,10 @@ import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { withBazisExtensions } from "@/lib/bazis-file";
+import {
+  isFileStorageConfigured,
+  putStoredFile,
+} from "@/lib/server/file-storage";
 
 type ManagerSnapshot = {
   firstName?: string | null;
@@ -583,20 +587,19 @@ function isAllowedProductImage(file: File) {
 }
 
 async function uploadProductImageFile(file: File, productSlug: string) {
-  if (!process.env.BLOB_READ_WRITE_TOKEN || !isAllowedProductImage(file)) {
+  if (!isFileStorageConfigured() || !isAllowedProductImage(file)) {
     return null;
   }
 
-  const { put } = await import("@vercel/blob");
   const safeSlug = sanitizeUploadSegment(productSlug) || "product";
   const safeFileName = sanitizeUploadSegment(file.name) || "image";
   const pathname = `products/${safeSlug}/${Date.now()}-${safeFileName}`;
-  const blob = await put(pathname, file, {
-    access: "public",
+  const stored = await putStoredFile(pathname, file, {
     addRandomSuffix: true,
+    contentType: file.type || undefined,
   });
 
-  return blob.url;
+  return stored.url;
 }
 
 async function resolveProductImageUrls(

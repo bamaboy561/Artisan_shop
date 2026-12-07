@@ -1,0 +1,94 @@
+name: "Сервер: файлы из Vercel"
+
+# Переносит файлы сайта (фото товаров, файлы заявок, фото смен, проекты
+# Базиса) из Vercel Blob в папку на сервере /srv/artisan/shared/files.
+#   size   — только посчитать, сколько файлов и мегабайт
+#   copy   — скачать на сервер то, чего там ещё нет (можно запускать повторно)
+#   switch — copy, затем заменить в базе адреса Vercel Blob на /files/...
+#            (перед заменой делается копия базы)
+# В лог идут только числа, без адресов и имён файлов.
+#
+# Секреты: VPS_HOST, VPS_SSH_KEY.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Действие"
+        type: choice
+        options: [size, copy, switch]
+        default: size
+
+concurrency:
+  group: vps-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  files:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: SSH к серверу
+        uses: ./.github/actions/vps-ssh
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+
+      - name: Ключ Vercel Blob с сервера
+        run: |
+          umask 077
+          # Значения в .env в кавычках: читаем тем же разбором, что и сайт.
+          ssh vps "node --env-file=/srv/artisan/shared/.env -p 'process.env.BLOB_READ_WRITE_TOKEN || \"\"'" > blob.token
+          test -s blob.token || { echo "На сервере нет BLOB_READ_WRITE_TOKEN"; exit 1; }
+          echo "::add-mask::$(cat blob.token)"
+
+      - name: Сколько файлов
+        if: inputs.action == 'size'
+        run: BLOB_READ_WRITE_TOKEN="$(cat blob.token)" node deploy/vps/blob-copy.mjs size
+
+      - name: Скачать недостающие
+        if: inputs.action != 'size'
+        run: |
+          ssh vps 'mkdir -p /srv/artisan/shared/files && chmod 0750 /srv/artisan/shared/files'
+          ssh vps 'cd /srv/artisan/shared/files && find . -type f -printf "%P\n"' > on-server.txt || true
+          mkdir -p files
+          BLOB_READ_WRITE_TOKEN="$(cat blob.token)" node deploy/vps/blob-copy.mjs copy files on-server.txt
+
+      - name: Отправить на сервер
+        if: inputs.action != 'size'
+        run: |
+          # Входящий канал сервера ~1 Мбит/с: --partial позволяет докачать при обрыве.
+          for attempt in 1 2 3 4 5 6 7 8; do
+            if rsync -a --partial --timeout=180 files/ vps:/srv/artisan/shared/files/; then break; fi
+            echo "Обрыв, повтор $attempt"; sleep 15
+            [ "$attempt" = 8 ] && exit 1
+          done
+          ssh vps 'echo "На сервере файлов: $(find /srv/artisan/shared/files -type f | wc -l), $(du -sm /srv/artisan/shared/files | cut -f1) МБ"'
+
+      - name: Заменить адреса в базе
+        if: inputs.action == 'switch'
+        run: |
+          test -s blob-bases.txt || { echo "Нет адреса хранилища"; exit 1; }
+          scp -q blob-bases.txt vps:/tmp/blob-bases.txt
+          scp -q deploy/vps/blob-rewrite.sql vps:/tmp/blob-rewrite.sql
+          ssh vps 'set -e; set -a; . /srv/artisan/shared/db.env; set +a
+            URL="${DATABASE_URL%%\?*}"
+            pg_dump "$URL" -Fc -f "/srv/artisan/backups/artisan-before-files-$(date +%Y-%m-%d-%H%M).dump"
+            echo "Копия базы перед заменой сделана"
+            while IFS= read -r base; do
+              [ -n "$base" ] || continue
+              psql "$URL" -v ON_ERROR_STOP=1 -q -v base="$base" -f /tmp/blob-rewrite.sql
+            done < /tmp/blob-bases.txt
+            rm -f /tmp/blob-bases.txt /tmp/blob-rewrite.sql'
+
+      - name: Убрать ключи
+        if: always()
+        run: rm -rf ~/.ssh/id_ed25519 blob.token files on-server.txt blob-bases.txt
