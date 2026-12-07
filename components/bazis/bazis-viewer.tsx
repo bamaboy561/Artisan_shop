@@ -85,6 +85,8 @@ const PART_FLY_MS = 650;
 const PART_STEP_MS = 160;
 const BUILD_MAX_MS = 9000;
 const SELECT_COLOR = [64, 128, 176];
+// Поставленная деталь на странице сборки.
+const DONE_COLOR = [127, 191, 138];
 const HOLE_COLOR = "rgba(38, 28, 20, 0.85)";
 // Нажатие, а не поворот: палец сдвинулся меньше чем на столько пикселей.
 const TAP_SLOP = 6;
@@ -696,6 +698,14 @@ export function BazisViewer({
   animationKey,
   defaultSelected = null,
   defaultExploded = false,
+  bare = false,
+  selectedIndex,
+  onSelectChange,
+  hiddenBoxes,
+  doneBoxes,
+  exploded,
+  selectColor,
+  canvasClassName = "bg-[#f6f4f0]",
 }: {
   boxes: BazisViewerBox[];
   // Пары деталей, скреплённых одной фурнитурой: по ним строится порядок
@@ -718,6 +728,23 @@ export function BazisViewer({
   defaultSelected?: number | null;
   // Открыть макет сразу разобранным.
   defaultExploded?: boolean;
+  // Только окно макета: без ряда кнопок, своей карточки детали и подсказки.
+  // Страница сборки рисует их сама (features/bazis/assembly).
+  bare?: boolean;
+  // Выбранная деталь задаётся снаружи (строка списка) и сообщается наружу
+  // (нажатие на макете).
+  selectedIndex?: number | null;
+  onSelectChange?: (index: number | null) => void;
+  // Детали, которые не рисуются (например, фасады).
+  hiddenBoxes?: number[];
+  // Уже поставленные детали: слегка зеленеют.
+  doneBoxes?: number[];
+  // Разобрать или собрать изделие кнопкой снаружи.
+  exploded?: boolean;
+  // Цвет выбранной детали (красный, зелёный, синий).
+  selectColor?: number[];
+  // Фон окна макета.
+  canvasClassName?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [view, setView] = useState<ViewState>(DEFAULT_VIEW);
@@ -791,18 +818,35 @@ export function BazisViewer({
       : null,
   );
   const [hovered, setHovered] = useState<number | null>(null);
+  // Выбор задан снаружи (страница сборки): берём его, а не свой.
   const selectedBox =
-    selected !== null &&
-    boxes[selected.index] &&
-    partSignature(boxes[selected.index]) === selected.signature
-      ? selected.index
-      : null;
-  const setSelected = (index: number | null) =>
+    selectedIndex !== undefined
+      ? selectedIndex !== null && boxes[selectedIndex]
+        ? selectedIndex
+        : null
+      : selected !== null &&
+          boxes[selected.index] &&
+          partSignature(boxes[selected.index]) === selected.signature
+        ? selected.index
+        : null;
+  const setSelected = (index: number | null) => {
+    const next = index !== null && boxes[index] ? index : null;
+
     setSelectedPart(
-      index !== null && boxes[index]
-        ? { index, signature: partSignature(boxes[index]) }
+      next !== null
+        ? { index: next, signature: partSignature(boxes[next]) }
         : null,
     );
+    onSelectChange?.(next);
+  };
+  const hiddenSet = useMemo(
+    () => (hiddenBoxes?.length ? new Set(hiddenBoxes) : null),
+    [hiddenBoxes],
+  );
+  const doneSet = useMemo(
+    () => (doneBoxes?.length ? new Set(doneBoxes) : null),
+    [doneBoxes],
+  );
   // Грани, нарисованные в последний раз, в экранных точках: по ним ищем
   // деталь под пальцем. Последние в списке лежат сверху.
   const hitFaces = useRef<Array<{ box: number; points: number[][] }>>([]);
@@ -886,6 +930,30 @@ export function BazisViewer({
 
     explodeFrame.current = requestAnimationFrame(tick);
   }
+
+  // Кнопка «Разнести» снаружи окна (страница сборки).
+  const explodeRef = useRef(animateExplode);
+  const firstExploded = useRef(true);
+
+  useEffect(() => {
+    explodeRef.current = animateExplode;
+  });
+
+  useEffect(() => {
+    if (exploded === undefined) {
+      return;
+    }
+
+    if (firstExploded.current) {
+      firstExploded.current = false;
+
+      if (exploded === defaultExploded) {
+        return;
+      }
+    }
+
+    explodeRef.current(exploded ? 1 : 0);
+  }, [exploded, defaultExploded]);
 
   // Разбирает один блок (ящик): его детали расходятся, остальное изделие
   // стоит собранным. null — собрать блок обратно.
@@ -1431,8 +1499,9 @@ export function BazisViewer({
         const normal = rotate(face.normal);
         const { offset, appear } = placement[face.box];
 
-        // Грань смотрит от зрителя или деталь ещё не вылетела: не рисуем.
-        if (normal[2] <= 0.001 || appear <= 0) {
+        // Грань смотрит от зрителя, деталь ещё не вылетела или скрыта
+        // (фасады): не рисуем.
+        if (normal[2] <= 0.001 || appear <= 0 || hiddenSet?.has(face.box)) {
           return null;
         }
 
@@ -1514,15 +1583,20 @@ export function BazisViewer({
           : (dimOthers && !inOpenBlock) ||
             (highlightTone !== null && face.tone !== highlightTone);
       const base = isSelected
-        ? SELECT_COLOR
+        ? (selectColor ?? SELECT_COLOR)
         : muted
           ? [226, 224, 220]
           : isMarked
             ? markColor
             : selecting
               ? MARK_COLOR
-              : (toneColors?.[face.tone] ??
-                palette[face.tone % palette.length]);
+              : doneSet?.has(face.box)
+                ? (
+                    toneColors?.[face.tone] ??
+                    palette[face.tone % palette.length]
+                  ).map((value, index) => mix(value, DONE_COLOR[index], 0.45))
+                : (toneColors?.[face.tone] ??
+                  palette[face.tone % palette.length]);
       // Деталь под мышью чуть светлее.
       const color =
         face.box === hovered && !isSelected
@@ -1731,6 +1805,9 @@ export function BazisViewer({
     explodedBlock,
     focusTarget,
     focused,
+    hiddenSet,
+    doneSet,
+    selectColor,
     highlightTone,
     hovered,
     markedBoxes,
@@ -1902,62 +1979,64 @@ export function BazisViewer({
       }
     >
       {/* На телефоне кнопки в одну строку с прокруткой, а не в 3–4 ряда. */}
-      <div className="-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-0.5 whitespace-nowrap [scrollbar-width:none] sm:flex-wrap sm:overflow-visible">
-        {views.map((item) => (
+      {bare ? null : (
+        <div className="-mx-1 flex [scrollbar-width:none] items-center gap-2 overflow-x-auto px-1 pb-0.5 whitespace-nowrap sm:flex-wrap sm:overflow-visible">
+          {views.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={() => {
+                stopAnimation();
+                stopSpin();
+                setFocused(false);
+                setView({ ...DEFAULT_VIEW, yaw: item.yaw, pitch: item.pitch });
+              }}
+              className={buttonClassName}
+            >
+              {item.label}
+            </button>
+          ))}
           <button
-            key={item.label}
             type="button"
-            onClick={() => {
-              stopAnimation();
-              stopSpin();
-              setFocused(false);
-              setView({ ...DEFAULT_VIEW, yaw: item.yaw, pitch: item.pitch });
-            }}
+            onClick={() => animateExplode(explode > 0.5 ? 0 : 1)}
             className={buttonClassName}
           >
-            {item.label}
+            {explode > 0.5 ? "Собрать" : "Разобрать"}
           </button>
-        ))}
-        <button
-          type="button"
-          onClick={() => animateExplode(explode > 0.5 ? 0 : 1)}
-          className={buttonClassName}
-        >
-          {explode > 0.5 ? "Собрать" : "Разобрать"}
-        </button>
-        <button
-          type="button"
-          onClick={() => (building !== null ? stopBuilding() : playBuild())}
-          className={buttonClassName}
-        >
-          {building !== null ? "Остановить сборку" : "▶ Анимация сборки"}
-        </button>
-        <button
-          type="button"
-          onClick={() => (step === null ? goToStep(1) : leaveSteps())}
-          aria-pressed={step !== null}
-          className={`${buttonClassName} ${step !== null ? "border-[color:var(--line-strong)] bg-[#171714] text-white hover:bg-[#2b2b27]" : ""}`}
-        >
-          {step === null ? "Сборка по шагам" : "Выйти из сборки по шагам"}
-        </button>
-        <label className="flex min-w-44 shrink-0 items-center gap-2 text-xs text-[var(--muted)] sm:max-w-72 sm:min-w-48 sm:flex-1 sm:shrink">
-          <span className="whitespace-nowrap">Разнести детали</span>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={Math.round(explode * 100)}
-            onChange={(event) => {
-              stopBuilding();
-              cancelAnimationFrame(explodeFrame.current);
-              setStep(null);
-              setExplode(Number(event.target.value) / 100);
-            }}
-            className="w-full accent-[#a94730]"
-          />
-        </label>
-      </div>
-      {step !== null ? (
+          <button
+            type="button"
+            onClick={() => (building !== null ? stopBuilding() : playBuild())}
+            className={buttonClassName}
+          >
+            {building !== null ? "Остановить сборку" : "▶ Анимация сборки"}
+          </button>
+          <button
+            type="button"
+            onClick={() => (step === null ? goToStep(1) : leaveSteps())}
+            aria-pressed={step !== null}
+            className={`${buttonClassName} ${step !== null ? "border-[color:var(--line-strong)] bg-[#171714] text-white hover:bg-[#2b2b27]" : ""}`}
+          >
+            {step === null ? "Сборка по шагам" : "Выйти из сборки по шагам"}
+          </button>
+          <label className="flex min-w-44 shrink-0 items-center gap-2 text-xs text-[var(--muted)] sm:max-w-72 sm:min-w-48 sm:flex-1 sm:shrink">
+            <span className="whitespace-nowrap">Разнести детали</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(explode * 100)}
+              onChange={(event) => {
+                stopBuilding();
+                cancelAnimationFrame(explodeFrame.current);
+                setStep(null);
+                setExplode(Number(event.target.value) / 100);
+              }}
+              className="w-full accent-[#a94730]"
+            />
+          </label>
+        </div>
+      )}
+      {step !== null && !bare ? (
         <div className="flex flex-wrap items-center gap-2 border border-[color:var(--line-strong)] bg-[var(--surface-strong)] px-3 py-2 text-sm text-[var(--foreground)]">
           <button
             type="button"
@@ -1997,7 +2076,7 @@ export function BazisViewer({
           </span>
         </div>
       ) : null}
-      {explodedBlock !== null && step === null ? (
+      {explodedBlock !== null && step === null && !bare ? (
         <div className="flex flex-wrap items-center gap-2 border border-[color:var(--line-strong)] bg-[var(--surface-strong)] px-3 py-2 text-sm text-[var(--foreground)]">
           <p className="min-w-0 flex-1">
             <span className="font-semibold">
@@ -2028,7 +2107,7 @@ export function BazisViewer({
             ref={canvasRef}
             role="img"
             aria-label="Объёмный вид проекта. Вращайте мышью или пальцем, двигайте правой кнопкой или двумя пальцами."
-            className={`${expanded ? "h-full" : heightClassName} block w-full cursor-grab touch-none border border-[color:var(--line)] bg-[#f6f4f0] active:cursor-grabbing`}
+            className={`${expanded ? "h-full" : heightClassName} block w-full cursor-grab touch-none border border-[color:var(--line)] ${canvasClassName} active:cursor-grabbing`}
             onContextMenu={(event) => event.preventDefault()}
             onPointerDown={(event) => {
               stopAnimation();
@@ -2252,7 +2331,7 @@ export function BazisViewer({
             </button>
           </div>
         </div>
-        {selectedBox !== null ? (
+        {selectedBox !== null && !bare ? (
           <aside
             aria-live="polite"
             className={`grid gap-2 border border-[color:var(--line)] bg-[var(--surface-strong)]/95 p-3 text-sm shadow-sm sm:absolute sm:top-3 sm:right-3 sm:w-80 ${expanded ? "absolute top-2 right-2 left-2 max-h-[45%] overflow-y-auto sm:left-auto" : ""}`}
@@ -2310,7 +2389,7 @@ export function BazisViewer({
         ) : null}
       </div>
       <p
-        className={`text-xs leading-5 text-[var(--muted)] ${expanded ? "hidden sm:block" : ""}`}
+        className={`text-xs leading-5 text-[var(--muted)] ${expanded ? "hidden sm:block" : ""} ${bare ? "hidden" : ""}`}
       >
         <span className="hidden sm:inline">
           Вращать — левой кнопкой мыши, двигать — правой кнопкой или с Shift,

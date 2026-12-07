@@ -1,10 +1,8 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 
-import {
-  loadBazisViewProject,
-  PartPageView,
-  type PartPageResult,
-} from "@/features/bazis/part-page";
+import { loadBazisViewProject, PartPageView } from "@/features/bazis/part-page";
+import { createBazisPartToken } from "@/lib/server/bazis-part-link";
 import { parseGibLabPartPosition } from "@/features/production/giblab-orders";
 import { resolveBazisProjectCode } from "@/lib/server/bazis-project-code";
 
@@ -31,10 +29,13 @@ type GibLabPartPageProps = {
 const first = (value: string | string[] | undefined) =>
   (Array.isArray(value) ? value[0] : value) ?? "";
 
+// Найденная деталь открывается на странице сборки (/sborka/<код детали>).
+type Found = { requestId: string; fileId: string; panelIndex: number };
+
 async function loadProject(
   codeText: string,
   position: string,
-): Promise<PartPageResult> {
+): Promise<Found | "expired" | null> {
   if (!codeText || !position || codeText.length > 300) {
     return null;
   }
@@ -50,10 +51,8 @@ async function loadProject(
   }
 
   const target = parseGibLabPartPosition(position, ref.fileIds.length);
-  const project = await loadBazisViewProject(
-    ref.requestId,
-    ref.fileIds[target.fileIndex] ?? ref.fileId,
-  );
+  const fileId = ref.fileIds[target.fileIndex] ?? ref.fileId;
+  const project = await loadBazisViewProject(ref.requestId, fileId);
   // «007» и «7» считаем одной позицией.
   const normalize = (value: string) => value.trim().replace(/^0+(?=\d)/, "");
   const wanted = normalize(target.position);
@@ -62,14 +61,16 @@ async function loadProject(
       (panel) => normalize(panel.position) === wanted,
     ) ?? -1;
 
-  return project && panelIndex >= 0 ? { project, panelIndex } : null;
+  return project && panelIndex >= 0
+    ? { requestId: ref.requestId, fileId, panelIndex }
+    : null;
 }
 
 export default async function GibLabPartPage({
   searchParams,
 }: GibLabPartPageProps) {
   const query = await searchParams;
-  let found: PartPageResult = null;
+  let found: Found | "expired" | null = null;
 
   try {
     found = await loadProject(
@@ -78,6 +79,10 @@ export default async function GibLabPartPage({
     );
   } catch (error) {
     console.error("[bazis:giblab-part-page]", error);
+  }
+
+  if (found && found !== "expired") {
+    redirect(`/sborka/${createBazisPartToken(found)}`);
   }
 
   return <PartPageView found={found} />;
