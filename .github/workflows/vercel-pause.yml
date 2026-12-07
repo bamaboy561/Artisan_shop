@@ -1,0 +1,36 @@
+name: "Vercel: пауза старого сайта"
+
+# Ставит старый проект на Vercel на паузу (сайт перестаёт отвечать) или
+# снимает с паузы. Проект и файлы Vercel Blob не удаляются.
+#
+# Секрет: VERCEL_TOKEN.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Действие"
+        type: choice
+        options: [pause, unpause]
+        default: pause
+
+permissions:
+  contents: read
+
+jobs:
+  pause:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Пауза на Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: python3 deploy/vps/vercel-pause.py "${{ inputs.action }}"
+
+      - name: Проверка старого адреса
+        if: inputs.action == 'pause'
+        run: |
+          sleep 20
+          code=$(curl -s -o /dev/null -w '%{http_code}' --resolve artisan.shop.kg:443:76.76.21.21 https://artisan.shop.kg/ || true)
+          echo "Старый сайт на Vercel отвечает кодом $code"
