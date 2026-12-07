@@ -106,7 +106,9 @@ export function fixedShelf(
       ...createHardware("confirmatEdge", "left"),
       ...places,
       mirror: true,
-      holes: [{ diameter: 5, depth: Math.max(40, 60 - thickness) }],
+      // Как в библиотеке Базиса для евровинта 7×50: вместе с боковиной
+      // 51 мм, то есть в торец полки 51 − толщина боковины.
+      holes: [{ diameter: 5, depth: Math.max(30, 51 - thickness) }],
     },
   ];
 }
