@@ -1,0 +1,910 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import { useMemo, useState, useSyncExternalStore } from "react";
+import {
+  Camera,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Footprints,
+  Layers,
+  MessageCircle,
+  Package,
+  ScanLine,
+} from "lucide-react";
+
+import { BazisViewer } from "@/components/bazis/bazis-viewer";
+import { ArtisanLogo } from "@/components/brand/artisan-logo";
+import { guessDecorColor } from "@/features/bazis/decor-color";
+import {
+  describeEdgedSides,
+  findSameParts,
+  getPartGroupKey,
+} from "@/features/bazis/part-groups";
+import { planAssemblySteps } from "@/features/bazis/assembly/steps";
+import {
+  type BazisViewPanel,
+  type BazisViewProject,
+  toBazisPartInfo,
+} from "@/features/bazis/project-view";
+
+// Фото «как в рендере» тяжёлое (трассировка лучей): грузим только по кнопке.
+const PhotoRender = dynamic(
+  () => import("./photo-render").then((module) => module.PhotoRender),
+  { ssr: false },
+);
+
+// Страница сборки заказа по QR-коду (свой стиль Artisan, «Тёмный орех»).
+// Отметки «поставил» хранятся только в браузере сборщика.
+
+const numberFormatter = new Intl.NumberFormat("ru-RU", {
+  maximumFractionDigits: 1,
+});
+const STORAGE_PREFIX = "artisan:sborka:v1:";
+// Янтарь сайта для выбранной детали на макете.
+const AMBER = [232, 176, 75];
+const NO_BLOCK = "Без блока";
+
+export function isFrontPanel(panel: Pick<BazisViewPanel, "name">) {
+  return /фасад|двер|фронт/i.test(panel.name);
+}
+
+function size(panel: BazisViewPanel) {
+  return `${numberFormatter.format(panel.length)} × ${numberFormatter.format(panel.width)}`;
+}
+
+// «№ 3», «№ 1–2», «№ 4, 9, 12».
+function positionsLabel(panels: BazisViewPanel[], indexes: number[]) {
+  const values = indexes.map((index) => panels[index].position).filter(Boolean);
+
+  if (values.length === 0) {
+    return "";
+  }
+
+  const numbers = values.map(Number);
+
+  if (
+    numbers.every(Number.isInteger) &&
+    numbers.length > 1 &&
+    numbers.every(
+      (value, index) => index === 0 || value === numbers[index - 1] + 1,
+    )
+  ) {
+    return `№ ${numbers[0]}–${numbers[numbers.length - 1]}`;
+  }
+
+  return values.length > 3
+    ? `№ ${values.slice(0, 3).join(", ")}…`
+    : `№ ${values.join(", ")}`;
+}
+
+function pluralParts(count: number) {
+  const last = count % 10;
+  const lastTwo = count % 100;
+
+  if (last === 1 && lastTwo !== 11) return "деталь";
+  if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) return "детали";
+  return "деталей";
+}
+
+// Отметки «поставил» в localStorage. Через useSyncExternalStore: на сервере
+// отметок нет, в браузере они читаются без лишнего кадра и обновляются
+// между вкладками.
+const doneListeners = new Set<() => void>();
+
+function subscribeDone(listener: () => void) {
+  doneListeners.add(listener);
+  window.addEventListener("storage", listener);
+
+  return () => {
+    doneListeners.delete(listener);
+    window.removeEventListener("storage", listener);
+  };
+}
+
+// Если браузер не даёт сохранить (приватный режим, нет места), отметки
+// живут в памяти до перезагрузки страницы: кнопка всё равно работает.
+const memoryMarks = new Map<string, string>();
+
+function readStorage(key: string) {
+  const inMemory = memoryMarks.get(key);
+
+  if (inMemory !== undefined) {
+    return inMemory;
+  }
+
+  try {
+    return window.localStorage.getItem(key) ?? "[]";
+  } catch {
+    return "[]";
+  }
+}
+
+function useDoneParts(storageKey: string, total: number) {
+  const key = `${STORAGE_PREFIX}${storageKey}`;
+  const raw = useSyncExternalStore(
+    subscribeDone,
+    () => readStorage(key),
+    () => "[]",
+  );
+  const done = useMemo(() => {
+    try {
+      const saved: unknown = JSON.parse(raw);
+
+      return new Set(
+        Array.isArray(saved)
+          ? saved.filter(
+              (value): value is number =>
+                Number.isInteger(value) && value >= 0 && value < total,
+            )
+          : [],
+      );
+    } catch {
+      return new Set<number>();
+    }
+  }, [raw, total]);
+
+  const update = (change: (current: Set<number>) => Set<number>) => {
+    const value = JSON.stringify([...change(done)]);
+
+    try {
+      window.localStorage.setItem(key, value);
+      memoryMarks.delete(key);
+    } catch {
+      memoryMarks.set(key, value);
+    }
+
+    doneListeners.forEach((listener) => listener());
+  };
+
+  return [done, update] as const;
+}
+
+export function AssemblyNotice({
+  title,
+  text,
+}: {
+  title: string;
+  text: string;
+}) {
+  return (
+    <div className="theme-walnut flex min-h-svh flex-col">
+      <header className="flex items-center justify-between px-4 py-4 sm:px-8">
+        <ArtisanLogo className="h-5 w-auto" />
+      </header>
+      <main className="mx-auto grid w-full max-w-lg flex-1 content-center gap-3 px-4 pb-20">
+        <h1 className="text-2xl font-bold">{title}</h1>
+        <p className="leading-6 text-[var(--muted)]">{text}</p>
+      </main>
+    </div>
+  );
+}
+
+type PartRow = {
+  key: string;
+  indexes: number[];
+  panel: BazisViewPanel;
+};
+
+type BlockGroup = {
+  key: string;
+  label: string;
+  rows: PartRow[];
+  total: number;
+};
+
+export function AssemblyView({
+  project,
+  initialPanel,
+  storageKey,
+  whatsapp,
+}: {
+  project: BazisViewProject;
+  initialPanel: number | null;
+  storageKey: string;
+  whatsapp: string;
+}) {
+  const panels = project.panels;
+  const [selected, setSelected] = useState<number | null>(initialPanel);
+  const [tab, setTab] = useState<"parts" | "hardware">("parts");
+  // «По шагам»: номер текущего шага; null — обычный просмотр изделия.
+  const [stepIndex, setStepIndex] = useState<number | null>(null);
+  const [hideFronts, setHideFronts] = useState(false);
+  const [exploded, setExploded] = useState(false);
+  const [photo, setPhoto] = useState(false);
+  // Каждый выбор детали запускает показ её места заново.
+  const [replay, setReplay] = useState(0);
+  const [done, updateDone] = useDoneParts(storageKey, panels.length);
+
+  const boxes = useMemo(
+    () =>
+      panels.map((panel) => ({
+        ...panel.box,
+        thickness: panel.thickness,
+        tone: panel.material,
+        info: toBazisPartInfo(panel, project.materials),
+      })),
+    [panels, project.materials],
+  );
+  const toneColors = useMemo(
+    () => project.materials.map((name) => guessDecorColor(name)),
+    [project.materials],
+  );
+  const fronts = useMemo(
+    () =>
+      panels.flatMap((panel, index) => (isFrontPanel(panel) ? [index] : [])),
+    [panels],
+  );
+  const sameParts = useMemo(
+    () => (selected !== null ? findSameParts(panels, selected) : undefined),
+    [panels, selected],
+  );
+  const groups = useMemo<BlockGroup[]>(() => {
+    const blocks = new Map<string, BlockGroup>();
+
+    panels.forEach((panel, index) => {
+      const blockKey = panel.blockId || panel.block || NO_BLOCK;
+      const block =
+        blocks.get(blockKey) ??
+        ({
+          key: blockKey,
+          label: panel.block || NO_BLOCK,
+          rows: [],
+          total: 0,
+        } satisfies BlockGroup);
+      const rowKey = getPartGroupKey(panel);
+      const row = block.rows.find((item) => item.key === rowKey);
+
+      if (row) {
+        row.indexes.push(index);
+      } else {
+        block.rows.push({ key: rowKey, indexes: [index], panel });
+      }
+
+      block.total += 1;
+      blocks.set(blockKey, block);
+    });
+
+    return [...blocks.values()];
+  }, [panels]);
+  const plan = useMemo(() => planAssemblySteps(project), [project]);
+  const step = stepIndex !== null ? plan.steps[stepIndex] : null;
+  const stepOfPanel = useMemo(() => {
+    const map = new Map<number, number>();
+
+    plan.steps.forEach((item, index) => map.set(item.panel, index));
+    return map;
+  }, [plan]);
+  const hiddenBoxes = useMemo(() => {
+    if (stepIndex !== null) {
+      // В сборке по шагам видно то, что отмечено «Поставил», и текущую деталь.
+      const current = plan.steps[stepIndex]?.panel;
+
+      return plan.steps
+        .map((item) => item.panel)
+        .filter((panel) => panel !== current && !done.has(panel));
+    }
+
+    return hideFronts
+      ? fronts.filter((index) => index !== selected)
+      : undefined;
+  }, [done, fronts, hideFronts, plan, selected, stepIndex]);
+  const doneList = useMemo(() => [...done], [done]);
+
+  const goToStep = (index: number) => {
+    const next = Math.max(0, Math.min(plan.steps.length - 1, index));
+
+    setStepIndex(next);
+    setSelected(plan.steps[next]?.panel ?? null);
+  };
+  const startSteps = () => {
+    // Продолжаем с первой не поставленной детали.
+    const firstOpen = plan.steps.findIndex((item) => !done.has(item.panel));
+
+    goToStep(firstOpen >= 0 ? firstOpen : 0);
+  };
+  const leaveSteps = () => {
+    setStepIndex(null);
+    setSelected(null);
+  };
+  const stepDone = () => {
+    if (!step || stepIndex === null) return;
+    updateDone((current) => new Set(current).add(step.panel));
+
+    if (stepIndex < plan.steps.length - 1) {
+      goToStep(stepIndex + 1);
+    }
+  };
+
+  const select = (index: number | null) => {
+    if (stepIndex !== null) {
+      // Нажатие на поставленную деталь — к её шагу.
+      const target = index !== null ? stepOfPanel.get(index) : undefined;
+
+      if (target !== undefined) goToStep(target);
+      return;
+    }
+
+    setSelected(index);
+
+    if (index !== null) {
+      setReplay((current) => current + 1);
+    }
+  };
+
+  const panel = selected !== null ? panels[selected] : null;
+  const sameCount = sameParts?.length ?? 0;
+  const sameDone = sameParts?.filter((index) => done.has(index)).length ?? 0;
+  const selectedDone = selected !== null && done.has(selected);
+  // Одинаковые детали взаимозаменяемы: отмечаем ту, что отсканировали, а
+  // если она уже стоит — следующую такую же.
+  const nextToMark =
+    selected === null
+      ? null
+      : !selectedDone
+        ? selected
+        : (sameParts?.find((index) => !done.has(index)) ?? null);
+
+  const markPlaced = () => {
+    if (nextToMark === null) return;
+    updateDone((current) => new Set(current).add(nextToMark));
+  };
+  const unmark = () => {
+    if (selected === null) return;
+    const target = selectedDone
+      ? selected
+      : [...(sameParts ?? [])].reverse().find((index) => done.has(index));
+
+    if (target === undefined) return;
+    updateDone((current) => {
+      const next = new Set(current);
+      next.delete(target);
+      return next;
+    });
+  };
+
+  const progress = panels.length > 0 ? done.size / panels.length : 0;
+  const askText = encodeURIComponent(
+    `Вопрос по сборке: ${project.orderName || "заказ"}${panel ? `, деталь № ${panel.position} «${panel.name}»` : ""}`,
+  );
+  const askHref = `${whatsapp}?text=${askText}`;
+  const facts: Array<[string, string]> = panel
+    ? [
+        [
+          "Размер",
+          `${size(panel)} × ${numberFormatter.format(panel.thickness)}`,
+        ],
+        ["Материал", project.materials[panel.material] || "не указан"],
+        [
+          "Кромка",
+          describeEdgedSides(panel.edgedLengthSides, panel.edgedWidthSides),
+        ],
+        [
+          "Присадка",
+          panel.drillHoles?.length ? `${panel.drillHoles.length} отв.` : "нет",
+        ],
+      ]
+    : [];
+
+  const chip = (active: boolean) =>
+    `inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-semibold transition ${
+      active
+        ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)]"
+        : "border-[color:var(--line-strong)] text-[var(--muted)] hover:text-[var(--foreground)]"
+    }`;
+
+  return (
+    <div className="theme-walnut min-h-svh">
+      {photo ? (
+        <PhotoRender
+          project={project}
+          hidden={hideFronts ? fronts : undefined}
+          title={project.orderName}
+          onClose={() => setPhoto(false)}
+        />
+      ) : null}
+      <header className="sticky top-0 z-30 border-b border-[color:var(--line)] bg-[var(--background)]/95 backdrop-blur">
+        <div className="flex items-center gap-4 px-4 py-3 sm:px-6">
+          <ArtisanLogo className="h-[18px] w-auto shrink-0 sm:h-5" />
+          <span className="hidden h-6 w-px bg-[var(--line-strong)] lg:block" />
+          <h1 className="hidden min-w-0 truncate text-[17px] font-semibold lg:block">
+            {project.orderName || "Заказ"}{" "}
+            <span className="font-normal text-[var(--muted)]">
+              · {panels.length} {pluralParts(panels.length)}
+            </span>
+          </h1>
+          <div className="ml-auto flex items-center gap-3">
+            <div className="hidden items-center gap-3 text-[13px] text-[var(--muted)] sm:flex">
+              <div className="h-1.5 w-40 overflow-hidden rounded-full bg-[var(--line)] lg:w-56">
+                <div
+                  className="h-full rounded-full bg-[var(--accent)] transition-[width]"
+                  style={{ width: `${progress * 100}%` }}
+                />
+              </div>
+              <span className="tabular-nums">
+                {done.size} из {panels.length}
+              </span>
+            </div>
+            <a
+              href={askHref}
+              target="_blank"
+              rel="noreferrer"
+              className="hidden h-10 items-center gap-2 rounded-xl border border-[color:var(--line-strong)] px-3.5 text-sm font-semibold sm:inline-flex"
+            >
+              <MessageCircle className="size-4" /> Вопрос в цех
+            </a>
+            <span className="rounded-full border border-[color:var(--line-strong)] px-3 py-1 text-xs font-semibold text-[var(--accent)] sm:hidden">
+              Сборка
+            </span>
+          </div>
+        </div>
+      </header>
+
+      <div className="grid lg:grid-cols-[minmax(0,1fr)_420px]">
+        <main className="min-w-0">
+          <div className="px-4 pt-3 lg:hidden">
+            <h1 className="text-xl leading-tight font-bold">
+              {project.orderName || "Заказ"}
+            </h1>
+            <div className="mt-2.5 flex items-center gap-3 text-[13px] text-[var(--muted)]">
+              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--line)]">
+                <div
+                  className="h-full rounded-full bg-[var(--accent)] transition-[width]"
+                  style={{ width: `${progress * 100}%` }}
+                />
+              </div>
+              <span className="tabular-nums">
+                {done.size} из {panels.length}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex [scrollbar-width:none] gap-2 overflow-x-auto px-4 pt-3 sm:px-6">
+            {plan.steps.length > 0 ? (
+              <button
+                type="button"
+                aria-pressed={stepIndex !== null}
+                className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-bold transition ${
+                  stepIndex !== null
+                    ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                    : "border border-[var(--accent)] text-[var(--accent)]"
+                }`}
+                onClick={() =>
+                  stepIndex === null ? startSteps() : leaveSteps()
+                }
+              >
+                <Footprints className="size-4" />
+                {stepIndex === null ? "Сборка по шагам" : "Выйти из шагов"}
+              </button>
+            ) : null}
+            {stepIndex === null ? (
+              <>
+                <button
+                  type="button"
+                  className={chip(selected === null)}
+                  onClick={() => select(null)}
+                >
+                  Всё изделие
+                </button>
+                {fronts.length > 0 ? (
+                  <button
+                    type="button"
+                    aria-pressed={hideFronts}
+                    className={chip(hideFronts)}
+                    onClick={() => setHideFronts((current) => !current)}
+                  >
+                    Без фасадов
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  aria-pressed={exploded}
+                  className={chip(exploded)}
+                  onClick={() => setExploded((current) => !current)}
+                >
+                  Разнести
+                </button>
+                <button
+                  type="button"
+                  className={chip(false)}
+                  onClick={() => setPhoto(true)}
+                >
+                  <Camera className="size-4" />
+                  Фото как в рендере
+                </button>
+              </>
+            ) : null}
+          </div>
+
+          {stepIndex !== null && plan.blocks.length > 1 ? (
+            <div className="flex [scrollbar-width:none] gap-1.5 overflow-x-auto px-4 pt-2 sm:px-6">
+              {plan.blocks.map((block) => {
+                const current =
+                  stepIndex >= block.first && stepIndex <= block.last;
+                const complete = plan.steps
+                  .slice(block.first, block.last + 1)
+                  .every((item) => done.has(item.panel));
+
+                return (
+                  <button
+                    key={block.key}
+                    type="button"
+                    onClick={() => goToStep(block.first)}
+                    className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-3 text-[12.5px] font-semibold ${
+                      current
+                        ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                        : complete
+                          ? "border-[#3d5a42] text-[#7fbf8a]"
+                          : "border-[color:var(--line-strong)] text-[var(--muted)]"
+                    }`}
+                  >
+                    {complete && !current ? (
+                      <Check className="size-3.5" />
+                    ) : null}
+                    {block.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
+          <div className="px-2 pt-2 sm:px-6 [&_canvas]:rounded-2xl">
+            <BazisViewer
+              bare
+              boxes={boxes}
+              joints={project.joints}
+              toneColors={toneColors}
+              highlightBoxes={step ? [step.panel] : sameParts}
+              animationKey={
+                step ? (stepIndex ?? 0) : sameParts ? replay : undefined
+              }
+              selectedIndex={selected}
+              onSelectChange={select}
+              hiddenBoxes={hiddenBoxes}
+              doneBoxes={stepIndex === null ? doneList : undefined}
+              exploded={exploded}
+              selectColor={AMBER}
+              canvasClassName="bg-[#1b1713] border-transparent"
+              heightClassName="h-[46svh] min-h-72 lg:h-[calc(100svh-330px)]"
+            />
+          </div>
+
+          {step && stepIndex !== null ? (
+            <section
+              aria-live="polite"
+              className="mx-2 mt-2 rounded-t-[22px] border border-b-0 border-[color:var(--line-strong)] bg-[var(--surface)] px-4 pt-4 pb-5 sm:mx-6 sm:rounded-[22px] sm:border-b lg:mb-6"
+            >
+              <div className="flex items-baseline justify-between gap-3 text-[12.5px] font-bold">
+                <span className="min-w-0 truncate text-[var(--accent)] uppercase">
+                  Шаг {step.inBlock} из {step.blockSteps} · {step.blockLabel}
+                </span>
+                <span className="shrink-0 font-medium text-[var(--muted)] tabular-nums">
+                  {stepIndex + 1} / {plan.steps.length}
+                </span>
+              </div>
+              <div className="mt-1.5 flex items-start justify-between gap-3">
+                <h2 className="text-[20px] leading-tight font-bold break-words">
+                  Поставьте: {panels[step.panel].name}
+                </h2>
+                {panels[step.panel].position ? (
+                  <div className="grid h-11 min-w-11 shrink-0 place-items-center rounded-xl bg-[var(--accent)] px-2 text-lg font-extrabold text-[var(--accent-ink)] tabular-nums">
+                    {panels[step.panel].position}
+                  </div>
+                ) : null}
+              </div>
+              <p className="mt-1.5 text-[13.5px] leading-snug text-[var(--muted)]">
+                {size(panels[step.panel])} мм. {step.hint}
+              </p>
+              <ul className="mt-3 grid gap-1.5">
+                {step.fasteners.map((item) => (
+                  <li
+                    key={item.name}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-sm"
+                  >
+                    <span className="min-w-0 break-words">{item.name}</span>
+                    <b className="font-bold whitespace-nowrap text-[var(--accent)] tabular-nums">
+                      × {item.count}
+                    </b>
+                  </li>
+                ))}
+                {step.tools.map((tool) => (
+                  <li
+                    key={tool}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-sm"
+                  >
+                    <span>{tool}</span>
+                    <b className="font-bold text-[var(--accent)]">инструмент</b>
+                  </li>
+                ))}
+                {step.attachedTo.length > 0 ? (
+                  <li className="rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-sm">
+                    <span className="text-[var(--muted)]">Крепится к: </span>
+                    {step.attachedTo
+                      .slice(0, 4)
+                      .map((index) =>
+                        panels[index].position
+                          ? `${panels[index].name} № ${panels[index].position}`
+                          : panels[index].name,
+                      )
+                      .join(", ")}
+                  </li>
+                ) : null}
+              </ul>
+              <div className="mt-3.5 grid grid-cols-[50px_1fr_50px] gap-2">
+                <button
+                  type="button"
+                  onClick={() => goToStep(stepIndex - 1)}
+                  disabled={stepIndex === 0}
+                  aria-label="Предыдущий шаг"
+                  className="grid h-[50px] place-items-center rounded-2xl border border-[color:var(--line-strong)] disabled:opacity-40"
+                >
+                  <ChevronLeft className="size-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={stepDone}
+                  className="inline-flex h-[50px] items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-[15.5px] font-bold text-[var(--accent-ink)]"
+                >
+                  <Check className="size-5" />
+                  {stepIndex < plan.steps.length - 1
+                    ? "Готово, дальше"
+                    : "Готово, изделие собрано"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => goToStep(stepIndex + 1)}
+                  disabled={stepIndex >= plan.steps.length - 1}
+                  aria-label="Следующий шаг"
+                  className="grid h-[50px] place-items-center rounded-2xl border border-[color:var(--line-strong)] disabled:opacity-40"
+                >
+                  <ChevronRight className="size-5" />
+                </button>
+              </div>
+            </section>
+          ) : panel && selected !== null ? (
+            <section
+              aria-live="polite"
+              className="mx-2 mt-2 rounded-t-[22px] border border-b-0 border-[color:var(--line-strong)] bg-[var(--surface)] px-4 pt-4 pb-5 sm:mx-6 sm:rounded-[22px] sm:border-b lg:mb-6"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[22px] leading-tight font-bold break-words">
+                    {panel.name}
+                  </h2>
+                  {panel.block ? (
+                    <p className="mt-1 text-[13px] text-[var(--muted)]">
+                      {panel.block}
+                    </p>
+                  ) : null}
+                </div>
+                {panel.position ? (
+                  <div className="grid h-[52px] min-w-[52px] place-items-center rounded-xl bg-[var(--accent)] px-2 text-xl font-extrabold text-[var(--accent-ink)] tabular-nums">
+                    {panel.position}
+                  </div>
+                ) : null}
+              </div>
+              <dl className="mt-3.5 grid grid-cols-2 gap-2 lg:grid-cols-4">
+                {facts.map(([label, value]) => (
+                  <div
+                    key={label}
+                    className="rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2"
+                  >
+                    <dt className="text-[11.5px] text-[var(--muted)]">
+                      {label}
+                    </dt>
+                    <dd className="mt-0.5 text-[14.5px] font-semibold break-words tabular-nums">
+                      {value}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-2.5 text-[13.5px] leading-snug text-[var(--muted)]">
+                {sameCount > 1 ? (
+                  <>
+                    <b className="font-semibold text-[var(--foreground)]">
+                      Таких деталей {sameCount}, поставлено {sameDone}.
+                    </b>{" "}
+                    Подходит в любое из выделенных мест.
+                  </>
+                ) : selectedDone ? (
+                  <b className="font-semibold text-[#7fbf8a]">
+                    Деталь отмечена как поставленная.
+                  </b>
+                ) : (
+                  "Место детали в изделии выделено янтарным."
+                )}
+              </p>
+              <div className="mt-3.5 grid grid-cols-[1fr_auto] gap-2">
+                {nextToMark !== null ? (
+                  <button
+                    type="button"
+                    onClick={markPlaced}
+                    className="inline-flex h-[50px] items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-[15.5px] font-bold text-[var(--accent-ink)]"
+                  >
+                    <Check className="size-5" />
+                    {selectedDone
+                      ? "Поставил ещё одну такую"
+                      : "Поставил на место"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={unmark}
+                    className="inline-flex h-[50px] items-center justify-center gap-2 rounded-2xl border border-[color:var(--line-strong)] text-[15px] font-semibold"
+                  >
+                    Снять отметку
+                  </button>
+                )}
+                <a
+                  href={askHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label="Вопрос в цех по этой детали"
+                  className="grid h-[50px] w-[54px] place-items-center rounded-2xl border border-[color:var(--line-strong)]"
+                >
+                  <MessageCircle className="size-5" />
+                </a>
+              </div>
+              {nextToMark !== null && sameDone > 0 ? (
+                <button
+                  type="button"
+                  onClick={unmark}
+                  className="mt-2 text-[13px] text-[var(--muted)] underline underline-offset-4"
+                >
+                  Снять последнюю отметку
+                </button>
+              ) : null}
+            </section>
+          ) : (
+            <p className="flex items-center gap-2 px-4 pt-3 pb-4 text-[13.5px] text-[var(--muted)] sm:px-6">
+              <ScanLine className="size-4 shrink-0" />
+              Нажмите на деталь на макете или в списке, чтобы увидеть её место и
+              размеры. Отсканируйте QR на детали, чтобы сразу открыть её.
+            </p>
+          )}
+        </main>
+
+        <aside className="border-t border-[color:var(--line)] bg-[var(--surface)] lg:sticky lg:top-[65px] lg:h-[calc(100svh-65px)] lg:overflow-y-auto lg:border-t-0 lg:border-l">
+          <div className="sticky top-[57px] z-10 bg-[var(--surface)] px-4 pt-4 pb-2 lg:top-0 lg:px-5">
+            <div className="flex gap-1 rounded-2xl border border-[color:var(--line)] bg-[var(--surface-strong)] p-1">
+              {(
+                [
+                  ["parts", "Детали", Layers],
+                  ["hardware", "Фурнитура", Package],
+                ] as const
+              ).map(([value, label, Icon]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setTab(value)}
+                  aria-pressed={tab === value}
+                  className={`inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl text-sm font-semibold transition ${
+                    tab === value
+                      ? "bg-[var(--foreground)] text-[var(--background)]"
+                      : "text-[var(--muted)]"
+                  }`}
+                >
+                  <Icon className="size-4" /> {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {tab === "parts" ? (
+            <div className="px-4 pb-8 lg:px-5">
+              {groups.map((group) => {
+                const groupDone = group.rows.reduce(
+                  (sum, row) =>
+                    sum + row.indexes.filter((index) => done.has(index)).length,
+                  0,
+                );
+
+                return (
+                  <section key={group.key} className="mt-3">
+                    <h3 className="mb-1.5 flex justify-between gap-3 text-[12.5px] font-semibold text-[var(--muted)]">
+                      <span className="min-w-0 truncate">{group.label}</span>
+                      <span
+                        className={`tabular-nums ${groupDone === group.total ? "text-[#7fbf8a]" : ""}`}
+                      >
+                        {groupDone} / {group.total}
+                      </span>
+                    </h3>
+                    <ul className="grid">
+                      {group.rows.map((row) => {
+                        const rowDone = row.indexes.filter((index) =>
+                          done.has(index),
+                        ).length;
+                        const complete = rowDone === row.indexes.length;
+                        const isSelected =
+                          selected !== null && row.indexes.includes(selected);
+
+                        return (
+                          <li key={row.key}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                select(
+                                  row.indexes.find(
+                                    (index) => !done.has(index),
+                                  ) ?? row.indexes[0],
+                                )
+                              }
+                              className={`grid w-full grid-cols-[22px_minmax(0,1fr)_auto] items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left text-sm transition ${
+                                isSelected
+                                  ? "border-[var(--accent)] bg-[var(--surface-strong)]"
+                                  : "border-transparent hover:bg-[var(--surface-strong)]"
+                              }`}
+                            >
+                              <span
+                                aria-hidden
+                                className={`grid size-5 place-items-center rounded-md border-[1.5px] ${
+                                  complete
+                                    ? "border-[#7fbf8a] bg-[#7fbf8a] text-[#10140f]"
+                                    : "border-[color:var(--line-strong)]"
+                                }`}
+                              >
+                                {complete ? (
+                                  <Check className="size-3.5" strokeWidth={3} />
+                                ) : null}
+                              </span>
+                              <span className="min-w-0">
+                                <span className="break-words">
+                                  {row.panel.name}
+                                </span>{" "}
+                                <span className="text-[12.5px] whitespace-nowrap text-[var(--muted)] tabular-nums">
+                                  {size(row.panel)}
+                                  {row.indexes.length > 1
+                                    ? ` · ${rowDone}/${row.indexes.length} шт`
+                                    : ""}
+                                </span>
+                              </span>
+                              <span className="text-xs font-bold whitespace-nowrap text-[var(--muted)] tabular-nums">
+                                {positionsLabel(panels, row.indexes)}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="px-4 pb-8 lg:px-5">
+              {project.hardware.length > 0 ? (
+                <ul className="mt-2 grid gap-1.5">
+                  {project.hardware.map((item) => (
+                    <li
+                      key={item.name}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2.5 text-sm"
+                    >
+                      <span className="min-w-0 break-words">{item.name}</span>
+                      <b className="font-bold whitespace-nowrap text-[var(--accent)] tabular-nums">
+                        × {numberFormatter.format(item.quantity)}
+                      </b>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-3 text-sm text-[var(--muted)]">
+                  В файле Базиса нет списка фурнитуры.
+                </p>
+              )}
+            </div>
+          )}
+
+          <a
+            href={askHref}
+            target="_blank"
+            rel="noreferrer"
+            className="mx-4 mb-6 flex h-12 items-center justify-center gap-2 rounded-2xl border border-[color:var(--line-strong)] text-sm font-semibold sm:hidden"
+          >
+            <MessageCircle className="size-4" /> Вопрос в цех
+          </a>
+        </aside>
+      </div>
+    </div>
+  );
+}

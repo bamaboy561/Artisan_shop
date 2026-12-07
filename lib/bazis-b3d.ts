@@ -121,7 +121,12 @@ export type BazisProject = {
   // Пары деталей (номера в panels), скреплённых одной фурнитурой: по ним
   // строится порядок сборки на макете.
   joints: number[][];
+  // Каждая единица крепежа с отверстиями: название и детали, которые она
+  // сверлит. По ним страница сборки считает крепёж на каждом шаге.
+  fastenings: BazisFastening[];
 };
+
+export type BazisFastening = { name: string; panels: number[] };
 
 export class BazisParseError extends Error {}
 
@@ -513,7 +518,7 @@ type Hole = {
   depth: number;
 };
 
-type Fastener = { matrix: Matrix; holes: Hole[] };
+type Fastener = { matrix: Matrix; holes: Hole[]; name: string };
 
 type Collected = {
   panels: BazisPanel[];
@@ -583,7 +588,7 @@ function collectPanels(
     const holes = collected.furniture.get(numeric(node, "FastID") ?? NaN);
 
     if (holes) {
-      collected.fasteners.push({ matrix, holes });
+      collected.fasteners.push({ matrix, holes, name });
     }
   }
 
@@ -710,6 +715,7 @@ function partInside(
 function collectDrilling(collected: Collected): {
   drilling: BazisDrilling;
   joints: number[][];
+  fastenings: BazisFastening[];
 } {
   const rows = new Map<number, BazisDrillingRow>();
   let total = 0;
@@ -840,6 +846,16 @@ function collectDrilling(collected: Collected): {
       ),
     },
     joints,
+    fastenings: collected.fasteners.flatMap((fastener, index) =>
+      fastener.name && joined[index].size > 0
+        ? [
+            {
+              name: fastener.name,
+              panels: [...joined[index]].sort((left, right) => left - right),
+            },
+          ]
+        : [],
+    ),
   };
 }
 
@@ -987,7 +1003,7 @@ export function parseBazisProject(file: Buffer): BazisProject {
   const { article, version, thumbnail, materials, collected } =
     readProject(file);
   const { panels, hardware } = collected;
-  const { drilling, joints } = collectDrilling(collected);
+  const { drilling, joints, fastenings } = collectDrilling(collected);
 
   return {
     orderName: cleanName(text(article, "OrderName")),
@@ -1010,6 +1026,7 @@ export function parseBazisProject(file: Buffer): BazisProject {
       ),
     drilling,
     joints,
+    fastenings,
   };
 }
 

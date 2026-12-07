@@ -10,6 +10,7 @@ import {
 import { BazisParseError, parseBazisProject } from "@/lib/bazis-b3d";
 import { hasDatabaseUrl } from "@/lib/db";
 import { getAccountRequests, getAccountUser } from "@/lib/server/account-data";
+import { createBazisPartToken } from "@/lib/server/bazis-part-link";
 import { readRequestFileBytes } from "@/lib/server/request-file-content";
 
 export const dynamic = "force-dynamic";
@@ -81,6 +82,23 @@ export default async function AccountBazisPage({
         <p className="border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           {problem}
         </p>
+      ) : null}
+      {project && project.panels.length > 0 ? (
+        <a
+          href={`/sborka/${createBazisPartToken({ requestId: request.id, fileId: file.id, panelIndex: 0 })}?all=1`}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#15120f] px-5 py-4 text-[#f2ece4] transition hover:bg-[#221d18]"
+        >
+          <span>
+            <span className="block text-base font-semibold">Сборка по QR</span>
+            <span className="block text-sm text-[#b3a89b]">
+              Вся мебель в 3D, детали по блокам и отметки «поставил». Удобно
+              открыть на телефоне при сборке.
+            </span>
+          </span>
+          <span className="inline-flex h-10 items-center rounded-xl bg-[#e8b04b] px-4 text-sm font-bold text-[#15120f]">
+            Открыть
+          </span>
+        </a>
       ) : null}
       {project ? <BazisProjectReadonly project={project} /> : null}
     </div>
