@@ -1,7 +1,18 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useMemo, useState, useSyncExternalStore } from "react";
-import { Check, Layers, MessageCircle, Package, ScanLine } from "lucide-react";
+import {
+  Camera,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Footprints,
+  Layers,
+  MessageCircle,
+  Package,
+  ScanLine,
+} from "lucide-react";
 
 import { BazisViewer } from "@/components/bazis/bazis-viewer";
 import { ArtisanLogo } from "@/components/brand/artisan-logo";
@@ -11,11 +22,18 @@ import {
   findSameParts,
   getPartGroupKey,
 } from "@/features/bazis/part-groups";
+import { planAssemblySteps } from "@/features/bazis/assembly/steps";
 import {
   type BazisViewPanel,
   type BazisViewProject,
   toBazisPartInfo,
 } from "@/features/bazis/project-view";
+
+// Фото «как в рендере» тяжёлое (трассировка лучей): грузим только по кнопке.
+const PhotoRender = dynamic(
+  () => import("./photo-render").then((module) => module.PhotoRender),
+  { ssr: false },
+);
 
 // Страница сборки заказа по QR-коду (свой стиль Artisan, «Тёмный орех»).
 // Отметки «поставил» хранятся только в браузере сборщика.
@@ -190,8 +208,11 @@ export function AssemblyView({
   const panels = project.panels;
   const [selected, setSelected] = useState<number | null>(initialPanel);
   const [tab, setTab] = useState<"parts" | "hardware">("parts");
+  // «По шагам»: номер текущего шага; null — обычный просмотр изделия.
+  const [stepIndex, setStepIndex] = useState<number | null>(null);
   const [hideFronts, setHideFronts] = useState(false);
   const [exploded, setExploded] = useState(false);
+  const [photo, setPhoto] = useState(false);
   // Каждый выбор детали запускает показ её места заново.
   const [replay, setReplay] = useState(0);
   const [done, updateDone] = useDoneParts(storageKey, panels.length);
@@ -247,14 +268,64 @@ export function AssemblyView({
 
     return [...blocks.values()];
   }, [panels]);
-  const hiddenBoxes = useMemo(
-    () =>
-      hideFronts ? fronts.filter((index) => index !== selected) : undefined,
-    [fronts, hideFronts, selected],
-  );
+  const plan = useMemo(() => planAssemblySteps(project), [project]);
+  const step = stepIndex !== null ? plan.steps[stepIndex] : null;
+  const stepOfPanel = useMemo(() => {
+    const map = new Map<number, number>();
+
+    plan.steps.forEach((item, index) => map.set(item.panel, index));
+    return map;
+  }, [plan]);
+  const hiddenBoxes = useMemo(() => {
+    if (stepIndex !== null) {
+      // В сборке по шагам видно то, что отмечено «Поставил», и текущую деталь.
+      const current = plan.steps[stepIndex]?.panel;
+
+      return plan.steps
+        .map((item) => item.panel)
+        .filter((panel) => panel !== current && !done.has(panel));
+    }
+
+    return hideFronts
+      ? fronts.filter((index) => index !== selected)
+      : undefined;
+  }, [done, fronts, hideFronts, plan, selected, stepIndex]);
   const doneList = useMemo(() => [...done], [done]);
 
+  const goToStep = (index: number) => {
+    const next = Math.max(0, Math.min(plan.steps.length - 1, index));
+
+    setStepIndex(next);
+    setSelected(plan.steps[next]?.panel ?? null);
+  };
+  const startSteps = () => {
+    // Продолжаем с первой не поставленной детали.
+    const firstOpen = plan.steps.findIndex((item) => !done.has(item.panel));
+
+    goToStep(firstOpen >= 0 ? firstOpen : 0);
+  };
+  const leaveSteps = () => {
+    setStepIndex(null);
+    setSelected(null);
+  };
+  const stepDone = () => {
+    if (!step || stepIndex === null) return;
+    updateDone((current) => new Set(current).add(step.panel));
+
+    if (stepIndex < plan.steps.length - 1) {
+      goToStep(stepIndex + 1);
+    }
+  };
+
   const select = (index: number | null) => {
+    if (stepIndex !== null) {
+      // Нажатие на поставленную деталь — к её шагу.
+      const target = index !== null ? stepOfPanel.get(index) : undefined;
+
+      if (target !== undefined) goToStep(target);
+      return;
+    }
+
     setSelected(index);
 
     if (index !== null) {
@@ -325,6 +396,14 @@ export function AssemblyView({
 
   return (
     <div className="theme-walnut min-h-svh">
+      {photo ? (
+        <PhotoRender
+          project={project}
+          hidden={hideFronts ? fronts : undefined}
+          title={project.orderName}
+          onClose={() => setPhoto(false)}
+        />
+      ) : null}
       <header className="sticky top-0 z-30 border-b border-[color:var(--line)] bg-[var(--background)]/95 backdrop-blur">
         <div className="flex items-center gap-4 px-4 py-3 sm:px-6">
           <ArtisanLogo className="h-[18px] w-auto shrink-0 sm:h-5" />
@@ -382,32 +461,93 @@ export function AssemblyView({
           </div>
 
           <div className="flex [scrollbar-width:none] gap-2 overflow-x-auto px-4 pt-3 sm:px-6">
-            <button
-              type="button"
-              className={chip(selected === null)}
-              onClick={() => select(null)}
-            >
-              Всё изделие
-            </button>
-            {fronts.length > 0 ? (
+            {plan.steps.length > 0 ? (
               <button
                 type="button"
-                aria-pressed={hideFronts}
-                className={chip(hideFronts)}
-                onClick={() => setHideFronts((current) => !current)}
+                aria-pressed={stepIndex !== null}
+                className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-bold transition ${
+                  stepIndex !== null
+                    ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                    : "border border-[var(--accent)] text-[var(--accent)]"
+                }`}
+                onClick={() =>
+                  stepIndex === null ? startSteps() : leaveSteps()
+                }
               >
-                Без фасадов
+                <Footprints className="size-4" />
+                {stepIndex === null ? "Сборка по шагам" : "Выйти из шагов"}
               </button>
             ) : null}
-            <button
-              type="button"
-              aria-pressed={exploded}
-              className={chip(exploded)}
-              onClick={() => setExploded((current) => !current)}
-            >
-              Разнести
-            </button>
+            {stepIndex === null ? (
+              <>
+                <button
+                  type="button"
+                  className={chip(selected === null)}
+                  onClick={() => select(null)}
+                >
+                  Всё изделие
+                </button>
+                {fronts.length > 0 ? (
+                  <button
+                    type="button"
+                    aria-pressed={hideFronts}
+                    className={chip(hideFronts)}
+                    onClick={() => setHideFronts((current) => !current)}
+                  >
+                    Без фасадов
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  aria-pressed={exploded}
+                  className={chip(exploded)}
+                  onClick={() => setExploded((current) => !current)}
+                >
+                  Разнести
+                </button>
+                <button
+                  type="button"
+                  className={chip(false)}
+                  onClick={() => setPhoto(true)}
+                >
+                  <Camera className="size-4" />
+                  Фото как в рендере
+                </button>
+              </>
+            ) : null}
           </div>
+
+          {stepIndex !== null && plan.blocks.length > 1 ? (
+            <div className="flex [scrollbar-width:none] gap-1.5 overflow-x-auto px-4 pt-2 sm:px-6">
+              {plan.blocks.map((block) => {
+                const current =
+                  stepIndex >= block.first && stepIndex <= block.last;
+                const complete = plan.steps
+                  .slice(block.first, block.last + 1)
+                  .every((item) => done.has(item.panel));
+
+                return (
+                  <button
+                    key={block.key}
+                    type="button"
+                    onClick={() => goToStep(block.first)}
+                    className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-3 text-[12.5px] font-semibold ${
+                      current
+                        ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                        : complete
+                          ? "border-[#3d5a42] text-[#7fbf8a]"
+                          : "border-[color:var(--line-strong)] text-[var(--muted)]"
+                    }`}
+                  >
+                    {complete && !current ? (
+                      <Check className="size-3.5" />
+                    ) : null}
+                    {block.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
 
           <div className="px-2 pt-2 sm:px-6 [&_canvas]:rounded-2xl">
             <BazisViewer
@@ -415,12 +555,14 @@ export function AssemblyView({
               boxes={boxes}
               joints={project.joints}
               toneColors={toneColors}
-              highlightBoxes={sameParts}
-              animationKey={sameParts ? replay : undefined}
+              highlightBoxes={step ? [step.panel] : sameParts}
+              animationKey={
+                step ? (stepIndex ?? 0) : sameParts ? replay : undefined
+              }
               selectedIndex={selected}
               onSelectChange={select}
               hiddenBoxes={hiddenBoxes}
-              doneBoxes={doneList}
+              doneBoxes={stepIndex === null ? doneList : undefined}
               exploded={exploded}
               selectColor={AMBER}
               canvasClassName="bg-[#1b1713] border-transparent"
@@ -428,7 +570,99 @@ export function AssemblyView({
             />
           </div>
 
-          {panel && selected !== null ? (
+          {step && stepIndex !== null ? (
+            <section
+              aria-live="polite"
+              className="mx-2 mt-2 rounded-t-[22px] border border-b-0 border-[color:var(--line-strong)] bg-[var(--surface)] px-4 pt-4 pb-5 sm:mx-6 sm:rounded-[22px] sm:border-b lg:mb-6"
+            >
+              <div className="flex items-baseline justify-between gap-3 text-[12.5px] font-bold">
+                <span className="min-w-0 truncate text-[var(--accent)] uppercase">
+                  Шаг {step.inBlock} из {step.blockSteps} · {step.blockLabel}
+                </span>
+                <span className="shrink-0 font-medium text-[var(--muted)] tabular-nums">
+                  {stepIndex + 1} / {plan.steps.length}
+                </span>
+              </div>
+              <div className="mt-1.5 flex items-start justify-between gap-3">
+                <h2 className="text-[20px] leading-tight font-bold break-words">
+                  Поставьте: {panels[step.panel].name}
+                </h2>
+                {panels[step.panel].position ? (
+                  <div className="grid h-11 min-w-11 shrink-0 place-items-center rounded-xl bg-[var(--accent)] px-2 text-lg font-extrabold text-[var(--accent-ink)] tabular-nums">
+                    {panels[step.panel].position}
+                  </div>
+                ) : null}
+              </div>
+              <p className="mt-1.5 text-[13.5px] leading-snug text-[var(--muted)]">
+                {size(panels[step.panel])} мм. {step.hint}
+              </p>
+              <ul className="mt-3 grid gap-1.5">
+                {step.fasteners.map((item) => (
+                  <li
+                    key={item.name}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-sm"
+                  >
+                    <span className="min-w-0 break-words">{item.name}</span>
+                    <b className="font-bold whitespace-nowrap text-[var(--accent)] tabular-nums">
+                      × {item.count}
+                    </b>
+                  </li>
+                ))}
+                {step.tools.map((tool) => (
+                  <li
+                    key={tool}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-sm"
+                  >
+                    <span>{tool}</span>
+                    <b className="font-bold text-[var(--accent)]">инструмент</b>
+                  </li>
+                ))}
+                {step.attachedTo.length > 0 ? (
+                  <li className="rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-sm">
+                    <span className="text-[var(--muted)]">Крепится к: </span>
+                    {step.attachedTo
+                      .slice(0, 4)
+                      .map((index) =>
+                        panels[index].position
+                          ? `${panels[index].name} № ${panels[index].position}`
+                          : panels[index].name,
+                      )
+                      .join(", ")}
+                  </li>
+                ) : null}
+              </ul>
+              <div className="mt-3.5 grid grid-cols-[50px_1fr_50px] gap-2">
+                <button
+                  type="button"
+                  onClick={() => goToStep(stepIndex - 1)}
+                  disabled={stepIndex === 0}
+                  aria-label="Предыдущий шаг"
+                  className="grid h-[50px] place-items-center rounded-2xl border border-[color:var(--line-strong)] disabled:opacity-40"
+                >
+                  <ChevronLeft className="size-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={stepDone}
+                  className="inline-flex h-[50px] items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-[15.5px] font-bold text-[var(--accent-ink)]"
+                >
+                  <Check className="size-5" />
+                  {stepIndex < plan.steps.length - 1
+                    ? "Готово, дальше"
+                    : "Готово, изделие собрано"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => goToStep(stepIndex + 1)}
+                  disabled={stepIndex >= plan.steps.length - 1}
+                  aria-label="Следующий шаг"
+                  className="grid h-[50px] place-items-center rounded-2xl border border-[color:var(--line-strong)] disabled:opacity-40"
+                >
+                  <ChevronRight className="size-5" />
+                </button>
+              </div>
+            </section>
+          ) : panel && selected !== null ? (
             <section
               aria-live="polite"
               className="mx-2 mt-2 rounded-t-[22px] border border-b-0 border-[color:var(--line-strong)] bg-[var(--surface)] px-4 pt-4 pb-5 sm:mx-6 sm:rounded-[22px] sm:border-b lg:mb-6"

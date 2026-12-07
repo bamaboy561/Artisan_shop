@@ -1,6 +1,11 @@
 import type { BazisPartInfo } from "@/components/bazis/bazis-viewer";
 import { describeEdgedSides } from "@/features/bazis/part-groups";
-import type { BazisDrilling, BazisHole, BazisProject } from "@/lib/bazis-b3d";
+import type {
+  BazisDrilling,
+  BazisFastening,
+  BazisHole,
+  BazisProject,
+} from "@/lib/bazis-b3d";
 
 // Проект Базиса в том виде, в каком его получает страница просмотра.
 // Детали идут по одной (для объёмного макета), строки списка собираются
@@ -41,6 +46,8 @@ export type BazisViewProject = {
   drilling?: BazisDrilling;
   // Пары деталей, скреплённых одной фурнитурой (см. BazisProject.joints).
   joints?: number[][];
+  // Крепёж по деталям (см. BazisProject.fastenings): шаги сборки.
+  fastenings?: BazisFastening[];
 };
 
 export type BazisViewResponse =
@@ -56,6 +63,7 @@ export function toBazisViewProject(project: BazisProject): BazisViewProject {
     hardware: project.hardware,
     drilling: project.drilling,
     joints: project.joints,
+    fastenings: project.fastenings,
     panels: project.panels.map((panel) => ({
       name: panel.name,
       position: panel.position,
