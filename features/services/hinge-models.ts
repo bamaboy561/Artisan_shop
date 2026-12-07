@@ -64,6 +64,7 @@ const pattern48 = (
   name: string,
   mount: HingeMount,
   plate: string,
+  verified = false,
 ): HingeModel => ({
   id,
   brand,
@@ -73,7 +74,7 @@ const pattern48 = (
   pattern: { spacing: 48, offset: 6 },
   c: [3, 6],
   plate,
-  verified: false,
+  verified,
 });
 
 export const HINGE_MODELS: HingeModel[] = [
@@ -147,6 +148,9 @@ export const HINGE_MODELS: HingeModel[] = [
     "T-type 110/48/0",
     "overlay",
     "T-type F0 или F3",
+    // Брошюра Titus T-type: схема 48/6 (есть и 45/9,5), глубина
+    // чашки 12 мм, фасад от 15 мм.
+    true,
   ),
   pattern48(
     "titus-t-9",
@@ -154,6 +158,9 @@ export const HINGE_MODELS: HingeModel[] = [
     "T-type 110/48/9",
     "half",
     "T-type F0 или F3",
+    // Брошюра Titus T-type: схема 48/6 (есть и 45/9,5), глубина
+    // чашки 12 мм, фасад от 15 мм.
+    true,
   ),
   pattern48(
     "titus-t-17",
@@ -161,6 +168,9 @@ export const HINGE_MODELS: HingeModel[] = [
     "T-type 110/48/17",
     "inset",
     "T-type F0 или F3",
+    // Брошюра Titus T-type: схема 48/6 (есть и 45/9,5), глубина
+    // чашки 12 мм, фасад от 15 мм.
+    true,
   ),
   pattern48(
     "titus-t-45",
