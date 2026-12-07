@@ -151,6 +151,12 @@ type DragState = {
   startY: number;
   // В какую сторону растёт отступ, когда тянем вдоль края.
   alongSign: number;
+  // Среднее место ряда стоит ровно посередине края: вдоль его не сдвинуть.
+  alongLocked: boolean;
+  // Последние отправленные значения: по ним видно, что поменялось, даже
+  // если палец вернулся туда, откуда начал.
+  lastOffset: number;
+  lastIndent: number;
   alongBase: number;
   // Куда «внутрь детали» по осям x/y чертежа (y детали вверх).
   inward: [number, number];
@@ -364,17 +370,39 @@ export function PartDrawing({
     if (item.kind !== "shelfPins") {
       if (count === 1) {
         alongBase = item.offset > 0 ? item.offset : available / 2;
-      } else if (along > available / 2) {
-        // Тянем дальнее место: отступ растёт, когда двигаем к середине.
-        alongSign = -1;
+      } else {
+        // Места идут от отступа до отступа: место i сдвигается на
+        // (1 − 2i/(n−1)) от изменения отступа. Дальние — в обратную сторону,
+        // среднее не двигается вовсе.
+        const centre =
+          item.kind === "handle" || item.kind === "hingePlate"
+            ? along +
+              (along < available / 2 ? item.spacing / 2 : -item.spacing / 2)
+            : along;
+        const span = available - item.offset * 2;
+        const index =
+          span > 0
+            ? Math.min(
+                count - 1,
+                Math.max(
+                  0,
+                  Math.round(((centre - item.offset) / span) * (count - 1)),
+                ),
+              )
+            : 0;
+        alongSign = 1 - (2 * index) / (count - 1);
       }
     }
+    const alongLocked = Math.abs(alongSign) < 0.2;
     drag.current = {
       pointerId: event.pointerId,
       item,
       startX: start.x,
       startY: start.y,
       alongSign,
+      alongLocked,
+      lastOffset: item.offset,
+      lastIndent: item.indent,
       alongBase,
       inward,
       axis: null,
@@ -401,16 +429,19 @@ export function PartDrawing({
       if (Math.hypot(dx, dy) < px(5)) return;
       state.moved = true;
       state.axis =
-        Math.abs(dAlong) >= Math.abs(dAcross) || !hasIndentField(state.item)
+        (Math.abs(dAlong) >= Math.abs(dAcross) && !state.alongLocked) ||
+        !hasIndentField(state.item)
           ? "along"
           : "across";
+      if (state.axis === "along" && state.alongLocked) return;
       setDragging(true);
       onDragStart?.();
     }
     const item = state.item;
     if (state.axis === "along") {
       const count = Math.max(1, Math.round(item.count));
-      let next = state.alongBase + state.alongSign * dAlong;
+      if (state.alongLocked) return;
+      let next = state.alongBase + dAlong / state.alongSign;
       const max =
         item.kind === "shelfPins"
           ? Math.max(0, state.available - (count - 1) * item.spacing)
@@ -418,11 +449,17 @@ export function PartDrawing({
             ? state.available
             : state.available / 2;
       next = Math.min(max, Math.max(0, Math.round(next)));
-      if (next !== item.offset) onDrag(item.id, { offset: next });
+      if (next !== state.lastOffset) {
+        state.lastOffset = next;
+        onDrag(item.id, { offset: next });
+      }
     } else {
       let next = item.indent + dAcross;
       next = Math.min(state.across, Math.max(0, Math.round(next * 2) / 2));
-      if (next !== item.indent) onDrag(item.id, { indent: next });
+      if (next !== state.lastIndent) {
+        state.lastIndent = next;
+        onDrag(item.id, { indent: next });
+      }
     }
   };
 
