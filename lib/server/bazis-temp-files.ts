@@ -2,8 +2,15 @@ import "server-only";
 
 import { randomBytes } from "node:crypto";
 
+import {
+  deleteStoredFiles,
+  isFileStorageConfigured,
+  listStoredFiles,
+  putStoredFile,
+} from "@/lib/server/file-storage";
+
 // Проекты Базиса, которые клиенты открывают на странице /bazis. Копию файла
-// держим в Vercel Blob два дня: если у клиента что-то не так, менеджер
+// держим в хранилище файлов два дня: если у клиента что-то не так, менеджер
 // скачает файл и откроет его в Базисе. Потом файл удаляется.
 const PREFIX = "bazis-temp/";
 export const BAZIS_TEMP_KEEP_HOURS = 48;
@@ -18,7 +25,7 @@ export type BazisTempFile = {
 };
 
 export function isBazisTempStorageConfigured() {
-  return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+  return isFileStorageConfigured();
 }
 
 function safeFileName(fileName: string) {
@@ -39,43 +46,25 @@ export async function saveBazisTempFile(file: File) {
     return false;
   }
 
-  const { put } = await import("@vercel/blob");
-
-  await put(
+  await putStoredFile(
     `${PREFIX}${Date.now()}-${randomBytes(12).toString("hex")}/${safeFileName(file.name)}`,
     file,
-    { access: "public", addRandomSuffix: false },
   );
 
   return true;
 }
 
-async function listAll() {
-  const { list } = await import("@vercel/blob");
-  const files: BazisTempFile[] = [];
-  let cursor: string | undefined;
-
+async function listAll(): Promise<BazisTempFile[]> {
   // Не больше 2000 файлов за раз: этого хватает на два дня с запасом.
-  for (let page = 0; page < 2; page += 1) {
-    const result = await list({ prefix: PREFIX, limit: 1000, cursor });
+  const files = await listStoredFiles(PREFIX, 2000);
 
-    for (const blob of result.blobs) {
-      const uploadedAt = new Date(blob.uploadedAt);
-
-      files.push({
-        url: blob.url,
-        fileName: blob.pathname.split("/").pop() || "проект.b3d",
-        sizeBytes: blob.size,
-        uploadedAt,
-        expiresAt: new Date(uploadedAt.getTime() + KEEP_MS),
-      });
-    }
-
-    if (!result.hasMore || !result.cursor) break;
-    cursor = result.cursor;
-  }
-
-  return files;
+  return files.map((file) => ({
+    url: file.url,
+    fileName: file.pathname.split("/").pop() || "проект.b3d",
+    sizeBytes: file.size,
+    uploadedAt: file.uploadedAt,
+    expiresAt: new Date(file.uploadedAt.getTime() + KEEP_MS),
+  }));
 }
 
 // Удаляет файлы старше двух дней и возвращает их число.
@@ -89,9 +78,7 @@ export async function cleanupBazisTempFiles(now = new Date()) {
   );
 
   if (expired.length > 0) {
-    const { del } = await import("@vercel/blob");
-
-    await del(expired.map((file) => file.url));
+    await deleteStoredFiles(expired.map((file) => file.url));
   }
 
   return expired.length;

@@ -98,6 +98,8 @@ type Props = {
   calculatorSheetFormats: SlugLabelOption[];
   bundleProductOptions: BundleProductOption[];
   canUploadImages: boolean;
+  // Фото грузятся на свой сервер (а не напрямую в Vercel Blob).
+  uploadToServer?: boolean;
   defaults?: ProductFormDefaults;
   // Начальные значения для нового товара из списка «Нет на сайте».
   prefill?: ProductFormPrefill;
@@ -619,6 +621,7 @@ export function NewProductForm({
   calculatorSheetFormats,
   bundleProductOptions,
   canUploadImages,
+  uploadToServer = false,
   defaults,
   prefill,
   compact = false,
@@ -747,19 +750,45 @@ export function NewProductForm({
         const safeFileName = getSafeClientUploadFileName(file, index);
         const pathname = `products/${productSegment}/${Date.now()}-${index + 1}-${safeFileName}`;
 
-        const blob = await upload(pathname, file, {
-          access: "public",
-          contentType: file.type || undefined,
-          handleUploadUrl: productImageUploadUrl,
-          multipart: file.size > largeImageMultipartThresholdBytes,
-          onUploadProgress: (progress) => {
-            setClientUploadStatus(
-              `Загружаю фото ${index + 1} из ${files.length}: ${progress.percentage}%`,
-            );
-          },
-        });
+        let uploadedUrl: string;
 
-        uploadedUrls.push(blob.url);
+        if (uploadToServer) {
+          setClientUploadStatus(
+            `Загружаю фото ${index + 1} из ${files.length}...`,
+          );
+          const body = new FormData();
+          body.set("pathname", pathname);
+          body.set("file", file);
+          const response = await fetch(productImageUploadUrl, {
+            method: "POST",
+            body,
+          });
+          const result = (await response.json().catch(() => null)) as {
+            url?: string;
+            error?: string;
+          } | null;
+
+          if (!response.ok || !result?.url) {
+            throw new Error(result?.error || "Не удалось загрузить фото.");
+          }
+
+          uploadedUrl = result.url;
+        } else {
+          const blob = await upload(pathname, file, {
+            access: "public",
+            contentType: file.type || undefined,
+            handleUploadUrl: productImageUploadUrl,
+            multipart: file.size > largeImageMultipartThresholdBytes,
+            onUploadProgress: (progress) => {
+              setClientUploadStatus(
+                `Загружаю фото ${index + 1} из ${files.length}: ${progress.percentage}%`,
+              );
+            },
+          });
+          uploadedUrl = blob.url;
+        }
+
+        uploadedUrls.push(uploadedUrl);
         setClientUploadStatus(
           `Загружено фото: ${uploadedUrls.length} из ${files.length}`,
         );
@@ -1134,7 +1163,7 @@ export function NewProductForm({
             <FieldHint>
               {canUploadImages
                 ? "Можно выбрать сразу несколько PNG, JPG, WEBP или AVIF. Лимит 8 МБ и ограничение на 4 фото в карточке убраны."
-                : "Загрузка файлов включится после подключения Vercel Blob."}
+                : "Загрузка файлов включится после подключения хранилища файлов."}
             </FieldHint>
             {clientUploadStatus ? (
               <span className="text-xs leading-5 font-medium text-[var(--accent)]">
@@ -1164,7 +1193,10 @@ export function NewProductForm({
                 >
                   <Input
                     name="imageUrl"
-                    type="url"
+                    type="text"
+                    inputMode="url"
+                    pattern="(https?://|/).+"
+                    title="Адрес фото: https://... или /files/..."
                     placeholder="https://..."
                     value={imageUrl}
                     onChange={(event) =>
