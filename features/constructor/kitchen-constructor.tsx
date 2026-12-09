@@ -75,7 +75,7 @@ import {
   BACK_COLOR,
   DOOR_ANIMATION_MS,
   FurnitureScene,
-  decorColor,
+  decorTone,
   grooveNote,
   partLabel,
   sendToCalculator,
@@ -373,14 +373,8 @@ export function KitchenConstructor({
   );
   const tones = useMemo(() => {
     const list: SceneTone[] = [];
-    list[TONE_BODY] = {
-      color: decorColor(bodyDecor),
-      imageUrl: bodyDecor?.imageUrl,
-    };
-    list[TONE_FACADE] = {
-      color: decorColor(facadeDecor),
-      imageUrl: facadeDecor?.imageUrl,
-    };
+    list[TONE_BODY] = decorTone(bodyDecor);
+    list[TONE_FACADE] = decorTone(facadeDecor);
     list[TONE_BACK] = { color: BACK_COLOR };
     list[TONE_LED] = { color: [255, 190, 80], glow: true };
     list[TONE_SLIDING] = list[TONE_FACADE];
