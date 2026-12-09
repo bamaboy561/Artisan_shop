@@ -8,3 +8,7 @@ Short Kyrgyz narration (intro, 4 steps, drilling, payment, contacts), 951 charac
 artisan-kyrgyz-korotkaya.mp3   - take 1 (1:07)
 artisan-kyrgyz-korotkaya-2.mp3 - take 2 (1:09)
 Text: korotkaya-tekst.txt
+
+Full Kyrgyz narration, 30 lines (same ids as video-voice/lines.json), Alina, Eleven v4:
+full/00-intro.mp3 ... full/29-outro.mp3, texts in lines-kg.json.
+Combined track: video-voice/track/artisan-ozvuchka-kyrgyz.mp3 (7:21, 0.6 s pause between lines).
