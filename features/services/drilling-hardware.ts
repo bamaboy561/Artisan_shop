@@ -57,6 +57,10 @@ export type HardwareItem = {
   // Только у петли, когда боковины нет в заказе: уже есть, сверлят сами
   // или добавят позже — чтобы неполный заказ был виден, а не забыт.
   partner?: "made" | "self" | "later";
+  // Места вдоль края, расставленные вручную (мм от начала края): одно
+  // место сдвинули — например, петлю от полки, — остальные не двигаются.
+  // Нет — места идут ровно от «от угла» до «от угла».
+  places?: number[];
   // Модель из каталога: у петли (hinge-models.ts) к чашке добавляются
   // отверстия под крепёж, у эксцентрика (connector-models.ts) — его размеры.
   model?: string;
@@ -321,8 +325,41 @@ function sideLength(side: PartSide, length: number, width: number) {
 
 // Места вдоль стороны: одно — по центру (или на отступе), несколько —
 // равномерно от отступа до отступа; у полкодержателей — с шагом.
+/** Можно ли у этой фурнитуры двигать места по одному. */
+export function hasOwnPlaces(item: HardwareItem) {
+  return item.kind !== "shelfPins" && item.kind !== "bazis";
+}
+
+/** Где места фурнитуры вдоль её края, мм от начала края. */
+export function placesAlong(
+  item: HardwareItem,
+  length: number,
+  width: number,
+): number[] {
+  return positionsAlong(item, sideLength(item.side, length, width));
+}
+
+/**
+ * Сдвинуть одно место: остальные остаются где были. Возвращает правку
+ * фурнитуры — места становятся «ручными».
+ */
+export function movePlace(
+  item: HardwareItem,
+  length: number,
+  width: number,
+  index: number,
+  position: number,
+): Pick<HardwareItem, "places" | "count"> {
+  const available = sideLength(item.side, length, width);
+  const places = positionsAlong(item, available).slice();
+  places[index] = Math.min(available, Math.max(0, Math.round(position)));
+  return { places, count: places.length };
+}
+
 function positionsAlong(item: HardwareItem, available: number) {
   const count = Math.max(1, Math.min(200, Math.round(item.count)));
+
+  if (item.places?.length && hasOwnPlaces(item)) return item.places.slice();
 
   if (item.kind === "shelfPins") {
     return Array.from(
@@ -618,6 +655,19 @@ export function sanitizeHardware(value: unknown): HardwareItem[] | undefined {
           item.partner === "later")
           ? { partner: item.partner }
           : {}),
+        ...(Array.isArray(item.places) &&
+        item.places.length > 0 &&
+        item.places.length <= 200 &&
+        item.places.every(
+          (place) => typeof place === "number" && Number.isFinite(place),
+        ) &&
+        kind !== "shelfPins" &&
+        kind !== "bazis"
+          ? {
+              places: (item.places as number[]).slice(),
+              count: (item.places as number[]).length,
+            }
+          : {}),
         ...(kind === "hingePlate" && typeof item.linkedFrom === "string"
           ? { linkedFrom: item.linkedFrom }
           : {}),
@@ -767,6 +817,7 @@ export function plateForHinge(hinge: HardwareItem): HardwareItem {
     ...createHardware("hingePlate", "top"),
     count: hinge.count,
     offset: hinge.offset,
+    ...(hinge.places ? { places: hinge.places.slice() } : {}),
     linkedFrom: hinge.id,
   };
 }
@@ -785,9 +836,28 @@ export function syncLinkedPlates(
     if (item.kind !== "hingePlate" || !item.linkedFrom) return item;
     const hinge = hinges.find((entry) => entry.id === item.linkedFrom);
     if (!hinge) return item;
-    if (item.count === hinge.count && item.offset === hinge.offset) return item;
+    if (
+      item.count === hinge.count &&
+      item.offset === hinge.offset &&
+      samePlaces(item.places, hinge.places)
+    ) {
+      return item;
+    }
     changed = true;
-    return { ...item, count: hinge.count, offset: hinge.offset };
+    const { places: _old, ...rest } = item;
+    void _old;
+    return {
+      ...rest,
+      count: hinge.count,
+      offset: hinge.offset,
+      ...(hinge.places ? { places: hinge.places.slice() } : {}),
+    };
   });
   return changed ? next : items;
+}
+
+export function samePlaces(a: number[] | undefined, b: number[] | undefined) {
+  if (!a?.length && !b?.length) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((value, index) => value === b[index]);
 }

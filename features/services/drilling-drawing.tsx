@@ -25,6 +25,8 @@ import {
   HARDWARE,
   SIDE_LABELS,
   hardwareHoles,
+  movePlace,
+  placesAlong,
   type HardwareField,
   type HardwareItem,
   type PartHole,
@@ -69,7 +71,9 @@ export type DrawingGroup = {
   outside?: PartHole[];
 };
 
-export type DragPatch = Partial<Pick<HardwareItem, "offset" | "indent">>;
+export type DragPatch = Partial<
+  Pick<HardwareItem, "offset" | "indent" | "places" | "count">
+>;
 
 function sideLength(side: PartSide, length: number, width: number) {
   return side === "top" || side === "bottom" ? length : width;
@@ -154,8 +158,10 @@ type DragState = {
   startY: number;
   // В какую сторону растёт отступ, когда тянем вдоль края.
   alongSign: number;
-  // Среднее место ряда стоит ровно посередине края: вдоль его не сдвинуть.
+  // Вдоль не двигается (сейчас всегда можно: места двигаются по одному).
   alongLocked: boolean;
+  // Какое место тянут, если двигаем места по одному.
+  placeIndex: number | null;
   // Последние отправленные значения: по ним видно, что поменялось, даже
   // если палец вернулся туда, откуда начал.
   lastOffset: number;
@@ -385,36 +391,28 @@ export function PartDrawing({
 
     const count = Math.max(1, Math.round(item.count));
     const along = alongOf(hole, item.side);
-    let alongSign = 1;
+    const alongSign = 1;
     let alongBase = item.offset;
+    // Место, которое тянут: двигается только оно, остальные стоят.
+    let placeIndex: number | null = null;
     if (item.kind !== "shelfPins") {
-      if (count === 1) {
+      if (count === 1 && !item.places?.length) {
         alongBase = item.offset > 0 ? item.offset : available / 2;
       } else {
-        // Места идут от отступа до отступа: место i сдвигается на
-        // (1 − 2i/(n−1)) от изменения отступа. Дальние — в обратную сторону,
-        // среднее не двигается вовсе.
-        const centre =
-          item.kind === "handle" || item.kind === "hingePlate"
-            ? along +
-              (along < available / 2 ? item.spacing / 2 : -item.spacing / 2)
-            : along;
-        const span = available - item.offset * 2;
-        const index =
-          span > 0
-            ? Math.min(
-                count - 1,
-                Math.max(
-                  0,
-                  Math.round(((centre - item.offset) / span) * (count - 1)),
-                ),
-              )
-            : 0;
-        alongSign = 1 - (2 * index) / (count - 1);
+        const places = placesAlong(item, length, width);
+        let best = 0;
+        places.forEach((place, index) => {
+          if (Math.abs(place - along) < Math.abs(places[best] - along)) {
+            best = index;
+          }
+        });
+        placeIndex = best;
+        alongBase = places[best];
       }
     }
-    const alongLocked = Math.abs(alongSign) < 0.2;
+    const alongLocked = false;
     drag.current = {
+      placeIndex,
       pointerId: event.pointerId,
       item,
       startX: start.x,
@@ -462,6 +460,17 @@ export function PartDrawing({
       const count = Math.max(1, Math.round(item.count));
       if (state.alongLocked) return;
       let next = state.alongBase + dAlong / state.alongSign;
+      if (state.placeIndex !== null) {
+        next = Math.min(state.available, Math.max(0, Math.round(next)));
+        if (next !== state.lastOffset) {
+          state.lastOffset = next;
+          onDrag(
+            item.id,
+            movePlace(item, length, width, state.placeIndex, next),
+          );
+        }
+        return;
+      }
       const max =
         item.kind === "shelfPins"
           ? Math.max(0, state.available - (count - 1) * item.spacing)

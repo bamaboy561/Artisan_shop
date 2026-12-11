@@ -4,7 +4,11 @@
 import {
   HARDWARE,
   SIDE_LABELS,
+  hardwareHoles,
+  hasOwnPlaces,
+  movePlace,
   outsideHoles,
+  placesAlong,
   slideHoleDepths,
   type HardwareItem,
   type PartHole,
@@ -12,6 +16,13 @@ import {
 } from "./drilling-hardware";
 import { edgeName, type PartRole } from "./drilling-templates";
 import { connectorModel } from "./connector-models";
+import {
+  HINGE_END_MIN,
+  HINGE_SHELF_GAP,
+  avoidShelves,
+  hitsShelf,
+  type ShelfZone,
+} from "./hinge-clearance";
 import {
   HINGE_MOUNT_LABELS,
   hingeModel,
@@ -91,6 +102,9 @@ export function describeItem(item: HardwareItem, role: PartRole | undefined) {
     parts.push(
       `первое — ${fmt(item.offset)} мм от угла, шаг ${fmt(item.spacing)}`,
     );
+  } else if (item.places?.length) {
+    parts.push(`${count} ${plural(count, "место", "места", "мест")} ${where}`);
+    parts.push(`в ${item.places.map(fmt).join(", ")} мм от угла`);
   } else if (count === 1) {
     parts.push(`одно место ${where}`);
     parts.push(
@@ -103,6 +117,9 @@ export function describeItem(item: HardwareItem, role: PartRole | undefined) {
 
   if (item.kind === "slide") {
     const depths = slideHoleDepths(item);
+    if (item.places?.length) {
+      return `Направляющая ${fmt(item.spacing)} мм: ${count} ${plural(count, "ящик", "ящика", "ящиков")} в ${item.places.map(fmt).join(", ")} мм от низа, кернения в ${depths.map(fmt).join(", ")} мм от переднего края.`;
+    }
     return `Направляющая ${fmt(item.spacing)} мм: ${count === 1 ? (item.offset > 0 ? `${fmt(item.offset)} мм от низа` : "посередине высоты") : `${count} ${plural(count, "ящик", "ящика", "ящиков")}, крайние — ${fmt(item.offset)} мм от низа и верха`}, кернения в ${depths.map(fmt).join(", ")} мм от переднего края.`;
   }
   if (isEdgeOnly(item)) {
@@ -127,6 +144,8 @@ export type DrillingWarning = {
    * «check» — можно, но стоит проверить, «hint» — совет.
    */
   level?: "error" | "check" | "hint";
+  /** Готовая правка этой фурнитуры: кнопка делает её одним нажатием. */
+  fix?: { label: string; patch: Partial<HardwareItem> };
 };
 
 /** Ошибка, из-за которой деталь нельзя отдавать в станок. */
@@ -253,6 +272,99 @@ export function drillingWarnings(
     }
   }
 
+  // Сдвинуть одно место фурнитуры вдоль края так, чтобы ни одно её
+  // отверстие ни на что не налезало (ищем ближайшее, до 150 мм).
+  const shiftFix = (
+    item: HardwareItem,
+    hole: Extract<PartHole, { kind: "face" }>,
+    other: HardwareItem,
+  ): DrillingWarning["fix"] => {
+    if (!hasOwnPlaces(item) || item.mirror) return undefined;
+    // Ряд отверстий под полку двигать вместо петли не будем.
+    if (
+      (other.kind === "hinge" || other.kind === "hingePlate") &&
+      item.kind !== "hinge" &&
+      item.kind !== "hingePlate"
+    ) {
+      return undefined;
+    }
+    const places = placesAlong(item, length, width);
+    const along =
+      item.side === "top" || item.side === "bottom" ? hole.x : hole.y;
+    let index = 0;
+    places.forEach((place, i) => {
+      if (Math.abs(place - along) < Math.abs(places[index] - along)) index = i;
+    });
+    const otherFaces = faces.filter((entry) => entry.item.id !== item.id);
+    const clear = (moved: HardwareItem) =>
+      hardwareHoles([moved], length, width, thickness).every(
+        (mine) =>
+          mine.kind !== "face" ||
+          otherFaces.every(
+            ({ hole: theirs }) =>
+              Boolean(theirs.back) !== Boolean(mine.back) ||
+              Math.hypot(mine.x - theirs.x, mine.y - theirs.y) >=
+                (mine.diameter + theirs.diameter) / 2 + 1,
+          ),
+      ) &&
+      expectedHoles(moved) ===
+        hardwareHoles([moved], length, width, thickness).length;
+    for (let step = 1; step <= 150; step += 1) {
+      for (const sign of [1, -1]) {
+        const patch = movePlace(
+          item,
+          length,
+          width,
+          index,
+          places[index] + sign * step,
+        );
+        if (clear({ ...item, ...patch })) {
+          return {
+            label: `Сдвинуть на ${step} мм`,
+            patch,
+          };
+        }
+      }
+    }
+    return undefined;
+  };
+
+  // Петля у самой полки: планка и плечо петли упрутся в полку. Полки на
+  // боковине — ряды отверстий у краёв «к дну» и «к крыше» (крыша, дно,
+  // неподвижные полки), планки — места вдоль переднего края.
+  const zones = shelfZones(items, length, thickness);
+  if (zones.length > 0) {
+    for (const item of items) {
+      if (item.kind !== "hingePlate") continue;
+      if (item.side !== "top" && item.side !== "bottom") continue;
+      const places = placesAlong(item, length, width);
+      const bad = places
+        .map((place) => ({ place, zone: hitsShelf(place, zones) }))
+        .filter((entry) => entry.zone);
+      if (bad.length === 0) continue;
+      const fixed = avoidShelves(
+        places,
+        zones,
+        HINGE_END_MIN,
+        length - HINGE_END_MIN,
+      );
+      const moved = fixed.some((value, index) => value !== places[index]);
+      const first = bad[0];
+      warnings.push({
+        itemId: item.id,
+        text: `Петля на ${fmt(first.place)} мм упрётся в полку (${fmt(first.zone![0])}–${fmt(first.zone![1])} мм): от оси петли до полки нужно не меньше ${HINGE_SHELF_GAP} мм.${bad.length > 1 ? ` Так же ещё ${bad.length - 1}.` : ""}${moved ? "" : " Сдвиньте полку или петлю."}`,
+        ...(moved
+          ? {
+              fix: {
+                label: bad.length > 1 ? "Сдвинуть петли" : "Сдвинуть петлю",
+                patch: { places: fixed, count: fixed.length },
+              },
+            }
+          : {}),
+      });
+    }
+  }
+
   // Наложение отверстий разной фурнитуры.
   const reported = new Set<string>();
   for (let i = 0; i < faces.length; i += 1) {
@@ -278,10 +390,17 @@ export function drillingWarnings(
       if (reported.has(key)) continue;
       reported.add(key);
       const text = `Налезает на «${labelOf(b.item)}». Сдвиньте одну из них.`;
-      warnings.push({ itemId: a.item.id, text });
+      const fixA = shiftFix(a.item, a.hole, b.item);
+      const fixB = shiftFix(b.item, b.hole, a.item);
+      warnings.push({
+        itemId: a.item.id,
+        text,
+        ...(fixA ? { fix: fixA } : {}),
+      });
       warnings.push({
         itemId: b.item.id,
         text: `Налезает на «${labelOf(a.item)}». Сдвиньте одну из них.`,
+        ...(fixB ? { fix: fixB } : {}),
       });
     }
   }
@@ -375,4 +494,30 @@ export function hingeSummary(item: HardwareItem) {
   if (!model) return "";
   const { spacing, offset } = model.pattern;
   return `${model.brand} ${model.name}, ${HINGE_MOUNT_LABELS[model.mount]}${model.b !== undefined ? ` (B ${fmt(model.b)})` : ""} · крепёж ${fmt(spacing)} × ${fmt(offset)} · планка на боковину: ${model.plate}`;
+}
+
+/**
+ * Полки, крыша и дно на боковине по рядам крепежа у краёв «к дну» и
+ * «к крыше» (left/right): [низ, верх] пласти вдоль длины детали.
+ */
+export function shelfZones(
+  items: HardwareItem[],
+  length: number,
+  thickness: number,
+): ShelfZone[] {
+  const zones: ShelfZone[] = [];
+  for (const item of items) {
+    if (item.kind !== "faceRow") continue;
+    if (item.side !== "left" && item.side !== "right") continue;
+    const centres = item.mirror
+      ? [item.indent, length - item.indent]
+      : [item.side === "left" ? item.indent : length - item.indent];
+    for (const centre of centres) {
+      const zone: ShelfZone = [centre - thickness / 2, centre + thickness / 2];
+      if (!zones.some(([a, b]) => a === zone[0] && b === zone[1])) {
+        zones.push(zone);
+      }
+    }
+  }
+  return zones;
 }
