@@ -626,9 +626,9 @@ export default async function AdminRequestDetailPage({
                 <p className="text-xs leading-5 text-[var(--muted)]">
                   Файл Базиса сразу откроется на макете, попадёт в заказ GibLab
                   и даст QR-код «СБОРКА». Если из мессенджера файл пришёл без
-                  «.b3d» в названии, сайт сам его узнает. Модель из SketchUp или
-                  PRO100 (.obj, .dae, .3ds) тоже откроется на макете со списком
-                  деталей; рабочие файлы .skp и .sto сохраняются как вложение.
+                  «.b3d» в названии, сайт сам его узнает. Проект SketchUp (.skp)
+                  и модель из PRO100 (.obj) тоже откроются на макете со списком
+                  деталей; рабочий файл PRO100 .sto сохраняется как вложение.
                 </p>
                 <label className="flex items-center gap-2 text-sm text-[var(--muted)]">
                   <input

@@ -31,8 +31,8 @@ export default async function BazisPage() {
         <p className="mt-5 max-w-2xl text-[17px] leading-[1.6] text-[var(--muted)]">
           Загрузите файл .b3d: увидите макет, который можно покрутить, список
           деталей с размерами и кромкой, фурнитуру. Материал и детали можно
-          поменять и сразу отправить в расчёт раскроя. Модель из SketchUp или
-          PRO100 (.dae, .obj, .3ds) открывается так же: макет и список деталей.
+          поменять и сразу отправить в расчёт раскроя. Проект SketchUp (.skp) и
+          модель из PRO100 (.obj) открываются так же: макет и список деталей.
         </p>
         <div className="mt-6">
           <BazisWorkspace catalogBoards={catalogBoards} />

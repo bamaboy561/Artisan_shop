@@ -23,6 +23,7 @@ import {
   MODEL_FILE,
   MODEL_FILE_ACCEPT,
   PROGRAM_GUIDES,
+  modelReadError,
   nativeProgram,
   type DesignProgram,
 } from "@/features/bazis/model-file";
@@ -336,12 +337,12 @@ export function CutListImportPanel({
       );
       applyBazisGroup(groups[0], groups, "table", materials);
     } catch (error) {
+      // Прежний макет убираем: он от другого файла.
+      setBazisPreviewFile(null);
+      setBazisChoice(null);
       setFeedback({
         tone: "error",
-        message:
-          error instanceof Error && /детал/.test(error.message)
-            ? error.message
-            : "Не получилось прочитать модель. Сохраните её из программы как .obj или .dae и загрузите снова.",
+        message: modelReadError(file.name, error),
       });
     } finally {
       setIsReadingFile(false);
@@ -359,7 +360,7 @@ export function CutListImportPanel({
       setGuide(native);
       setFeedback({
         tone: "error",
-        message: `Файл «${file.name}» открывает только ${PROGRAM_GUIDES[native].title}. Выше написано, как сохранить проект, чтобы сайт его прочитал.`,
+        message: `Файл «${file.name}» открывает только ${PROGRAM_GUIDES[native].title}. Выше написано, что загрузить, чтобы сайт прочитал проект.`,
       });
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
@@ -413,7 +414,7 @@ export function CutListImportPanel({
             детали появятся сами
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[13px]">
-            <span className="text-[var(--muted)]">Как сохранить файл из:</span>
+            <span className="text-[var(--muted)]">Что загружать из:</span>
             {(Object.keys(PROGRAM_GUIDES) as DesignProgram[]).map((program) => (
               <button
                 key={program}
@@ -475,8 +476,7 @@ export function CutListImportPanel({
             ))}
           </ol>
           <p className="mt-1 text-[var(--muted)]">
-            Рабочий файл {PROGRAM_GUIDES[guide].native} открывает только сама
-            программа — его можно приложить к заявке для менеджера.
+            {PROGRAM_GUIDES[guide].note}
           </p>
         </div>
       ) : null}

@@ -18,6 +18,7 @@ import {
 import {
   MODEL_FILE_ACCEPT,
   isModelFile,
+  modelReadError,
   nativeFileMessage,
 } from "@/features/bazis/model-file";
 import { describeEdgedSides } from "@/features/bazis/part-groups";
@@ -215,11 +216,7 @@ export function BazisWorkspace({
         try {
           model = await readModelProject(picked);
         } catch (reason) {
-          setError(
-            reason instanceof Error && /детал/.test(reason.message)
-              ? reason.message
-              : "Не получилось прочитать модель. Сохраните её из программы как .obj или .dae и загрузите снова.",
-          );
+          setError(modelReadError(picked.name, reason));
           return;
         }
 
@@ -440,7 +437,7 @@ export function BazisWorkspace({
             ? "Читаем проект..."
             : project
               ? "Открыть другой проект"
-              : "Выберите проект: Базис (.b3d), SketchUp или PRO100 (.dae, .obj, .3ds)"}
+              : "Выберите проект: Базис (.b3d), SketchUp (.skp) или PRO100 (.obj)"}
         </span>
         <span className="text-xs text-[var(--muted)]">
           {fileName
