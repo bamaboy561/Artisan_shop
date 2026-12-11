@@ -319,6 +319,22 @@ function parseByHeader(
   };
 }
 
+// Ходовые толщины плит, мм: по ним отличаем колонку толщины от количества.
+const BOARD_THICKNESS = new Set([
+  3, 3.2, 4, 5, 6, 8, 10, 12, 16, 18, 19, 22, 25, 26, 28, 32, 36, 38, 40,
+]);
+
+// Кромка, записанная текстом: «все», «нет», «2Д», «1Д 1Ш», «Д+Ш». Название
+// материала («ДСП Белый») сюда не подходит.
+function isEdgeNotation(value: string) {
+  const text = value.toLowerCase().replace(/ё/g, "е").trim();
+
+  return (
+    /^(все|кругом|круг|по\s*периметру|нет|без|-|–)/.test(text) ||
+    /^(кромк[а-я]*\s*)?((\d\s*)?[дшк]\.?[\s+,;/]*)+$/.test(text)
+  );
+}
+
 // Толщина из своей колонки дописывается к материалу («ДСП белый 16 мм»):
 // по ней сайт подбирает лист. Если толщина в названии уже есть, не дублируем.
 function withThickness(material: string | undefined, thickness: number | null) {
@@ -365,25 +381,28 @@ function parseByPosition(
     return null;
   }
 
-  // Ровно четыре числа подряд, третье похоже на толщину плиты: это
-  // «длина ширина толщина количество», дальше текстом идёт материал.
+  // Четыре числа подряд, третье — ходовая толщина плиты: это «длина ширина
+  // толщина количество», дальше текстом идёт материал (список PRO100).
+  // Прежнюю запись «длина ширина количество кромка» не трогаем: кромка там
+  // либо числом «4»/«0» (все стороны / нет), либо текстом вроде «2Д 1Ш».
   const fourth = parseNumber(rest[3] ?? "");
   const fifthIsNumber = parseNumber(rest[4] ?? "") !== null;
+  const afterFourth = rest.slice(4).join(" ").trim();
+  const oldEdgeLayout = afterFourth
+    ? isEdgeNotation(afterFourth)
+    : fourth === 4 || fourth === 0;
 
   if (
     numbers.length === 3 &&
     fourth !== null &&
     !fifthIsNumber &&
-    quantity >= 2 &&
-    quantity <= 60 &&
+    !oldEdgeLayout &&
+    BOARD_THICKNESS.has(quantity) &&
     quantity < Math.min(length, width) &&
     fourth >= 1 &&
     Number.isInteger(fourth)
   ) {
-    const material = withThickness(
-      rest.slice(4).join(" ").trim() || undefined,
-      quantity,
-    );
+    const material = withThickness(afterFourth || undefined, quantity);
 
     return {
       title: title || `Деталь ${fallbackIndex}`,

@@ -121,3 +121,24 @@ test("прежний список «длина ширина количество
   assert.equal(details[1].quantity, 3);
   assert.deepEqual(details[1].edgedSides, ["top"]);
 });
+
+test("кромка числом и текстом после количества не путается с толщиной", () => {
+  const { details } = parseCutListText(
+    [
+      "Полка;564;540;3;4",
+      "Полка 564 540 3 2 д",
+      "Дно;564;540;16;0",
+      "Стенка;700;500;4;2Д 1Ш",
+    ].join("\n"),
+  );
+
+  assert.equal(details[0].quantity, 3);
+  assert.equal(details[0].edgedSides.length, 4);
+  assert.equal(details[0].material, undefined);
+  assert.equal(details[1].quantity, 3);
+  assert.deepEqual(details[1].edgedSides, ["top", "bottom"]);
+  assert.equal(details[2].quantity, 16);
+  assert.deepEqual(details[2].edgedSides, []);
+  assert.equal(details[3].quantity, 4);
+  assert.deepEqual(details[3].edgedSides, ["top", "right", "bottom"]);
+});
