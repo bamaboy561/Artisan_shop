@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   cutListTemplateRows,
   parseCutListRows,
+  decodeCutListFile,
   parseCutListText,
   type CutListImportResult,
   type ImportedDetail,
@@ -86,7 +87,9 @@ async function readSpreadsheet(file: File): Promise<CutListImportResult> {
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
 
   if (extension === "csv" || extension === "txt") {
-    return parseCutListText(await file.text());
+    return parseCutListText(
+      decodeCutListFile(new Uint8Array(await file.arrayBuffer())),
+    );
   }
 
   const XLSX = await import("xlsx");

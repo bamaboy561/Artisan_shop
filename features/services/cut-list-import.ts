@@ -472,6 +472,26 @@ export function parseCutListRows(rows: string[][]): CutListImportResult {
   return { details, skippedLines };
 }
 
+/**
+ * Текст из файла .csv/.txt. PRO100 и другие программы под Windows сохраняют
+ * списки в кодировке Windows-1251 (или UTF-16), а не в UTF-8: без этого
+ * русские названия и заголовки колонок превращаются в «кракозябры».
+ */
+export function decodeCutListFile(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder("utf-16le").decode(bytes.subarray(2));
+  }
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder("utf-16be").decode(bytes.subarray(2));
+  }
+
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("windows-1251").decode(bytes);
+  }
+}
+
 export function parseCutListText(text: string): CutListImportResult {
   const rows = text
     .replace(/\r\n?/g, "\n")

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  decodeCutListFile,
   parseCutListText,
   parseLength,
 } from "../features/services/cut-list-import";
@@ -141,4 +142,29 @@ test("кромка числом и текстом после количеств�
   assert.deepEqual(details[2].edgedSides, []);
   assert.equal(details[3].quantity, 4);
   assert.deepEqual(details[3].edgedSides, ["top", "right", "bottom"]);
+});
+
+test("список PRO100 в кодировке Windows-1251 читается по-русски", () => {
+  // «Название;Длина;Ширина;Количество» и «Полка;564;540;3» в Windows-1251.
+  const cp1251 = (text: string) =>
+    Uint8Array.from([...text], (char) => {
+      const code = char.charCodeAt(0);
+      if (code < 128) return code;
+      if (char === "ё") return 0xb8;
+      if (char === "Ё") return 0xa8;
+      return code - 0x410 + 0xc0;
+    });
+  const bytes = cp1251(
+    "Название;Длина;Ширина;Количество\r\nПолка;564;540;3\r\n",
+  );
+  const { details } = parseCutListText(decodeCutListFile(bytes));
+
+  assert.deepEqual(details, [
+    { title: "Полка", length: 564, width: 540, quantity: 3, edgedSides: [] },
+  ]);
+  // Обычный UTF-8 остаётся как был.
+  assert.equal(
+    decodeCutListFile(new TextEncoder().encode("Полка;564;540")),
+    "Полка;564;540",
+  );
 });
