@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 // Заголовки защиты для всех страниц: сайт нельзя встроить в чужую страницу
 // (кликджекинг), браузер не угадывает тип файла, всегда только HTTPS.
+// Микрофон разрешён только самому сайту: диктовка деталей в разделе «Раскрой».
 const securityHeaders = [
   { key: "X-Frame-Options", value: "SAMEORIGIN" },
   { key: "Content-Security-Policy", value: "frame-ancestors 'self'; base-uri 'self'; object-src 'none'" },
@@ -10,7 +11,7 @@ const securityHeaders = [
   { key: "Strict-Transport-Security", value: "max-age=63072000" },
   {
     key: "Permissions-Policy",
-    value: "camera=(self), microphone=(), geolocation=(), payment=(), usb=()",
+    value: "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()",
   },
 ];
 
