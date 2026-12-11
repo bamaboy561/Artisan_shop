@@ -112,6 +112,11 @@ test("normalizes folder settings and the watcher script embeds key once", () => 
   assert.match(script, /\$Site = 'https:\/\/artisan\.shop\.kg'/);
   assert.equal(script.split("#PSSTART").length, 2);
   assert.match(script, /^@echo off\r\n/);
+  // После переезда сайта на другой сервер окно не должно держать старое
+  // соединение: каждый запрос открывает новое и заново узнаёт адрес.
+  const calls = script.match(/Invoke-RestMethod [^\r\n]*/g) ?? [];
+  assert.ok(calls.length >= 5);
+  for (const call of calls) assert.match(call, /-DisableKeepAlive/);
 });
 
 test("a truncated snapshot never marks files as removed", () => {
