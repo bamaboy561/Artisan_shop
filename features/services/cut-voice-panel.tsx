@@ -505,6 +505,16 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
   ) => {
     const session = sessionRef.current;
     let silentRounds = 0;
+    // Сбои подряд: связь с распознаванием на телефоне рвётся часто,
+    // поэтому сначала пробуем ещё раз и только потом сдаёмся.
+    let failures = 0;
+
+    // Сразу после конца сеанса Chrome на Android новый не запускает.
+    const restart = () => {
+      window.setTimeout(() => {
+        if (wantedRef.current && session === sessionRef.current) run();
+      }, 300);
+    };
 
     const run = () => {
       const recognition = new Recognition();
@@ -528,6 +538,7 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
           const transcript = result[0]?.transcript ?? "";
           if (result.isFinal) {
             heard = true;
+            failures = 0;
             handlePhrase(transcript);
           } else {
             draft += transcript;
@@ -551,10 +562,26 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
                 ? "Этот браузер не распознаёт кыргызский. Диктуйте по-русски или введите детали вручную."
                 : code === "audio-capture"
                   ? "Микрофон не найден."
-                  : "Диктовка прервалась. Нажмите на микрофон ещё раз.",
+                  : spoken === "ky"
+                    ? `Этот браузер не распознаёт кыргызский (${code}). Диктуйте по-русски или введите детали вручную.`
+                    : code === "network"
+                      ? "Браузер не смог связаться с распознаванием речи. Проверьте интернет или откройте сайт в Chrome (на iPhone — в Safari)."
+                      : `Диктовка прервалась (${code}). Нажмите на микрофон ещё раз.`,
           );
           stop();
         };
+
+        // Разовый сбой связи — пробуем ещё раз, не выключая микрофон.
+        failures += 1;
+        if (
+          failures <= 2 &&
+          !["not-allowed", "audio-capture", "language-not-supported"].includes(
+            code,
+          )
+        ) {
+          restart();
+          return;
+        }
 
         // Диктовка браузера не сработала — пробуем сервер, если он
         // знает этот язык.
@@ -583,7 +610,7 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
           stop();
           return;
         }
-        run();
+        restart();
       };
 
       recognitionRef.current = recognition;
