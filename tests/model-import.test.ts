@@ -189,7 +189,7 @@ function sketchUpWardrobe() {
 }
 
 test("рабочий файл SketchUp .skp: детали, размеры в мм, материал", async () => {
-  const file = new File([sketchUpWardrobe()], "Шкаф.skp");
+  const file = new File([Uint8Array.from(sketchUpWardrobe())], "Шкаф.skp");
   const project = await readModelProject(file);
   const details = modelProjectDetails(project);
   const row = (title: string) => details.find((item) => item.title === title);
