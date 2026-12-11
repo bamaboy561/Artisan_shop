@@ -384,6 +384,9 @@ $Site = ${psString(input.siteUrl.replace(/\/+$/, ""))}
 $Key = ${psString(input.key)}
 $Api = "$Site/api/production/machine-folder"
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+# Kazhdyi zapros - novoe soedinenie: posle pereezda saita na drugoi server
+# (novyi IP) okno ne dolzhno ostavatsya na starom adrese.
+try { [Net.ServicePointManager]::DnsRefreshTimeout = 60000 } catch {}
 $Headers = @{ Authorization = "Bearer $Key" }
 $Host.UI.RawUI.WindowTitle = 'Artisan - papki stankov'
 Write-Host 'Artisan: slezhu za papkami stankov. Okno ne zakryvayte.' -ForegroundColor Green
@@ -391,7 +394,7 @@ function Sync-GibLabOrders {
   # Novye zakazy saita -> papka proektov GibLab (imena v base64: kirillica).
   try {
     $OrdersApi = "$Site/api/production/giblab-orders"
-    $res = Invoke-RestMethod -Uri $OrdersApi -Headers $Headers -TimeoutSec 60
+    $res = Invoke-RestMethod -DisableKeepAlive -Uri $OrdersApi -Headers $Headers -TimeoutSec 60
     $acks = @()
     foreach ($o in @($res.orders)) {
       if (-not $o -or -not $o.requestId) { continue }
@@ -427,7 +430,7 @@ function Sync-GibLabOrders {
     }
     if ($acks.Count -gt 0) {
       $ackJson = ConvertTo-Json -InputObject @{ results = $acks } -Depth 4 -Compress
-      $null = Invoke-RestMethod -Uri $OrdersApi -Method Post -Headers $Headers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($ackJson)) -TimeoutSec 60
+      $null = Invoke-RestMethod -DisableKeepAlive -Uri $OrdersApi -Method Post -Headers $Headers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($ackJson)) -TimeoutSec 60
     }
   } catch {
     Write-Host ((Get-Date -Format 'HH:mm:ss') + ' GibLab oshibka: ' + $_.Exception.Message) -ForegroundColor Yellow
@@ -439,7 +442,7 @@ $CatDone = ''
 while ($true) {
   $wait = ${watcherIntervalSeconds}
   try {
-    $cfg = Invoke-RestMethod -Uri $Api -Headers $Headers -TimeoutSec 30
+    $cfg = Invoke-RestMethod -DisableKeepAlive -Uri $Api -Headers $Headers -TimeoutSec 30
     if ($cfg.intervalSeconds) { $wait = [int]$cfg.intervalSeconds }
     $report = @()
     foreach ($f in @($cfg.folders)) {
@@ -464,7 +467,7 @@ while ($true) {
     }
     $json = ConvertTo-Json -InputObject @{ computer = $env:COMPUTERNAME; folders = $report } -Depth 6 -Compress
     $bytes = [Text.Encoding]::UTF8.GetBytes($json)
-    $null = Invoke-RestMethod -Uri $Api -Method Post -Headers $Headers -ContentType 'application/json; charset=utf-8' -Body $bytes -TimeoutSec 60
+    $null = Invoke-RestMethod -DisableKeepAlive -Uri $Api -Method Post -Headers $Headers -ContentType 'application/json; charset=utf-8' -Body $bytes -TimeoutSec 60
     Write-Host ((Get-Date -Format 'HH:mm:ss') + ' OK, papok: ' + $report.Count)
   } catch {
     Write-Host ((Get-Date -Format 'HH:mm:ss') + ' Oshibka: ' + $_.Exception.Message) -ForegroundColor Yellow
@@ -474,12 +477,12 @@ while ($true) {
   if (($Loop % 10) -eq 0) {
     try {
       $CatApi = "$Site/api/production/giblab-catalog"
-      $cat = Invoke-RestMethod -Uri ($CatApi + '?hash=' + $CatHash) -Headers $Headers -TimeoutSec 60
+      $cat = Invoke-RestMethod -DisableKeepAlive -Uri ($CatApi + '?hash=' + $CatHash) -Headers $Headers -TimeoutSec 60
       if ($cat.enabled -and $cat.path64) {
         $catPath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$cat.path64))
         if ($CatHash -and (($catPath -ne $CatDone) -or -not (Test-Path -LiteralPath $catPath))) {
           $CatHash = ''
-          $cat = Invoke-RestMethod -Uri $CatApi -Headers $Headers -TimeoutSec 60
+          $cat = Invoke-RestMethod -DisableKeepAlive -Uri $CatApi -Headers $Headers -TimeoutSec 60
         }
         if ($cat.content) {
           $catAck = @{ hash = [string]$cat.hash; items = $cat.items }
@@ -498,7 +501,7 @@ while ($true) {
             $catAck.error = $_.Exception.Message
           }
           $catJson = ConvertTo-Json -InputObject $catAck -Compress
-          $null = Invoke-RestMethod -Uri $CatApi -Method Post -Headers $Headers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($catJson)) -TimeoutSec 60
+          $null = Invoke-RestMethod -DisableKeepAlive -Uri $CatApi -Method Post -Headers $Headers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($catJson)) -TimeoutSec 60
         }
       }
     } catch {

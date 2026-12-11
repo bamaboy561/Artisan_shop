@@ -16,6 +16,10 @@ import {
 
 import { guessDecorColor } from "@/features/bazis/decor-color";
 import {
+  decorPattern,
+  PATTERN_COLORS,
+} from "@/features/constructor/decor-texture";
+import {
   CALCULATOR_DRAFT_KEY,
   CALCULATOR_PRESET_HANDOFF_KEY,
 } from "@/features/bazis/project-view";
@@ -133,7 +137,26 @@ export const sizeFormatter = new Intl.NumberFormat("ru-RU", {
 });
 
 export function decorColor(decor: ConstructorDecor | undefined) {
-  return (decor && guessDecorColor(decor.name)) ?? FALLBACK_COLOR;
+  if (!decor) return FALLBACK_COLOR;
+  return (
+    guessDecorColor(decor.name) ?? PATTERN_COLORS[decorPattern(decor.name)]
+  );
+}
+
+// Декор для 3D: фото товара (на шкаф идёт только образец, не интерьер) и
+// рисунок с цветом на случай, если образца среди фото нет.
+export function decorTone(decor: ConstructorDecor | undefined): SceneTone {
+  return {
+    color: decorColor(decor),
+    imageUrls: decor
+      ? decor.imageUrls?.length
+        ? decor.imageUrls
+        : decor.imageUrl
+          ? [decor.imageUrl]
+          : []
+      : [],
+    pattern: decor ? decorPattern(decor.name) : undefined,
+  };
 }
 
 // Пазы деталей конструктора всегда вдоль переднего (лицевого) торца.
@@ -521,14 +544,8 @@ export function FurnitureConstructor({
   );
   const tones = useMemo(() => {
     const list: SceneTone[] = [];
-    list[TONE_BODY] = {
-      color: decorColor(bodyDecor),
-      imageUrl: bodyDecor?.imageUrl,
-    };
-    list[TONE_FACADE] = {
-      color: decorColor(facadeDecor),
-      imageUrl: facadeDecor?.imageUrl,
-    };
+    list[TONE_BODY] = decorTone(bodyDecor);
+    list[TONE_FACADE] = decorTone(facadeDecor);
     list[TONE_BACK] = { color: BACK_COLOR };
     list[TONE_LED] = { color: [255, 190, 80], glow: true };
     list[TONE_SLIDING] = list[TONE_FACADE];
