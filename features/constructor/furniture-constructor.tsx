@@ -1651,6 +1651,11 @@ export function FurnitureConstructor({
           boxes={stepView.boxes}
           highlight={stepView.highlight}
           labels={false}
+          showDimensions={
+            step === null && !shownOpen
+              ? [spec.width, spec.height, spec.depth]
+              : null
+          }
           apiRef={sceneApi}
           onBoxClick={step === null && isKupe ? clickBox : undefined}
           hint={

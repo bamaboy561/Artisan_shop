@@ -4,12 +4,12 @@
 // из каталога, мягкий свет и тени на полу, ручки на дверях. Детали
 // приходят тем же списком брусков, что и в BazisViewer (мм, матрица 3×4).
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { Box, Maximize2, Minimize2, MoveHorizontal } from "lucide-react";
+import { Box, Maximize2, Minimize2, MoveHorizontal, Ruler } from "lucide-react";
 
 import type { BazisViewerBox } from "@/components/bazis/bazis-viewer";
 import {
@@ -54,7 +54,54 @@ const HIGHLIGHT = 0xf0a070;
 
 const MM = 0.001;
 const BACKGROUND = 0xf3f0ea;
-const WALL = 0xefebe4;
+// Стена подстраивается под мебель: за светлой — темнее, за тёмной —
+// светлее, чтобы изделие не сливалось с фоном.
+const WALL_LIGHT = 0xefebe4;
+const WALL_DEEP = 0xbfb6a8;
+const DIM_COLOR = 0x2b241d;
+
+// Мягкое пятно тени под изделием: «прижимает» мебель к полу, когда
+// тень от света уходит за неё.
+function contactTexture() {
+  const canvas = document.createElement("canvas");
+  const size = 256;
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d");
+  const texture = new THREE.CanvasTexture(canvas);
+  if (!context) return texture;
+  const image = context.createImageData(size, size);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      // Прямоугольник со скруглённым спадом к краям.
+      const dx = Math.max(0, Math.abs(x / (size - 1) - 0.5) * 2 - 0.55) / 0.45;
+      const dy = Math.max(0, Math.abs(y / (size - 1) - 0.5) * 2 - 0.55) / 0.45;
+      const fall = Math.max(0, 1 - Math.hypot(dx, dy));
+      image.data[(y * size + x) * 4 + 3] = Math.round(
+        fall * fall * (3 - 2 * fall) * 120,
+      );
+    }
+  }
+  context.putImageData(image, 0, 0);
+  return texture;
+}
+
+// Размерная линия с засечками на концах.
+function dimensionLine(
+  from: THREE.Vector3,
+  to: THREE.Vector3,
+  tick: THREE.Vector3,
+) {
+  const points = [
+    from,
+    to,
+    from.clone().add(tick),
+    from.clone().sub(tick),
+    to.clone().add(tick),
+    to.clone().sub(tick),
+  ];
+  return new THREE.BufferGeometry().setFromPoints(points);
+}
 
 // Паркет рисуется на холсте: доски 180 мм, светлый дуб, швы и волокна.
 // Своя картинка не нужна, и пол всегда в масштабе.
@@ -404,9 +451,14 @@ export function FurnitureScene({
   overlay,
   viewDirection,
   backWall = true,
+  showDimensions,
 }: {
   // Стена за мебелью (у кухни свои стены в модели).
   backWall?: boolean;
+  // Габаритные размеры на макете: undefined — у изделия их нет (кухня),
+  // null — сейчас не показывать (двери открыты). Числа — размеры, которые
+  // ввёл клиент: замер макета в пределах 3 мм подписывается ими.
+  showDimensions?: number[] | null;
   // Нажатие в макете: деталь и точка (в мм) на детали или на полу.
   onScenePick?: (pick: ScenePick) => void;
   // Своя панель внизу макета (вместо подсказки и карточки детали).
@@ -439,6 +491,18 @@ export function FurnitureScene({
     onScenePickRef.current = onScenePick;
   }, [onBoxClick, onScenePick]);
   const labelsRef = useRef<HTMLDivElement | null>(null);
+  // Габаритные размеры: страница включает их, когда изделие собрано и
+  // двери закрыты (открытая дверь «расширила» бы шкаф).
+  const [dimsOn, setDimsOn] = useState(true);
+  // Строкой, чтобы макет не пересобирался от нового массива с теми же
+  // числами.
+  const dimensionsKey =
+    dimsOn && showDimensions ? showDimensions.join("|") : "";
+  const dimensions = useMemo(
+    () => (dimensionsKey ? dimensionsKey.split("|").map(Number) : null),
+    [dimensionsKey],
+  );
+  const dimsRef = useRef<HTMLDivElement | null>(null);
   const backWallRef = useRef(backWall);
   useEffect(() => {
     backWallRef.current = backWall;
@@ -451,6 +515,11 @@ export function FurnitureScene({
     furniture: THREE.Group;
     floor: THREE.Mesh;
     wall: THREE.Mesh;
+    sun: THREE.DirectionalLight;
+    contact: THREE.Mesh;
+    dims: THREE.LineSegments;
+    dimAnchors: Array<{ at: THREE.Vector3; text: string; name: string }>;
+    edgeMaterial: THREE.LineBasicMaterial;
     materials: Map<string, THREE.MeshStandardMaterial>;
     textures: Map<string, THREE.Texture | null>;
     handleMaterial: THREE.MeshStandardMaterial;
@@ -518,8 +587,10 @@ export function FurnitureScene({
 
     const hemi = new THREE.HemisphereLight(0xffffff, 0xd8cfc2, 0.4);
     scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfff6ea, 1.9);
-    sun.position.set(2.5, 4, 3);
+    // Свет спереди слева: тень ложится на стену и пол справа от мебели и
+    // видна с обычного ракурса.
+    const sun = new THREE.DirectionalLight(0xfff6ea, 2.1);
+    sun.position.set(-2.4, 4.2, 3.4);
     sun.castShadow = true;
     sun.shadow.mapSize.set(small ? 1024 : 2048, small ? 1024 : 2048);
     sun.shadow.camera.left = -3;
@@ -529,8 +600,10 @@ export function FurnitureScene({
     sun.shadow.camera.near = 0.5;
     sun.shadow.camera.far = 12;
     sun.shadow.bias = -0.0004;
-    sun.shadow.radius = 4;
+    sun.shadow.normalBias = 0.01;
+    sun.shadow.radius = 6;
     scene.add(sun);
+    scene.add(sun.target);
 
     // Комната: светлый паркет и стена за мебелью, дальше всё тает в фон.
     scene.fog = new THREE.Fog(BACKGROUND, 7, 16);
@@ -549,14 +622,42 @@ export function FurnitureScene({
     scene.add(floor);
     const wall = new THREE.Mesh(
       new THREE.PlaneGeometry(24, 8),
-      new THREE.MeshStandardMaterial({ color: WALL, roughness: 0.95 }),
+      new THREE.MeshStandardMaterial({ color: WALL_LIGHT, roughness: 0.95 }),
     );
     wall.receiveShadow = true;
     wall.visible = false;
     scene.add(wall);
-    const fill = new THREE.DirectionalLight(0xf4f1ff, 0.45);
-    fill.position.set(-3, 2, 2.5);
+    // Плинтус вдоль стены: без него стена и пол сливаются в одно пятно.
+    const baseboard = new THREE.Mesh(
+      new THREE.BoxGeometry(24, 0.07, 0.012),
+      new THREE.MeshStandardMaterial({ color: 0xf7f5f1, roughness: 0.6 }),
+    );
+    baseboard.position.set(0, -4 + 0.035, 0.006);
+    baseboard.receiveShadow = true;
+    wall.add(baseboard);
+    const contact = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({
+        map: contactTexture(),
+        color: 0x1c140c,
+        transparent: true,
+        depthWrite: false,
+      }),
+    );
+    contact.rotation.x = -Math.PI / 2;
+    contact.visible = false;
+    scene.add(contact);
+    const fill = new THREE.DirectionalLight(0xf4f1ff, 0.4);
+    fill.position.set(3, 2, 2.5);
     scene.add(fill);
+    // Габаритные размеры: линии в сцене, цифры — поверх.
+    const dims = new THREE.LineSegments(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({ color: DIM_COLOR }),
+    );
+    dims.visible = false;
+    dims.frustumCulled = false;
+    scene.add(dims);
 
     const furniture = new THREE.Group();
     scene.add(furniture);
@@ -608,6 +709,30 @@ export function FurnitureScene({
       });
     };
 
+    // Цифры размеров стоят у середины своих линий.
+    const placeDims = () => {
+      const layer = dimsRef.current;
+      const state = stateRef.current;
+      if (!layer || !state) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      Array.from(layer.children).forEach((child, index) => {
+        const element = child as HTMLElement;
+        const anchor = state.dimAnchors[index];
+        if (!anchor || !dims.visible) {
+          element.style.display = "none";
+          return;
+        }
+        const point = anchor.at.clone().project(camera);
+        element.style.display = point.z < 1 ? "" : "none";
+        // На широком макете размер подписан словом, на телефоне — число.
+        element.textContent =
+          rect.width >= 560
+            ? `${anchor.name} ${anchor.text} мм`
+            : `${anchor.text} мм`;
+        element.style.transform = `translate(${((point.x + 1) / 2) * rect.width}px, ${((1 - point.y) / 2) * rect.height}px) translate(-50%, -50%)`;
+      });
+    };
+
     let frame = 0;
     const render = () => {
       if (frame) return;
@@ -616,6 +741,7 @@ export function FurnitureScene({
         const moving = controls.update();
         renderer.render(scene, camera);
         placeLabels();
+        placeDims();
         if (moving) render();
       });
     };
@@ -717,6 +843,15 @@ export function FurnitureScene({
       furniture,
       floor,
       wall,
+      sun,
+      contact,
+      dims,
+      dimAnchors: [],
+      edgeMaterial: new THREE.LineBasicMaterial({
+        color: 0x241a10,
+        transparent: true,
+        opacity: 0.32,
+      }),
       materials: new Map(),
       textures: new Map(),
       handleMaterial: new THREE.MeshStandardMaterial({
@@ -739,7 +874,12 @@ export function FurnitureScene({
       renderer.domElement.removeEventListener("pointerdown", onDown);
       renderer.domElement.removeEventListener("pointerup", onUp);
       scene.traverse((object) => {
-        if (object instanceof THREE.Mesh) object.geometry.dispose();
+        if (
+          object instanceof THREE.Mesh ||
+          object instanceof THREE.LineSegments
+        ) {
+          object.geometry.dispose();
+        }
       });
       stateRef.current?.textures.forEach((texture) => texture?.dispose());
       renderer.dispose();
@@ -822,7 +962,11 @@ export function FurnitureScene({
       for (const child of [...state.furniture.children]) {
         state.furniture.remove(child);
         child.traverse((object) => {
-          if (object instanceof THREE.Mesh && object.geometry) {
+          if (
+            (object instanceof THREE.Mesh ||
+              object instanceof THREE.LineSegments) &&
+            object.geometry
+          ) {
             object.geometry.dispose();
           }
         });
@@ -857,6 +1001,22 @@ export function FurnitureScene({
         mesh.userData.index = state.meshes.length;
         const kind = (box.info?.name ?? "").replace(/^[^:]*: /, "");
         mesh.userData.label = kind.charAt(0).toUpperCase() + kind.slice(1);
+        // Тонкий контур по рёбрам: видно каждую дверь и полку, даже когда
+        // плита белая. Светящийся профиль и мелочь не обводим.
+        if (!tones[box.tone]?.glow && smallest >= 3) {
+          const outline = new THREE.LineSegments(
+            new THREE.EdgesGeometry(
+              new THREE.BoxGeometry(
+                box.sizeX * MM,
+                box.sizeY * MM,
+                box.thickness * MM,
+              ),
+            ),
+            state.edgeMaterial,
+          );
+          outline.raycast = () => {};
+          mesh.add(outline);
+        }
         state.furniture.add(mesh);
         state.meshes.push(mesh);
 
@@ -937,6 +1097,115 @@ export function FurnitureScene({
         bounds.min.z - 0.002,
       );
       const size = bounds.getSize(new THREE.Vector3());
+      const middle = bounds.getCenter(new THREE.Vector3());
+      // Свет и его тень идут за изделием: у длинной кухни тень не
+      // обрезается.
+      const reach = Math.max(size.length() * 0.75, 1.5);
+      state.sun.target.position.copy(middle);
+      state.sun.position
+        .copy(middle)
+        .add(new THREE.Vector3(-2.4, 4.2, 3.4).normalize().multiplyScalar(7));
+      const shadow = state.sun.shadow.camera;
+      shadow.left = -reach;
+      shadow.right = reach;
+      shadow.top = reach;
+      shadow.bottom = -reach;
+      shadow.near = 0.5;
+      shadow.far = 7 + reach * 2;
+      shadow.updateProjectionMatrix();
+      state.contact.visible = true;
+      state.contact.position.set(middle.x, bounds.min.y + 0.0012, middle.z);
+      state.contact.scale.set(size.x + 0.5, size.z + 0.5, 1);
+      // Стена под мебель: считаем, насколько светлая плита.
+      let light = 0;
+      let area = 0;
+      boxes.forEach((box) => {
+        const tone = tones[box.tone];
+        if (!tone || tone.metal || tone.glow) return;
+        const weight = box.sizeX * box.sizeY;
+        light +=
+          ((tone.color[0] * 0.299 +
+            tone.color[1] * 0.587 +
+            tone.color[2] * 0.114) /
+            255) *
+          weight;
+        area += weight;
+      });
+      const brightness = area > 0 ? light / area : 0.6;
+      (state.wall.material as THREE.MeshStandardMaterial).color
+        .setHex(WALL_LIGHT)
+        .lerp(
+          new THREE.Color(WALL_DEEP),
+          Math.min(1, Math.max(0, (brightness - 0.45) / 0.4)),
+        );
+      // Габариты: ширина по полу спереди, высота слева, глубина справа.
+      const showDims = dimensions !== null && !highlight?.some(Boolean);
+      state.dims.visible = showDims;
+      if (showDims) {
+        const nominal = (value: number) => {
+          const measured = Math.round(value / MM);
+          const typed = dimensions.find(
+            (item) => Math.abs(item - measured) <= 3,
+          );
+          return String(typed ?? measured);
+        };
+        const gap = Math.max(0.09, size.length() * 0.035);
+        const tick = gap * 0.28;
+        const y = bounds.min.y + 0.003;
+        const front = bounds.max.z + gap;
+        const left = bounds.min.x - gap;
+        const right = bounds.max.x + gap;
+        const lines = [
+          {
+            from: new THREE.Vector3(bounds.min.x, y, front),
+            to: new THREE.Vector3(bounds.max.x, y, front),
+            tick: new THREE.Vector3(0, 0, tick),
+            text: nominal(size.x),
+            name: "Ширина",
+          },
+          {
+            from: new THREE.Vector3(left, bounds.min.y, bounds.max.z),
+            to: new THREE.Vector3(left, bounds.max.y, bounds.max.z),
+            tick: new THREE.Vector3(tick, 0, 0),
+            text: nominal(size.y),
+            name: "Высота",
+          },
+          {
+            from: new THREE.Vector3(right, y, bounds.min.z),
+            to: new THREE.Vector3(right, y, bounds.max.z),
+            tick: new THREE.Vector3(tick, 0, 0),
+            text: nominal(size.z),
+            // Клиент вводит глубину корпуса, двери добавляют свою толщину:
+            // подписываем, чтобы число не расходилось с введённым молча.
+            name: dimensions.some(
+              (item) => Math.abs(item - Math.round(size.z / MM)) <= 3,
+            )
+              ? "Глубина"
+              : "Глубина с дверями",
+          },
+        ];
+        const positions: number[] = [];
+        for (const line of lines) {
+          const geometry = dimensionLine(line.from, line.to, line.tick);
+          positions.push(
+            ...(geometry.getAttribute("position").array as Float32Array),
+          );
+          geometry.dispose();
+        }
+        state.dims.geometry.dispose();
+        state.dims.geometry = new THREE.BufferGeometry();
+        state.dims.geometry.setAttribute(
+          "position",
+          new THREE.Float32BufferAttribute(positions, 3),
+        );
+        state.dimAnchors = lines.map((line) => ({
+          at: line.from.clone().lerp(line.to, 0.5),
+          text: line.text,
+          name: line.name,
+        }));
+      } else {
+        state.dimAnchors = [];
+      }
       const view = viewDirection ?? DEFAULT_VIEW;
       const viewKey = view.join(",");
       const fitKey = `${size.x.toFixed(2)}|${size.y.toFixed(2)}|${viewKey}`;
@@ -969,6 +1238,7 @@ export function FurnitureScene({
     highlight,
     viewDirection,
     hasOverlay,
+    dimensions,
   ]);
 
   useEffect(() => {
@@ -993,7 +1263,11 @@ export function FurnitureScene({
         const state = stateRef.current;
         if (!state) return null;
         state.controls.update();
+        // На картинках инструкции размерные линии не нужны.
+        const dimsShown = state.dims.visible;
+        state.dims.visible = false;
         state.renderer.render(state.scene, state.camera);
+        state.dims.visible = dimsShown;
         const source = state.renderer.domElement;
         const canvas = document.createElement("canvas");
         canvas.width = source.width;
@@ -1073,6 +1347,19 @@ export function FurnitureScene({
           !labels && "hidden",
         )}
       />
+      <div
+        ref={dimsRef}
+        aria-hidden
+        className="pointer-events-none absolute inset-0 overflow-hidden"
+      >
+        {[0, 1, 2].map((item) => (
+          <span
+            key={item}
+            style={{ display: "none" }}
+            className="absolute top-0 left-0 rounded-full bg-[#2b241d] px-2 py-0.5 text-[12px] font-semibold whitespace-nowrap text-white tabular-nums shadow-sm"
+          />
+        ))}
+      </div>
       {failed ? (
         <p className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-[var(--muted)]">
           Браузер не показывает 3D. Размеры и детали ниже посчитаны верно.
@@ -1093,6 +1380,20 @@ export function FurnitureScene({
         >
           <MoveHorizontal className="size-4" /> Спереди
         </button>
+        {showDimensions !== undefined ? (
+          <button
+            type="button"
+            aria-pressed={dimsOn}
+            onClick={() => setDimsOn((current) => !current)}
+            className={cn(
+              "inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium shadow-sm",
+              dimsOn ? "bg-[#2b241d] text-white" : "bg-white/90",
+            )}
+          >
+            <Ruler className="size-4" />
+            <span className="max-sm:sr-only">Размеры</span>
+          </button>
+        ) : null}
       </div>
       <button
         type="button"
@@ -1117,7 +1418,13 @@ export function FurnitureScene({
           ) : null}
         </div>
       ) : (
-        <p className="pointer-events-none absolute bottom-3 left-3 rounded-full bg-white/80 px-3 py-1 text-[12px] text-[var(--muted)]">
+        <p
+          className={cn(
+            "pointer-events-none absolute bottom-3 left-3 rounded-full bg-white/80 px-3 py-1 text-[12px] text-[var(--muted)]",
+            // На телефоне подсказка закрывала бы цифру ширины.
+            dimensions && "max-sm:hidden",
+          )}
+        >
           {hint}
         </p>
       )}

@@ -161,7 +161,8 @@ export function LiveSheetCard({
       </div>
       {compact ? null : (
         <p className="mt-2 text-center text-xs text-[var(--muted)]">
-          Оплата при получении. Точную сумму подтвердит менеджер
+          Это ориентир. Точную сумму назовёт менеджер, оплата — при оформлении
+          заказа
         </p>
       )}
     </section>
