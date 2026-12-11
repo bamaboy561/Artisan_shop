@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Maximize2, Play, X } from "lucide-react";
+import { Maximize2, Play, Pointer, X } from "lucide-react";
 
 import { defaultDecor, type BoardDecor, type BoardSide } from "./sheet-board";
 import s from "./cut-map-view.module.css";
@@ -52,8 +52,6 @@ type CutMapViewProps = {
   pieces: CutMapViewPiece[];
   cuts: CutMapViewCut[];
   decor?: BoardDecor;
-  cutCount: number;
-  cutLengthMeters: number;
   fillPercent: number;
   // Свободные куски листа после раскроя, крупные первыми.
   offcuts: Array<MapRect & { id: string }>;
@@ -361,8 +359,6 @@ export function CutMapView({
   pieces,
   cuts,
   decor = defaultDecor,
-  cutCount,
-  cutLengthMeters,
   fillPercent,
   offcuts,
 }: CutMapViewProps) {
@@ -505,7 +501,10 @@ export function CutMapView({
           </span>
         </>
       ) : (
-        <span>Нажмите на деталь — покажем все такие же, размер и кромку.</span>
+        <span className={s.hint}>
+          <Pointer className={s.hintIcon} aria-hidden />
+          Нажмите на деталь — покажем её размер и кромку
+        </span>
       )}
     </div>
   );
@@ -605,22 +604,16 @@ export function CutMapView({
       {legend}
 
       <p className={s.stats}>
-        <span>
-          <b>{cutCount}</b> {plural(cutCount, "рез", "реза", "резов")}
-        </span>
-        <span>
-          <b>{cutLengthMeters.toFixed(1)} м</b> длина реза
-        </span>
         {usefulRest ? (
           <span>
-            остаток до{" "}
+            После распила останется кусок{" "}
             <b>
-              {Math.floor(usefulRest.width)} × {Math.floor(usefulRest.height)}{" "}
-              мм
+              {Math.floor(Math.max(usefulRest.width, usefulRest.height))} ×{" "}
+              {Math.floor(Math.min(usefulRest.width, usefulRest.height))} мм
             </b>
           </span>
         ) : (
-          <span>делового остатка нет</span>
+          <span>Лист уйдёт в дело почти целиком</span>
         )}
       </p>
 

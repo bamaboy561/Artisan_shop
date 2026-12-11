@@ -406,7 +406,7 @@ export function FurnitureScene({
     sun: THREE.DirectionalLight;
     contact: THREE.Mesh;
     dims: THREE.LineSegments;
-    dimAnchors: Array<{ at: THREE.Vector3; text: string }>;
+    dimAnchors: Array<{ at: THREE.Vector3; text: string; name: string }>;
     edgeMaterial: THREE.LineBasicMaterial;
     materials: Map<string, THREE.MeshStandardMaterial>;
     textures: Map<string, THREE.Texture | null>;
@@ -612,7 +612,11 @@ export function FurnitureScene({
         }
         const point = anchor.at.clone().project(camera);
         element.style.display = point.z < 1 ? "" : "none";
-        element.textContent = anchor.text;
+        // На широком макете размер подписан словом, на телефоне — число.
+        element.textContent =
+          rect.width >= 560
+            ? `${anchor.name} ${anchor.text} мм`
+            : `${anchor.text} мм`;
         element.style.transform = `translate(${((point.x + 1) / 2) * rect.width}px, ${((1 - point.y) / 2) * rect.height}px) translate(-50%, -50%)`;
       });
     };
@@ -1045,18 +1049,27 @@ export function FurnitureScene({
             to: new THREE.Vector3(bounds.max.x, y, front),
             tick: new THREE.Vector3(0, 0, tick),
             text: nominal(size.x),
+            name: "Ширина",
           },
           {
             from: new THREE.Vector3(left, bounds.min.y, bounds.max.z),
             to: new THREE.Vector3(left, bounds.max.y, bounds.max.z),
             tick: new THREE.Vector3(tick, 0, 0),
             text: nominal(size.y),
+            name: "Высота",
           },
           {
             from: new THREE.Vector3(right, y, bounds.min.z),
             to: new THREE.Vector3(right, y, bounds.max.z),
             tick: new THREE.Vector3(tick, 0, 0),
             text: nominal(size.z),
+            // Клиент вводит глубину корпуса, двери добавляют свою толщину:
+            // подписываем, чтобы число не расходилось с введённым молча.
+            name: dimensions.some(
+              (item) => Math.abs(item - Math.round(size.z / MM)) <= 3,
+            )
+              ? "Глубина"
+              : "Глубина с дверями",
           },
         ];
         const positions: number[] = [];
@@ -1076,6 +1089,7 @@ export function FurnitureScene({
         state.dimAnchors = lines.map((line) => ({
           at: line.from.clone().lerp(line.to, 0.5),
           text: line.text,
+          name: line.name,
         }));
       } else {
         state.dimAnchors = [];

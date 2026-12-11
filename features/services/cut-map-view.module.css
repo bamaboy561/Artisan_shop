@@ -411,6 +411,18 @@
   position: static;
   box-shadow: none;
 }
+.hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.hintIcon {
+  margin-top: 1px;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--accent);
+}
 .infoSize {
   font-weight: 600;
   color: var(--foreground);

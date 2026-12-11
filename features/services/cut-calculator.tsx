@@ -344,7 +344,8 @@ const orientationModeMeta: Record<
 > = {
   free: {
     label: "Свободно",
-    description: "Калькулятор может развернуть деталь ради лучшего КИМ.",
+    description:
+      "Калькулятор может развернуть деталь, чтобы на лист вошло больше.",
   },
   fixed: {
     label: "Как введено",
@@ -377,6 +378,15 @@ const cutMapPalette = [
 
 type MaterialOption = CalculatorMaterialDto;
 type SheetFormat = CalculatorSheetFormatDto;
+
+function pluralParts(count: number) {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+
+  if (mod10 === 1 && mod100 !== 11) return "деталь";
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "детали";
+  return "деталей";
+}
 
 function pluralSheets(count: number) {
   const mod10 = count % 10;
@@ -2546,14 +2556,14 @@ export function CutCalculator({
   const sheetBlockerText = [
     missingMaterialText,
     sheetBlockers.length > 0
-      ? `Не помещается в лист (за вычетом торцовки ${basisSettings.edgeTrim} мм с каждой стороны${sheetBlockers.some((item) => item.grain !== "free") ? ", с учётом текстуры" : ""}): ${sheetBlockers
+      ? `Не помещается в лист: ${sheetBlockers
           .map(
             (item) =>
               `${item.title} ${item.size} — лист ${item.sheetLabel}${multiMaterial ? ` (${item.groupLabel})` : ""}`,
           )
           .join(
             "; ",
-          )}. Уменьшите деталь, разрешите поворот или выберите плиту с большим листом.`
+          )}. С каждого края листа срезают ${basisSettings.edgeTrim} мм${sheetBlockers.some((item) => item.grain !== "free") ? ", а деталь с текстурой нельзя повернуть" : ""}. Уменьшите деталь, разрешите поворот или выберите материал с листом побольше.`
       : "",
   ]
     .filter(Boolean)
@@ -3852,7 +3862,7 @@ export function CutCalculator({
       value: `${calculation.totalAreaSqM.toFixed(2)} м²`,
     },
     {
-      label: "Рез по карте",
+      label: "Длина реза",
       value: `${estimate.cutMeters.toFixed(1)} м`,
     },
     {
@@ -3860,15 +3870,15 @@ export function CutCalculator({
       value: `${calculation.totalEdgeMeters.toFixed(1)} м`,
     },
     {
-      label: "Листы по карте",
+      label: "Листов",
       value: `${estimate.sheetCount} шт.`,
     },
     {
-      label: "КИМ карты",
+      label: "Листы заняты на",
       value: `${(cutMap.utilization * 100).toFixed(0)}%`,
     },
     {
-      label: "Полезный остаток",
+      label: "Останется материала",
       value: `${(cutMap.offcutArea / 1_000_000).toFixed(2)} м²`,
     },
   ];
@@ -4580,12 +4590,10 @@ export function CutCalculator({
                   setDrillingRowId(null);
                   window.setTimeout(
                     () =>
-                      document
-                        .getElementById("cut-import")
-                        ?.scrollIntoView({
-                          behavior: "smooth",
-                          block: "start",
-                        }),
+                      document.getElementById("cut-import")?.scrollIntoView({
+                        behavior: "smooth",
+                        block: "start",
+                      }),
                     120,
                   );
                 }}
@@ -4975,58 +4983,83 @@ export function CutCalculator({
               </p>
             ) : null}
             <div className="mt-7 overflow-hidden border-t border-[color:var(--line)] pt-4 sm:mt-8 sm:pt-6">
-              <div>
-                <p className="text-[13px] font-semibold text-[var(--accent)]">
-                  Карта раскроя
-                </p>
-                <h3 className="mt-2 text-[1.35rem] leading-tight font-semibold text-[var(--foreground)] sm:text-2xl">
-                  {cutMap.sheets.length > 1
-                    ? `${cutMap.sheets.length} ${pluralSheets(cutMap.sheets.length)} ${mapSheet.label}`
-                    : `Лист ${mapSheet.label}`}
-                </h3>
-                {cutMap.totalPieces > 0 ? (
-                  <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-2 text-[13px] text-[var(--muted)] tabular-nums">
-                    <div>
-                      <dt>Деталей на карте</dt>
-                      <dd className="text-lg font-semibold text-[var(--foreground)]">
-                        {cutMap.placedPieces}
-                        {cutMap.placedPieces < cutMap.totalPieces
-                          ? ` из ${cutMap.totalPieces}`
-                          : ""}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Занято листа</dt>
-                      <dd className="text-lg font-semibold text-[var(--foreground)]">
-                        {(cutMap.utilization * 100).toFixed(0)}%
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Остаток</dt>
-                      <dd className="text-lg font-semibold text-[var(--foreground)]">
-                        {(cutMap.offcutArea / 1_000_000).toFixed(2)} м²
-                      </dd>
-                    </div>
-                    {cutMap.largestOffcut ? (
-                      <div>
-                        <dt>Самый крупный кусок</dt>
-                        <dd className="text-lg font-semibold text-[var(--foreground)]">
-                          {Math.floor(cutMap.largestOffcut.width)} ×{" "}
-                          {Math.floor(cutMap.largestOffcut.height)} мм
-                        </dd>
-                      </div>
-                    ) : null}
-                  </dl>
-                ) : null}
-              </div>
-
+              <p className="text-[13px] font-semibold text-[var(--accent)]">
+                Карта раскроя
+              </p>
               {cutMap.totalPieces === 0 ? (
-                <div className="mt-4 border border-dashed border-[color:var(--line)] bg-[var(--surface-strong)] px-4 py-6 text-sm text-[var(--muted)]">
-                  Добавьте размеры деталей и количество, чтобы построить карту
-                  раскроя по модели БАЗИС-Раскрой.
+                <div className="mt-3 rounded-2xl border border-dashed border-[color:var(--line-strong)] bg-[var(--surface)] px-5 py-7 text-center">
+                  <p className="text-base font-semibold text-[var(--foreground)]">
+                    Здесь появится ваш лист
+                  </p>
+                  <p className="mx-auto mt-1 max-w-sm text-sm leading-6 text-[var(--muted)]">
+                    Введите размеры деталей — сразу покажем, как они лягут на
+                    лист и сколько листов понадобится.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => goToStep(2)}
+                    className="mt-4 inline-flex min-h-11 items-center rounded-full bg-[var(--accent)] px-5 text-sm font-semibold text-[var(--accent-ink)] transition hover:bg-[var(--accent-strong)]"
+                  >
+                    ← Ввести детали
+                  </button>
                 </div>
               ) : (
-                <div className="mt-4 space-y-3.5 sm:space-y-4">
+                <div className="mt-3 space-y-3.5 sm:space-y-4">
+                  {cutMap.unplacedPieces.length === 0 ? (
+                    <div className="flex items-start gap-3 rounded-2xl bg-[rgba(55,131,82,0.1)] px-4 py-3.5 sm:items-center sm:px-5">
+                      <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-full bg-[#378352] text-white sm:mt-0">
+                        <Check className="size-5" aria-hidden />
+                      </span>
+                      <div className="min-w-0">
+                        <h3 className="text-[1.05rem] leading-snug font-semibold text-[var(--foreground)] sm:text-xl">
+                          Всё поместилось: {cutMap.placedPieces}{" "}
+                          {pluralParts(cutMap.placedPieces)} на{" "}
+                          {cutMap.sheets.length === 1
+                            ? "одном листе"
+                            : `${cutMap.sheets.length} листах`}
+                        </h3>
+                        <p className="mt-0.5 text-[13px] leading-5 text-[var(--muted)] tabular-nums">
+                          Лист {mapSheet.label}.{" "}
+                          {cutMap.offcutArea >= 50_000
+                            ? `Останется ${(cutMap.offcutArea / 1_000_000).toFixed(2).replace(".", ",")} м² материала.`
+                            : "Материал уйдёт почти без остатка."}{" "}
+                          Ниже видно, где лежит каждая деталь.
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      role="alert"
+                      className="rounded-2xl bg-[rgba(185,88,45,0.1)] px-4 py-3.5 sm:px-5"
+                    >
+                      <h3 className="text-[1.05rem] leading-snug font-semibold text-[var(--foreground)] sm:text-xl">
+                        {cutMap.unplacedPieces.length}{" "}
+                        {pluralParts(cutMap.unplacedPieces.length)} не{" "}
+                        {cutMap.unplacedPieces.length === 1
+                          ? "поместилась"
+                          : "поместились"}{" "}
+                        на лист
+                      </h3>
+                      <p className="mt-0.5 text-[13px] leading-5 text-[var(--muted)]">
+                        Проверьте их размеры или выберите материал с листом
+                        побольше. Не получается — отправьте заявку как есть,
+                        менеджер подскажет.
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-1.5 sm:gap-2">
+                        {cutMap.unplacedPieces.map((piece) => (
+                          <span
+                            key={piece.id}
+                            className="inline-flex items-center rounded-full bg-[var(--surface-strong)] px-3 py-2 text-xs text-[var(--foreground)] tabular-nums"
+                          >
+                            {lockedRowIds.has(getSourceRowId(piece.id))
+                              ? "Деталь из конструктора"
+                              : `${piece.title} · ${piece.width} × ${piece.height} мм`}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="grid gap-3 sm:gap-4">
                     {cutMap.sheets.map((cutSheet) => (
                       <CutMapView
@@ -5061,8 +5094,6 @@ export function CutCalculator({
                             locked,
                           };
                         })}
-                        cutCount={cutSheet.cutCount}
-                        cutLengthMeters={cutSheet.cutLength / 1000}
                         fillPercent={
                           cutSheet.usableArea > 0
                             ? (cutSheet.usedArea / cutSheet.usableArea) * 100
@@ -5072,47 +5103,28 @@ export function CutCalculator({
                       />
                     ))}
                   </div>
-
-                  {cutMap.unplacedPieces.length > 0 ? (
-                    <div className="rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] p-3">
-                      <p className="text-sm font-semibold text-[var(--foreground)]">
-                        Не вошли в Basis-like карту
-                      </p>
-                      <p className="mt-1 text-[13px] leading-5 text-[var(--muted)]">
-                        Эти позиции не поместились в текущую карту с заданными
-                        параметрами полос, торцовки и ширины реза. Для них нужен
-                        другой формат листа или ручная корректировка менеджером.
-                      </p>
-                      <div className="mt-3 flex flex-wrap gap-1.5 sm:gap-2">
-                        {cutMap.unplacedPieces.map((piece) => (
-                          <span
-                            key={piece.id}
-                            className="inline-flex items-center rounded-full border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-xs text-[var(--foreground)]"
-                          >
-                            {lockedRowIds.has(getSourceRowId(piece.id))
-                              ? "Деталь из конструктора"
-                              : `${piece.title} · ${piece.width}×${piece.height} мм`}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
                 </div>
               )}
             </div>
 
-            <details className="mt-6 rounded-2xl border border-[color:var(--line)] px-4 py-3">
+            <details
+              className={cn(
+                "mt-6 rounded-2xl border border-[color:var(--line)] px-4 py-3",
+                // Пока деталей нет, пустой список только отвлекает.
+                cutMap.totalPieces === 0 && "hidden",
+              )}
+            >
               <summary className="cursor-pointer text-sm font-semibold">
-                Таблица деталей по листам
+                Список деталей по листам
               </summary>
               <div className="mt-7 overflow-hidden border-t border-[color:var(--line)] pt-4 sm:mt-8 sm:pt-6">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="max-w-2xl">
                     <p className="text-[13px] font-semibold text-[var(--accent)]">
-                      Ведомость для цеха
+                      Для мастера
                     </p>
                     <h3 className="mt-2 text-[1.35rem] leading-tight font-semibold text-[var(--foreground)] sm:text-2xl">
-                      Таблица деталей по фактической карте раскроя
+                      Все детали: размер, кромка и на каком листе
                     </h3>
                     <p className="mt-2 hidden text-[13px] leading-5 text-[var(--muted)] sm:block">
                       Здесь собраны размеры, кромка, ориентация и распределение
@@ -5425,10 +5437,9 @@ export function CutCalculator({
       >
         <div className="min-w-0 flex-1">
           <p className="truncate text-[11px] text-white/60">
-            {estimate.sheetCount} лист. · {placedPieces} дет.
-            {multiMaterial
-              ? ` · ${cutGroups.length} материала`
-              : ` · КИМ ${(cutMap.utilization * 100).toFixed(0)}%`}
+            {estimate.sheetCount} {pluralSheets(estimate.sheetCount)} ·{" "}
+            {placedPieces} {pluralParts(placedPieces)}
+            {multiMaterial ? ` · ${cutGroups.length} материала` : ""}
           </p>
           <p className="text-[1.05rem] leading-tight font-semibold">
             {formatPrice(Math.round(estimate.totalEstimate))}
