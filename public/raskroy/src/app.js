@@ -801,9 +801,9 @@ function voicePreview(op) {
     if (it.sides && !nb) warn.push('в заказе нет кромки, детали добавятся без неё');
     else if (it.bandT != null && k && +P.bands[k].t !== +it.bandT) warn.push(`кромки ${fmt(it.bandT, 1)} мм в заказе нет, взята «${P.bands[k].name}»`);
     const m = it.material ? P.materials.find(x => x.id === it.material) : op.m;
-    return `<tr><td class="n">${i + 1}</td><td class="n">${it.l}</td><td class="n">${it.w}</td><td class="n">${it.count}</td>
+    return `<tr><td class="n">${i + 1}</td><td class="n">${esc(+it.l)}</td><td class="n">${esc(+it.w)}</td><td class="n">${esc(+it.count)}</td>
       <td class="mono">${it.sides ? ['t', 'b', 'l', 'r'].map((s, j) => it.sides.includes(s) ? 'ВНЛП'[j] : '·').join(' ') : '—'}</td><td>${k && it.sides ? esc(P.bands[k].name) : ''}</td>
-      <td>${(it.grain ?? ui.qGrain !== false) ? 'да' : 'нет'}</td><td>${esc(it.name || 'Деталь')}</td><td ${m !== op.m ? 'class="warn"' : ''}>${esc(m.name)} ${m.t}</td>
+      <td>${(it.grain ?? ui.qGrain !== false) ? 'да' : 'нет'}</td><td>${esc(it.name || 'Деталь')}</td><td ${m !== op.m ? 'class="warn"' : ''}>${esc(m.name)} ${esc(m.t)}</td>
       <td class="note ${warn.length ? 'warn' : ''}">${esc(warn.join('; '))}</td></tr>`;
   }).join('');
   return `<div class="tbl"><table class="vprev"><thead><tr><th>№</th><th class="r">Длина</th><th class="r">Ширина</th><th class="r">Кол</th><th>Кромка ВНЛП</th><th>Какая</th><th>Текстура</th><th>Наименование</th><th>Материал</th><th>Проверьте</th></tr></thead><tbody>${rows}</tbody></table></div>
