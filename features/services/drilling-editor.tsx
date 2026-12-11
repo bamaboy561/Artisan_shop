@@ -25,8 +25,11 @@ import {
   SIDE_LABELS,
   hardwareHoles,
   hardwareWorkHoles,
+  hasOwnPlaces,
   holesToDrillCounts,
+  movePlace,
   outsideHoles,
+  placesAlong,
   type HardwareField,
   type HardwareItem,
   type HardwareKind,
@@ -390,6 +393,80 @@ function ConnectorModelPicker({
 }
 
 const fmtMm = (value: number) => String(value).replace(".", ",");
+
+// Места по одному: петлю можно отодвинуть от полки, не трогая остальные.
+function PlacesEditor({
+  item,
+  length,
+  width,
+  onChange,
+}: {
+  item: HardwareItem;
+  length: number;
+  width: number;
+  onChange: (patch: Partial<HardwareItem>) => void;
+}) {
+  const places = placesAlong(item, length, width);
+  return (
+    <div className="grid gap-1.5 rounded-lg bg-[var(--surface)] px-2.5 py-2 text-[12px]">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[var(--muted)]">
+          Каждое место, мм от начала края
+          {item.places ? " — расставлены вручную" : ""}
+        </span>
+        {item.places ? (
+          <button
+            type="button"
+            onClick={() => onChange({ places: undefined })}
+            className="shrink-0 underline underline-offset-2"
+          >
+            Расставить ровно
+          </button>
+        ) : null}
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {places.map((place, index) => (
+          <label key={index} className="grid gap-0.5">
+            <span className="text-[11px] text-[var(--muted)]">{index + 1}</span>
+            <input
+              type="number"
+              inputMode="decimal"
+              aria-label={`Место ${index + 1}, мм от начала края`}
+              className={cn(inputClass, "h-8 w-[4.5rem] text-[13px]")}
+              defaultValue={Math.round(place * 10) / 10}
+              key={`${index}:${place}`}
+              onBlur={(event) => {
+                const next = Number(event.target.value.replace(",", "."));
+                if (!Number.isFinite(next) || next === place) return;
+                onChange(movePlace(item, length, width, index, next));
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.currentTarget.blur();
+              }}
+            />
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Поменяли «сколько» или «от угла» — места снова встают ровно, ручные
+// сдвиги сбрасываются.
+function patchItem(
+  item: HardwareItem,
+  patch: Partial<HardwareItem>,
+): HardwareItem {
+  const next = { ...item, ...patch };
+  if (
+    !("places" in patch) &&
+    ("count" in patch || "offset" in patch) &&
+    next.places
+  ) {
+    delete next.places;
+  }
+  return next;
+}
 
 // Полкодержатели из каталога: глубина в боковину и что сверлят на полке.
 function ShelfPinPicker({
@@ -1830,7 +1907,7 @@ export function DrillingEditor({
   const update = (id: string, patch: Partial<HardwareItem>) => {
     setTouched(true);
     change(
-      value.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+      value.map((item) => (item.id === id ? patchItem(item, patch) : item)),
     );
   };
   // Перетаскивание на чертеже: шаг отмены ставится в начале, а дальше
@@ -1838,7 +1915,7 @@ export function DrillingEditor({
   const dragUpdate = (id: string, patch: Partial<HardwareItem>) => {
     setTouched(true);
     onChange(
-      value.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+      value.map((item) => (item.id === id ? patchItem(item, patch) : item)),
     );
   };
   const add = (item: HardwareItem) => {
@@ -1918,7 +1995,7 @@ export function DrillingEditor({
     >
       <div
         className={cn(
-          "relative flex h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl bg-[var(--surface-strong)] shadow-xl sm:h-auto sm:max-h-[94vh] sm:rounded-2xl",
+          "relative flex h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl bg-[var(--surface-strong)] shadow-xl sm:h-[min(94vh,58rem)] sm:rounded-2xl",
           parts.length > 1 && "xl:max-w-[86rem]",
         )}
         onClick={(event) => event.stopPropagation()}
@@ -2436,7 +2513,24 @@ export function DrillingEditor({
                                   Показать на чертеже
                                 </button>
                               ) : null}
-                              {warning.field ? (
+                              {warning.fix ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    update(item.id, warning.fix!.patch);
+                                    setFlash((current) => ({
+                                      id: item.id,
+                                      key: (current?.key ?? 0) + 1,
+                                    }));
+                                  }}
+                                  className={cn(
+                                    "rounded-md px-2 py-0.5 text-[12px] font-semibold text-white",
+                                    look.button,
+                                  )}
+                                >
+                                  {warning.fix.label}
+                                </button>
+                              ) : warning.field ? (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -2557,6 +2651,16 @@ export function DrillingEditor({
                                   ? "Nuomi YOUTH и MEHR, SMART, SO-CLASS, Push open, Hettich Actro YOU — из каталога. Точные места крепежа проверит технолог."
                                   : undefined
                               }
+                            />
+                          ) : null}
+                          {hasOwnPlaces(item) &&
+                          item.count > 1 &&
+                          item.count <= 12 ? (
+                            <PlacesEditor
+                              item={item}
+                              length={length}
+                              width={width}
+                              onChange={(patch) => update(item.id, patch)}
                             />
                           ) : null}
                           <div className="grid grid-cols-4 items-end gap-1.5">

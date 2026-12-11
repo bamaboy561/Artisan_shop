@@ -77,6 +77,7 @@ import {
   holesToDrillCounts,
   mergeDrillCounts,
   plateForHinge,
+  samePlaces,
   syncLinkedPlates,
   rotateHoles,
   sanitizeHardware,
@@ -4544,24 +4545,59 @@ export function CutCalculator({
                 quantity={parsePositive(drillingRow.quantity) || 1}
                 value={drillingRow.hardware ?? []}
                 onChange={(hardware) => {
-                  const hinges = hardware.filter(
-                    (item) => item.kind === "hinge",
-                  );
-                  setDetails((current) =>
-                    current.map((row) =>
+                  // Планку на боковине сдвинули (например, от полки) —
+                  // петля на двери и другие её планки встают так же.
+                  const previous = drillingRow.hardware ?? [];
+                  const movedPlates = hardware.filter((item) => {
+                    if (item.kind !== "hingePlate" || !item.linkedFrom) {
+                      return false;
+                    }
+                    const old = previous.find((entry) => entry.id === item.id);
+                    return Boolean(
+                      old &&
+                        (old.count !== item.count ||
+                          old.offset !== item.offset ||
+                          !samePlaces(old.places, item.places)),
+                    );
+                  });
+                  const followHinge = (item: HardwareItem): HardwareItem => {
+                    const plate = movedPlates.find(
+                      (entry) => entry.linkedFrom === item.id,
+                    );
+                    if (item.kind !== "hinge" || !plate) return item;
+                    const { places: _old, ...rest } = item;
+                    void _old;
+                    return {
+                      ...rest,
+                      count: plate.count,
+                      offset: plate.offset,
+                      ...(plate.places ? { places: plate.places.slice() } : {}),
+                    };
+                  };
+                  setDetails((current) => {
+                    const withHinges = current.map((row) =>
                       row.id === drillingRow.id
                         ? {
                             ...row,
                             hardware: hardware.length ? hardware : undefined,
                           }
-                        : hinges.length
-                          ? {
-                              ...row,
-                              hardware: syncLinkedPlates(row.hardware, hinges),
-                            }
+                        : movedPlates.length && row.hardware
+                          ? { ...row, hardware: row.hardware.map(followHinge) }
                           : row,
-                    ),
-                  );
+                    );
+                    const hinges = withHinges.flatMap((row) =>
+                      (row.hardware ?? []).filter(
+                        (item) => item.kind === "hinge",
+                      ),
+                    );
+                    if (!hinges.length) return withHinges;
+                    return withHinges.map((row) => {
+                      const synced = syncLinkedPlates(row.hardware, hinges);
+                      return synced === row.hardware
+                        ? row
+                        : { ...row, hardware: synced };
+                    });
+                  });
                 }}
                 onLinkPlates={(ids, hinge) => {
                   setDetails((current) =>

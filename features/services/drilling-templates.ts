@@ -52,7 +52,7 @@ export const PART_ROLE_EDGES: Record<
     top: "перед",
     bottom: "зад",
   },
-  door: { bottom: "петли" },
+  door: { bottom: "петли", left: "низ", right: "верх" },
   drawerFront: { top: "верх" },
   other: {},
 };

@@ -9,6 +9,12 @@
 // через дверь достают вещи из угла (как угловая тумба кухни).
 
 import {
+  doorHingePlaces,
+  hingeHeights as hingeHeightsAvoiding,
+  hitsShelf,
+  type ShelfZone,
+} from "./hinge-clearance";
+import {
   CABINET_KINDS,
   bodyJoints,
   buildCabinet,
@@ -336,12 +342,27 @@ export function buildDiagonalCorner(
   const doorBottom = round(plinth + DOOR_GAP);
   const doorHeight = round(H - doorBottom);
   const hinges = hingeCount(doorHeight);
-  const hingeHeights = Array.from({ length: hinges }, (_, index) =>
-    round(
-      doorBottom +
-        HINGE_OFFSET +
-        ((doorHeight - 2 * HINGE_OFFSET) * index) / (hinges - 1),
-    ),
+  const hingeZones = shelvesAt.map((shelf): ShelfZone => [shelf, shelf + t]);
+  // Петли не ставим на полку: та, что попала, отходит к свободному месту,
+  // планка на боковине — за ней.
+  const hingeHeights = hingeHeightsAvoiding(
+    doorBottom,
+    doorHeight,
+    hinges,
+    HINGE_OFFSET,
+    hingeZones,
+  );
+  const stuck = hingeHeights.find((height) => hitsShelf(height, hingeZones));
+  if (doors > 0 && stuck !== undefined) {
+    problems.push(
+      `Полки стоят слишком часто: петля на высоте ${stuck} мм упрётся в полку, а свободного места для неё нет. Уберите полку или сделайте шкаф выше.`,
+    );
+  }
+  const hingePlaces = doorHingePlaces(
+    hingeHeights,
+    doorBottom,
+    doorHeight,
+    HINGE_OFFSET,
   );
   const plates: HardwareItem[] = hingeHeights.map((height) => ({
     ...createHardware("hingePlate", "top"),
@@ -422,8 +443,7 @@ export function buildDiagonalCorner(
     hardware: [
       {
         ...createHardware("hinge", side),
-        count: hinges,
-        offset: HINGE_OFFSET,
+        ...hingePlaces,
         holes: [{ diameter: 35, depth: hingeKind.cupDepth }],
       },
     ],
