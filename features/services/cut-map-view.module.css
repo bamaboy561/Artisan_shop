@@ -1,0 +1,543 @@
+/* Карта раскроя: лист в декоре материала, детали с размерами и кромкой,
+   остаток в штриховке, линейки с размером листа. */
+.card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface-strong);
+  padding: 14px;
+}
+@media (min-width: 640px) {
+  .card {
+    padding: 20px;
+  }
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.sub {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.tools {
+  display: flex;
+  gap: 6px;
+}
+.tool {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-strong);
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--foreground);
+  transition:
+    border-color 160ms,
+    background-color 160ms;
+}
+.tool:hover {
+  border-color: var(--foreground);
+}
+.tool[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.tool svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Лист с линейками: сверху длина, слева ширина. */
+.frame {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  grid-template-rows: 22px auto;
+  margin-top: 12px;
+}
+.rulerTop,
+.rulerLeft {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-ibm-plex-mono), ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rulerTop {
+  grid-column: 2;
+  border-inline: 1px solid var(--line-strong);
+  height: 14px;
+  align-self: start;
+}
+.rulerTop::before,
+.rulerLeft::before {
+  content: "";
+  position: absolute;
+  background: var(--line-strong);
+}
+.rulerTop::before {
+  inset: 50% 0 auto;
+  height: 1px;
+}
+.rulerLeft {
+  grid-row: 2;
+  width: 14px;
+  border-block: 1px solid var(--line-strong);
+}
+.rulerLeft::before {
+  inset: 0 auto 0 50%;
+  width: 1px;
+}
+.rulerTop span,
+.rulerLeft span {
+  position: relative;
+  background: var(--surface-strong);
+  padding: 0 6px;
+}
+.rulerLeft span {
+  padding: 6px 0;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+.board {
+  --grain-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='720' height='360'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.0035 0.16' numOctaves='3' seed='11'/%3E%3CfeColorMatrix values='0 0 0 0 0.22 0 0 0 0 0.13 0 0 0 0 0.06 0 0 0 0.9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+  --grain-image-v: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='720'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.16 0.0035' numOctaves='3' seed='11'/%3E%3CfeColorMatrix values='0 0 0 0 0.22 0 0 0 0 0.13 0 0 0 0 0.06 0 0 0 0.9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+  --grain-size: 720px 360px;
+  position: relative;
+  grid-column: 2;
+  grid-row: 2;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 4px;
+  background-color: color-mix(in srgb, var(--decor) 82%, #3a2a1c);
+  box-shadow:
+    0 1px 0 var(--decor-edge),
+    0 2px 0 var(--decor-edge),
+    0 18px 36px -18px rgba(43, 30, 18, 0.4);
+  isolation: isolate;
+}
+.board[data-vertical] {
+  --grain-image: var(--grain-image-v);
+  --grain-size: 360px 720px;
+}
+/* Свободная часть листа: темнее и в штриховку — сразу видно остаток. */
+.board::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    repeating-linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.1) 0 1px,
+      transparent 1px 8px
+    ),
+    var(--grain-image);
+  background-size: auto, var(--grain-size);
+  opacity: 0.8;
+  pointer-events: none;
+}
+
+.trim {
+  position: absolute;
+  border: 1px dashed rgba(255, 255, 255, 0.35);
+  pointer-events: none;
+}
+
+.offcut {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.offcut span {
+  border-radius: 999px;
+  background: rgba(27, 22, 16, 0.55);
+  padding: 4px 10px;
+  font-size: 11px;
+  line-height: 1.25;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+.offcut[data-turn] span {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  padding: 10px 4px;
+}
+
+.piece {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 0 solid var(--edge-band);
+  padding: 0;
+  background-color: var(--decor);
+  background-image:
+    linear-gradient(
+      160deg,
+      rgba(255, 255, 255, 0.2),
+      rgba(255, 255, 255, 0) 45%
+    ),
+    var(--grain-image);
+  background-size:
+    100% 100%,
+    var(--grain-size);
+  background-blend-mode: normal, multiply;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+    0 1px 2px rgba(43, 30, 18, 0.3);
+  color: var(--decor-ink);
+  cursor: pointer;
+  transition:
+    opacity 180ms,
+    filter 180ms,
+    box-shadow 180ms;
+}
+.piece[data-locked] {
+  background-image: none;
+  background-color: color-mix(in srgb, var(--decor) 70%, #8a8378);
+  cursor: default;
+}
+.piece[data-dim] {
+  opacity: 0.42;
+  filter: saturate(0.6);
+}
+.piece[data-on] {
+  z-index: 3;
+  filter: brightness(1.08);
+  box-shadow:
+    inset 0 0 0 2px var(--mark),
+    0 0 0 2px #fff,
+    0 6px 16px rgba(43, 30, 18, 0.4);
+}
+.piece:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -4px;
+}
+
+.badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  display: grid;
+  min-width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--mark);
+  padding: 0 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+}
+.badge[data-center] {
+  position: static;
+}
+
+.label {
+  display: grid;
+  max-width: 100%;
+  justify-items: center;
+  gap: 1px;
+  padding: 0 4px;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+}
+.label[data-turn] {
+  max-width: none;
+  max-height: 100%;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  padding: 4px 0;
+}
+.name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  opacity: 0.85;
+}
+.label[data-turn] .name {
+  max-width: none;
+  max-height: 100%;
+}
+.size {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* Пропил: тонкая тёмная щель. Во время показа «как пойдёт пила» —
+   яркая линия, которая проходит по листу и гаснет. */
+.kerf {
+  position: absolute;
+  z-index: 2;
+  background: rgba(27, 20, 14, 0.5);
+  pointer-events: none;
+}
+.kerf[data-dir="h"] {
+  min-height: 1.5px;
+  transform-origin: left center;
+}
+.kerf[data-dir="v"] {
+  min-width: 1.5px;
+  transform-origin: center top;
+}
+
+.playing .kerf {
+  animation: sawH var(--step) linear both;
+  animation-delay: calc(var(--i) * var(--step));
+}
+.playing .kerf[data-dir="v"] {
+  animation-name: sawV;
+}
+.playing .piece {
+  animation: pieceIn 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--cuts) * var(--step) + var(--i) * 35ms);
+}
+.playing .offcut {
+  animation: pieceIn 380ms ease both;
+  animation-delay: calc(var(--cuts) * var(--step) + 300ms);
+}
+@keyframes sawH {
+  0% {
+    scale: 0 1;
+    background: #fff;
+    box-shadow:
+      0 0 0 1.5px var(--accent),
+      0 0 12px 3px rgba(226, 85, 31, 0.55);
+  }
+  85% {
+    scale: 1 1;
+    background: #fff;
+    box-shadow:
+      0 0 0 1.5px var(--accent),
+      0 0 12px 3px rgba(226, 85, 31, 0.55);
+  }
+  100% {
+    scale: 1 1;
+  }
+}
+@keyframes sawV {
+  0% {
+    scale: 1 0;
+    background: #fff;
+    box-shadow:
+      0 0 0 1.5px var(--accent),
+      0 0 12px 3px rgba(226, 85, 31, 0.55);
+  }
+  85% {
+    scale: 1 1;
+    background: #fff;
+    box-shadow:
+      0 0 0 1.5px var(--accent),
+      0 0 12px 3px rgba(226, 85, 31, 0.55);
+  }
+  100% {
+    scale: 1 1;
+  }
+}
+@keyframes pieceIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.counter {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 4;
+  border-radius: 999px;
+  background: rgba(27, 22, 16, 0.78);
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* Строка под листом: что за деталь выбрана. */
+.info {
+  display: flex;
+  min-height: 44px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.info strong {
+  font-weight: 600;
+  color: var(--foreground);
+}
+.info .badge {
+  position: static;
+  box-shadow: none;
+}
+.infoSize {
+  font-weight: 600;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.chip {
+  display: inline-flex;
+  min-height: 32px;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-strong);
+  padding: 0 10px 0 6px;
+  font-size: 12px;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+  transition: border-color 160ms;
+}
+.chip:hover {
+  border-color: var(--line-strong);
+}
+.chip[aria-pressed="true"] {
+  border-color: var(--foreground);
+  background: var(--surface);
+}
+.chip .badge {
+  position: static;
+  box-shadow: none;
+}
+.chipName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chipCount {
+  color: var(--muted);
+}
+.key {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.keyBand {
+  width: 18px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--edge-band);
+}
+.keyRest {
+  width: 18px;
+  height: 12px;
+  border-radius: 2px;
+  background:
+    repeating-linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.45) 0 1px,
+      transparent 1px 5px
+    ),
+    color-mix(in srgb, var(--decor) 82%, #3a2a1c);
+}
+
+.stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.stats b {
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+/* На весь экран: лист занимает всё окно, на телефоне встаёт вертикально. */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-strong, #fff);
+  padding: 12px;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  color: var(--foreground);
+  animation: overlayIn 220ms ease both;
+}
+@keyframes overlayIn {
+  from {
+    opacity: 0;
+  }
+}
+.overlayStage {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  place-items: center;
+  margin-top: 8px;
+}
+.overlay .frame {
+  margin-top: 0;
+}
+.overlay .info {
+  margin-top: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .playing .kerf,
+  .playing .piece,
+  .playing .offcut,
+  .overlay {
+    animation: none;
+  }
+}

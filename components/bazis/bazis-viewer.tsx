@@ -168,6 +168,71 @@ const palette = [
   [222, 170, 140],
 ];
 
+// Рисунок волокон: полупрозрачные тёмные и светлые штрихи вдоль плитки.
+// Ложится поверх цвета декора, поэтому один на все древесные декоры.
+const GRAIN_TILE = 256;
+// Плитка — это 960 мм вдоль волокон и 340 мм поперёк.
+const GRAIN_LENGTH = 960;
+const GRAIN_WIDTH = 340;
+let grainTile: HTMLCanvasElement | null = null;
+
+function grainCanvas() {
+  if (grainTile) return grainTile;
+
+  const canvas = document.createElement("canvas");
+
+  canvas.width = GRAIN_TILE;
+  canvas.height = GRAIN_TILE;
+
+  const context = canvas.getContext("2d");
+
+  if (context) {
+    let seed = 41;
+    const random = () => {
+      seed = (seed * 9301 + 49297) % 233280;
+      return seed / 233280;
+    };
+
+    for (let line = 0; line < 110; line += 1) {
+      const y = random() * GRAIN_TILE;
+      const dark = random() > 0.3;
+      const wave = 0.6 + random() * 2.2;
+      const phase = random() * Math.PI * 2;
+
+      context.strokeStyle = dark
+        ? `rgba(46, 28, 12, ${0.05 + random() * 0.16})`
+        : `rgba(255, 244, 226, ${0.05 + random() * 0.12})`;
+      context.lineWidth = 0.6 + random() * 1.8;
+      // Плитка повторяется без шва: линия рисуется трижды со сдвигом на
+      // высоту плитки, а волна укладывается в ширину целое число раз.
+      for (const shift of [-GRAIN_TILE, 0, GRAIN_TILE]) {
+        context.beginPath();
+        for (let x = 0; x <= GRAIN_TILE; x += 16) {
+          const offset =
+            Math.sin((x / GRAIN_TILE) * Math.PI * 2 + phase) * wave;
+
+          if (x === 0) context.moveTo(x, y + shift + offset);
+          else context.lineTo(x, y + shift + offset);
+        }
+        context.stroke();
+      }
+    }
+  }
+
+  grainTile = canvas;
+  return canvas;
+}
+
+const PLAIN_DECOR =
+  /бел|white|сер(?!еб)|grey|gray|ч[её]рн|black|антрацит|графит|беж|крем|ванил|кашемир|однотон|глян|gloss|акрил|acryl|зеркал|стекл|алюм|металл|хдф|двп|мдф|mdf|эмал|пластик|бетон|цемент|камень|мрамор|гранит|сланец|stone|marble/i;
+
+// Насколько виден рисунок дерева у материала: однотонные и «каменные»
+// декоры остаются гладкими.
+function grainStrength(material: string | undefined) {
+  if (!material) return 0.5;
+  return PLAIN_DECOR.test(material) ? 0 : 1;
+}
+
 const cornerIndexes = [
   [0, 1, 2, 3],
   [5, 4, 7, 6],
@@ -789,6 +854,8 @@ export function BazisViewer({
   smooth?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  // Тёмный или светлый фон у макета: от этого зависит пятно света на полу.
+  const stageDark = useRef<{ key: string; dark: boolean } | null>(null);
   const [view, setView] = useState<ViewState>(DEFAULT_VIEW);
   // Окно на весь экран (своим слоем: Fullscreen API нет в Safari на iPhone).
   const [expanded, setExpanded] = useState(false);
@@ -1605,9 +1672,11 @@ export function BazisViewer({
         const points = placed.map(rotate);
         const depth =
           points.reduce((sum, point) => sum + point[2], 0) / points.length;
+        // Разница между освещённой и боковой гранью заметная: изделие
+        // читается как объём даже в одном цвете.
         const shade =
-          0.55 +
-          0.45 *
+          0.42 +
+          0.62 *
             Math.max(
               0,
               normal[0] * light[0] +
@@ -1639,6 +1708,96 @@ export function BazisViewer({
         (boxOrder.get(left.box) ?? 0) - (boxOrder.get(right.box) ?? 0) ||
         left.depth - right.depth,
     );
+
+    // Мягкая тень на полу под изделием: без неё макет «висит» в воздухе.
+    // Когда изделие разнесено или блок показан отдельно, тень уходит.
+    const shadowAmount = (1 - explode) * (1 - isolate);
+
+    if (shadowAmount > 0.02 && drawn.length > 0) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+
+      for (const face of drawn) {
+        if (face.appear < 1 || ghostSet?.has(face.box)) continue;
+        for (const point of face.placed) {
+          minX = Math.min(minX, point[0]);
+          maxX = Math.max(maxX, point[0]);
+          minY = Math.min(minY, point[1]);
+          minZ = Math.min(minZ, point[2]);
+          maxZ = Math.max(maxZ, point[2]);
+        }
+      }
+
+      if (minX < maxX && minZ < maxZ) {
+        // Пятно света на полу: на тёмном фоне — тёплый отсвет, на светлом —
+        // лёгкое затемнение. На нём видна тень, и у макета появляется пол.
+        if (stageDark.current?.key !== canvasClassName) {
+          const channels = getComputedStyle(canvas)
+            .backgroundColor.match(/[\d.]+/g)
+            ?.map(Number) ?? [246, 244, 240];
+
+          stageDark.current = {
+            key: canvasClassName,
+            dark:
+              channels[0] * 0.299 + channels[1] * 0.587 + channels[2] * 0.114 <
+              110,
+          };
+        }
+
+        const middle = toScreen(
+          rotate([(minX + maxX) / 2, minY, (minZ + maxZ) / 2]),
+        );
+        const reach = Math.hypot(maxX - minX, maxZ - minZ) * 0.95 * scale + 40;
+        const squash = Math.max(0.2, Math.abs(sinPitch));
+        const pool = context.createRadialGradient(0, 0, 0, 0, 0, reach);
+        const poolColor = stageDark.current.dark
+          ? "255, 232, 204"
+          : "70, 52, 34";
+        const poolAlpha = (stageDark.current.dark ? 0.16 : 0.09) * shadowAmount;
+
+        pool.addColorStop(0, `rgba(${poolColor}, ${poolAlpha})`);
+        pool.addColorStop(0.55, `rgba(${poolColor}, ${poolAlpha * 0.55})`);
+        pool.addColorStop(1, `rgba(${poolColor}, 0)`);
+        context.save();
+        context.translate(middle[0], middle[1]);
+        context.scale(1, squash);
+        context.fillStyle = pool;
+        context.beginPath();
+        context.arc(0, 0, reach, 0, Math.PI * 2);
+        context.fill();
+        context.restore();
+
+        const pad = scene.radius * 0.03;
+        const corners = [
+          [minX - pad, minY, minZ - pad],
+          [maxX + pad, minY, minZ - pad],
+          [maxX + pad, minY, maxZ + pad],
+          [minX - pad, minY, maxZ + pad],
+        ].map((corner) => toScreen(rotate(corner)));
+        // Сам контур рисуется далеко за холстом, на холст попадает только
+        // его размытая тень: так работает во всех браузерах.
+        const away = 20000;
+
+        context.save();
+        context.shadowColor = `rgba(12, 8, 4, ${0.5 * shadowAmount})`;
+        context.shadowBlur = Math.max(10, scale * scene.radius * 0.09) * ratio;
+        context.shadowOffsetX = away * ratio;
+        context.fillStyle = "#000";
+        context.beginPath();
+        corners.forEach(([x, y], index) => {
+          if (index === 0) context.moveTo(x - away, y);
+          else context.lineTo(x - away, y);
+        });
+        context.closePath();
+        context.fill();
+        context.restore();
+      }
+    }
+
+    const grain = context.createPattern(grainCanvas(), "repeat");
 
     context.lineJoin = "round";
     context.lineWidth = 0.6;
@@ -1738,10 +1897,95 @@ export function BazisViewer({
         }
       });
       context.closePath();
-      context.fillStyle = `rgb(${color
-        .map((value) => Math.round(value * face.shade))
-        .join(",")})`;
+      // Грань чуть светлее с одного угла и темнее с другого: плоскости
+      // читаются как объём, а не как заливка.
+      const tint = (amount: number) =>
+        `rgb(${color
+          .map((value) =>
+            Math.round(Math.min(255, value * face.shade * amount)),
+          )
+          .join(",")})`;
+
+      if (screen.length === 4) {
+        const sheen = context.createLinearGradient(
+          screen[0][0],
+          screen[0][1],
+          screen[2][0],
+          screen[2][1],
+        );
+
+        sheen.addColorStop(0, tint(1.05));
+        sheen.addColorStop(1, tint(0.93));
+        context.fillStyle = sheen;
+      } else {
+        context.fillStyle = tint(1);
+      }
       context.fill();
+
+      // Рисунок дерева на детали в своём цвете: вдоль длинной стороны.
+      const natural =
+        !isSelected && !muted && !isMarked && !selecting && !ghost;
+      const wood = natural ? grainStrength(boxes[face.box]?.info?.material) : 0;
+
+      if (grain && wood > 0 && screen.length === 4) {
+        const side = (from: number, to: number) =>
+          Math.hypot(
+            face.placed[to][0] - face.placed[from][0],
+            face.placed[to][1] - face.placed[from][1],
+            face.placed[to][2] - face.placed[from][2],
+          );
+        const lengthU = side(0, 1);
+        const lengthV = side(0, 3);
+
+        // Мелкие грани (торцы на отдалении) оставляем гладкими.
+        if (
+          lengthU > 0 &&
+          lengthV > 0 &&
+          lengthU * lengthV * scale * scale > 260
+        ) {
+          const alpha = context.globalAlpha;
+
+          context.save();
+          context.clip();
+          // Дальше координаты — миллиметры детали от угла грани.
+          context.transform(
+            (screen[1][0] - screen[0][0]) / lengthU,
+            (screen[1][1] - screen[0][1]) / lengthU,
+            (screen[3][0] - screen[0][0]) / lengthV,
+            (screen[3][1] - screen[0][1]) / lengthV,
+            screen[0][0],
+            screen[0][1],
+          );
+          if (lengthV > lengthU) context.transform(0, 1, 1, 0, 0, 0);
+          context.scale(GRAIN_LENGTH / GRAIN_TILE, GRAIN_WIDTH / GRAIN_TILE);
+          // У каждой детали свой кусок рисунка.
+          const shiftX = (face.box * 97) % GRAIN_TILE;
+          const shiftY = (face.box * 53) % GRAIN_TILE;
+
+          context.translate(-shiftX, -shiftY);
+          // Грань, на которую смотрим вскользь, сжата на экране: рисунок
+          // там слипается в рябь, поэтому делаем его слабее.
+          const facing = Math.min(
+            1,
+            (Math.abs(
+              (screen[1][0] - screen[0][0]) * (screen[3][1] - screen[0][1]) -
+                (screen[1][1] - screen[0][1]) * (screen[3][0] - screen[0][0]),
+            ) /
+              (lengthU * lengthV * scale * scale)) *
+              1.3,
+          );
+
+          context.globalAlpha = alpha * wood * 0.7 * facing * facing;
+          context.fillStyle = grain;
+          context.fillRect(
+            shiftX,
+            shiftY,
+            (Math.max(lengthU, lengthV) / GRAIN_LENGTH) * GRAIN_TILE,
+            (Math.min(lengthU, lengthV) / GRAIN_WIDTH) * GRAIN_TILE,
+          );
+          context.restore();
+        }
+      }
       context.stroke();
 
       if (face.marked) {
@@ -1924,6 +2168,7 @@ export function BazisViewer({
     step,
     stepFlight,
     toneColors,
+    canvasClassName,
     view,
   ]);
 

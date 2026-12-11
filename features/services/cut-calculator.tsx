@@ -40,7 +40,9 @@ import {
   gridCellValue,
   type NumberColumn,
 } from "@/features/services/cut-table-input";
+import { CutMapView } from "@/features/services/cut-map-view";
 import { LiveSheetCard } from "@/features/services/live-sheet-card";
+import { decorFromLabel } from "@/features/services/sheet-board";
 import {
   CutListImportPanel,
   type ImportMaterialMatching,
@@ -54,12 +56,12 @@ import type { DetailGroup } from "@/features/services/cut-list-import";
 import { DrillingEditor } from "@/features/services/drilling-editor";
 import { copyOnto } from "@/features/services/drilling-pro";
 import { OrderReview } from "@/features/services/order-review";
-import { drillingWarnings, isDrillingError } from "@/features/services/drilling-insights";
-import { connectorModel } from "@/features/services/connector-models";
 import {
-  hingeModel,
-  hingeModelLabel,
-} from "@/features/services/hinge-models";
+  drillingWarnings,
+  isDrillingError,
+} from "@/features/services/drilling-insights";
+import { connectorModel } from "@/features/services/connector-models";
+import { hingeModel, hingeModelLabel } from "@/features/services/hinge-models";
 import {
   PART_ROLE_LABELS,
   isPartRole,
@@ -238,6 +240,9 @@ type CutMapSheet = {
   cuts: CutMapCut[];
   offcuts: Array<{
     id: string;
+    // Место остатка на листе — для карты.
+    x: number;
+    y: number;
     width: number;
     height: number;
     area: number;
@@ -1515,6 +1520,8 @@ function buildCutMap(
           .filter((rect) => rect.sheetIndex === sheetState.index)
           .map((rect) => ({
             id: rect.id,
+            x: rect.x,
+            y: rect.y,
             width: rect.width,
             height: rect.height,
             area: rect.width * rect.height,
@@ -1605,6 +1612,8 @@ function buildCutMap(
         .filter((rect) => rect.width >= 1 && rect.height >= 1)
         .map((rect, offcutIndex) => ({
           id: `sheet-${sheetIndex}-offcut-${offcutIndex + 1}`,
+          x: workingArea.x + rect.x,
+          y: workingArea.y + rect.y,
           width: rect.width,
           height: rect.height,
           area: rect.width * rect.height,
@@ -2861,7 +2870,9 @@ export function CutCalculator({
                   )
                   .concat(describeMilling(row.milling) || [])
                   .concat(describeChamfers(row.milling) || [])
-                  .join("; ")}${drillingProblems[row.id]?.length ? `. ⚠ ОШИБКА В ПРИСАДКЕ: ${drillingProblems[row.id].join(" ")}` : ""}`,
+                  .join(
+                    "; ",
+                  )}${drillingProblems[row.id]?.length ? `. ⚠ ОШИБКА В ПРИСАДКЕ: ${drillingProblems[row.id].join(" ")}` : ""}`,
             ),
         ),
       }),
@@ -3812,6 +3823,13 @@ export function CutCalculator({
   const detailColors = Object.fromEntries(
     details.map((detail, index) => [detail.id, getCutMapColor(index)]),
   );
+  // Номер и название детали на карте — те же, что в таблице.
+  const detailNumbers: Record<string, number> = Object.fromEntries(
+    ownDetails.map((detail, index) => [detail.id, index + 1]),
+  );
+  const detailTitles: Record<string, string> = Object.fromEntries(
+    details.map((detail) => [detail.id, detail.title]),
+  );
   const detailLineTotals = Object.fromEntries(
     calculation.rows.map((row) => [
       row.id,
@@ -4204,7 +4222,8 @@ export function CutCalculator({
             </div>
           </div>
 
-          <div className="mt-4 xl:hidden">
+          {/* На шаге «Раскрой» ниже идёт большая карта: маленькая не нужна. */}
+          <div className={cn("mt-4 xl:hidden", step === 3 && "hidden")}>
             <LiveSheetCard
               compact
               sheetWidth={mapSheet.width}
@@ -4349,7 +4368,8 @@ export function CutCalculator({
                     onClick={() => setDrillingRowId(row.id)}
                     className="font-semibold underline underline-offset-2"
                   >
-                    Исправить: {row.title.trim() || `деталь ${details.indexOf(row) + 1}`}
+                    Исправить:{" "}
+                    {row.title.trim() || `деталь ${details.indexOf(row) + 1}`}
                   </button>
                 ))}
                 {drillingErrorCount > 0 ? (
@@ -4562,7 +4582,10 @@ export function CutCalculator({
                     () =>
                       document
                         .getElementById("cut-import")
-                        ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+                        ?.scrollIntoView({
+                          behavior: "smooth",
+                          block: "start",
+                        }),
                     120,
                   );
                 }}
@@ -4646,7 +4669,10 @@ export function CutCalculator({
                   role: row.partRole,
                   hardware: row.hardware ?? [],
                   milling:
-                    [describeMilling(row.milling), describeChamfers(row.milling)]
+                    [
+                      describeMilling(row.milling),
+                      describeChamfers(row.milling),
+                    ]
                       .filter(Boolean)
                       .join("; ") || undefined,
                   status: drillingStatus[row.id],
@@ -4949,69 +4975,49 @@ export function CutCalculator({
               </p>
             ) : null}
             <div className="mt-7 overflow-hidden border-t border-[color:var(--line)] pt-4 sm:mt-8 sm:pt-6">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="max-w-2xl">
-                  <p className="text-[13px] font-semibold text-[var(--accent)]">
-                    Карта раскроя
-                  </p>
-                  <h3 className="mt-2 text-[1.35rem] leading-tight font-semibold text-[var(--foreground)] sm:text-2xl">
-                    Предварительная карта листа {mapSheet.label}
-                  </h3>
-                  <p className="mt-2 hidden text-[13px] leading-5 text-[var(--muted)] sm:block">
-                    Карта строится по полосному гильотинному алгоритму: сначала
-                    формируется полезное поле листа после торцовки, затем
-                    раскладываются полосы и поперечные резы с учетом ширины
-                    пропила.
-                  </p>
-                </div>
-
-                <div className="grid w-full min-w-0 grid-cols-1 gap-2 min-[380px]:grid-cols-2 sm:w-auto sm:min-w-[250px] sm:grid-cols-2 xl:grid-cols-3">
-                  <MetricTile
-                    label="Формат листа"
-                    value={mapSheet.label}
-                    muted
-                  />
-                  <MetricTile
-                    label="Полезное поле"
-                    value={`${Math.max(mapSheet.width - basisSettings.edgeTrim * 2, 0).toFixed(0)} × ${Math.max(mapSheet.height - basisSettings.edgeTrim * 2, 0).toFixed(0)} мм`}
-                    muted
-                  />
-                  <MetricTile
-                    label="Размещено"
-                    value={`${cutMap.placedPieces} из ${cutMap.totalPieces} шт.`}
-                    muted
-                  />
-                  <MetricTile
-                    label="Листов на карте"
-                    value={`${cutMap.sheets.length} шт.`}
-                    muted
-                  />
-                  <div className="hidden sm:block">
-                    <MetricTile
-                      label="КИМ"
-                      value={`${(cutMap.utilization * 100).toFixed(0)}%`}
-                      muted
-                    />
-                  </div>
-                  <div className="hidden sm:block">
-                    <MetricTile
-                      label="Полезный остаток"
-                      value={`${(cutMap.offcutArea / 1_000_000).toFixed(2)} м²`}
-                      muted
-                    />
-                  </div>
-                  <div className="hidden sm:block">
-                    <MetricTile
-                      label="Крупный остаток"
-                      value={
-                        cutMap.largestOffcut
-                          ? `${Math.floor(cutMap.largestOffcut.width)} × ${Math.floor(cutMap.largestOffcut.height)} мм`
-                          : "Нет"
-                      }
-                      muted
-                    />
-                  </div>
-                </div>
+              <div>
+                <p className="text-[13px] font-semibold text-[var(--accent)]">
+                  Карта раскроя
+                </p>
+                <h3 className="mt-2 text-[1.35rem] leading-tight font-semibold text-[var(--foreground)] sm:text-2xl">
+                  {cutMap.sheets.length > 1
+                    ? `${cutMap.sheets.length} ${pluralSheets(cutMap.sheets.length)} ${mapSheet.label}`
+                    : `Лист ${mapSheet.label}`}
+                </h3>
+                {cutMap.totalPieces > 0 ? (
+                  <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-2 text-[13px] text-[var(--muted)] tabular-nums">
+                    <div>
+                      <dt>Деталей на карте</dt>
+                      <dd className="text-lg font-semibold text-[var(--foreground)]">
+                        {cutMap.placedPieces}
+                        {cutMap.placedPieces < cutMap.totalPieces
+                          ? ` из ${cutMap.totalPieces}`
+                          : ""}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Занято листа</dt>
+                      <dd className="text-lg font-semibold text-[var(--foreground)]">
+                        {(cutMap.utilization * 100).toFixed(0)}%
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Остаток</dt>
+                      <dd className="text-lg font-semibold text-[var(--foreground)]">
+                        {(cutMap.offcutArea / 1_000_000).toFixed(2)} м²
+                      </dd>
+                    </div>
+                    {cutMap.largestOffcut ? (
+                      <div>
+                        <dt>Самый крупный кусок</dt>
+                        <dd className="text-lg font-semibold text-[var(--foreground)]">
+                          {Math.floor(cutMap.largestOffcut.width)} ×{" "}
+                          {Math.floor(cutMap.largestOffcut.height)} мм
+                        </dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                ) : null}
               </div>
 
               {cutMap.totalPieces === 0 ? (
@@ -5021,190 +5027,50 @@ export function CutCalculator({
                 </div>
               ) : (
                 <div className="mt-4 space-y-3.5 sm:space-y-4">
-                  <div className="grid gap-3 sm:gap-4 xl:grid-cols-2">
-                    {cutMap.sheets.map((cutSheet) => {
-                      const fillRate =
-                        cutSheet.usableArea > 0
-                          ? (cutSheet.usedArea / cutSheet.usableArea) * 100
-                          : 0;
-                      const workingLeft =
-                        (cutSheet.workingArea.x / mapSheet.width) * 100;
-                      const workingTop =
-                        (cutSheet.workingArea.y / mapSheet.height) * 100;
-                      const workingWidth =
-                        (cutSheet.workingArea.width / mapSheet.width) * 100;
-                      const workingHeight =
-                        (cutSheet.workingArea.height / mapSheet.height) * 100;
+                  <div className="grid gap-3 sm:gap-4">
+                    {cutMap.sheets.map((cutSheet) => (
+                      <CutMapView
+                        key={cutSheet.index}
+                        index={cutSheet.index}
+                        sheetCount={cutMap.sheets.length}
+                        sheetWidth={mapSheet.width}
+                        sheetHeight={mapSheet.height}
+                        workingArea={cutSheet.workingArea}
+                        decor={decorFromLabel(mapGroup.material.label)}
+                        cuts={cutSheet.cuts}
+                        pieces={cutSheet.pieces.map((piece, pieceIndex) => {
+                          const rowId = getSourceRowId(piece.id);
+                          const locked = lockedRowIds.has(rowId);
+                          const number = detailNumbers[rowId];
 
-                      return (
-                        <div
-                          key={cutSheet.index}
-                          className="min-w-0 overflow-hidden rounded-[20px] border border-[color:var(--line)] bg-[var(--surface-strong)] p-2.5 sm:p-3"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2.5">
-                            <div>
-                              <p className="text-sm font-semibold text-[var(--foreground)]">
-                                Лист {cutSheet.index}
-                              </p>
-                              <p className="text-xs text-[var(--muted)]">
-                                {mapSheet.width} × {mapSheet.height} мм
-                              </p>
-                            </div>
-                            <span className="inline-flex min-h-7 items-center rounded-full border border-[color:var(--line)] px-3 text-xs font-medium text-[var(--foreground)]">
-                              {cutSheet.pieces.length} деталей ·{" "}
-                              {fillRate.toFixed(0)}%
-                            </span>
-                          </div>
-
-                          <div className="mt-2.5 rounded-[14px] border border-[color:var(--line)] bg-[var(--surface)] p-1.5 sm:mt-3 sm:p-2">
-                            <div
-                              className="relative w-full overflow-hidden bg-[linear-gradient(180deg,rgba(255,255,255,0.72)_0%,rgba(244,238,228,0.96)_100%)]"
-                              style={{
-                                aspectRatio: `${mapSheet.width} / ${mapSheet.height}`,
-                              }}
-                            >
-                              <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(21,20,17,0.05)_1px,transparent_1px),linear-gradient(to_bottom,rgba(21,20,17,0.05)_1px,transparent_1px)] bg-[size:32px_32px]" />
-                              <div
-                                className="pointer-events-none absolute border border-dashed border-[rgba(21,20,17,0.22)]"
-                                style={{
-                                  left: `${workingLeft}%`,
-                                  top: `${workingTop}%`,
-                                  width: `${workingWidth}%`,
-                                  height: `${workingHeight}%`,
-                                }}
-                              />
-
-                              {cutSheet.cuts.map((cut) => (
-                                <div
-                                  key={cut.id}
-                                  className={cn(
-                                    "pointer-events-none absolute bg-[rgba(21,20,17,0.08)]",
-                                    cut.orientation === "vertical"
-                                      ? "border-x border-white/30"
-                                      : "border-y border-white/30",
-                                  )}
-                                  style={{
-                                    left: `${(cut.x / mapSheet.width) * 100}%`,
-                                    top: `${(cut.y / mapSheet.height) * 100}%`,
-                                    width: `${(cut.width / mapSheet.width) * 100}%`,
-                                    height: `${(cut.height / mapSheet.height) * 100}%`,
-                                  }}
-                                />
-                              ))}
-
-                              {cutSheet.pieces.map((piece, pieceIndex) => {
-                                const widthPercent =
-                                  (piece.width / mapSheet.width) * 100;
-                                const heightPercent =
-                                  (piece.height / mapSheet.height) * 100;
-                                const showMeta =
-                                  widthPercent > 16 && heightPercent > 12;
-                                const locked = lockedRowIds.has(
-                                  piece.id.slice(0, piece.id.lastIndexOf("-")),
-                                );
-                                const color = locked
-                                  ? "#9a8f80"
-                                  : (detailColors[
-                                      piece.id.slice(
-                                        0,
-                                        piece.id.lastIndexOf("-"),
-                                      )
-                                    ] ?? getCutMapColor(pieceIndex));
-
-                                return (
-                                  <div
-                                    key={piece.id}
-                                    className="absolute overflow-hidden border border-white/85 shadow-[0_10px_30px_rgba(21,20,17,0.14)]"
-                                    style={{
-                                      left: `${(piece.x / mapSheet.width) * 100}%`,
-                                      top: `${(piece.y / mapSheet.height) * 100}%`,
-                                      width: `${widthPercent}%`,
-                                      height: `${heightPercent}%`,
-                                      backgroundColor: color,
-                                    }}
-                                  >
-                                    <div className="flex h-full flex-col justify-between p-1.5 text-white">
-                                      <p className="text-[9px] leading-3 font-semibold sm:text-[10px]">
-                                        {locked ? "" : piece.title}
-                                      </p>
-                                      {showMeta && !locked ? (
-                                        <div className="space-y-0.5">
-                                          <p className="font-mono text-[8px] tracking-[0.1em] uppercase opacity-85 sm:text-[9px]">
-                                            {piece.width} × {piece.height} мм
-                                          </p>
-                                          <p className="text-[8px] opacity-75 sm:text-[9px]">
-                                            {getOrientationModeLabel(
-                                              piece.orientationMode,
-                                            )}
-                                          </p>
-                                          {piece.rotated ? (
-                                            <p className="font-mono text-[8px] tracking-[0.1em] uppercase opacity-70 sm:text-[9px]">
-                                              Повернуто
-                                            </p>
-                                          ) : null}
-                                        </div>
-                                      ) : null}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          <div className="mt-2.5 grid grid-cols-1 gap-2 min-[380px]:grid-cols-2 xl:grid-cols-4">
-                            <MetricTile
-                              label="Резов"
-                              value={`${cutSheet.cutCount}`}
-                              muted
-                            />
-                            <MetricTile
-                              label="Длина реза"
-                              value={`${(cutSheet.cutLength / 1000).toFixed(1)} м`}
-                              muted
-                            />
-                            <MetricTile
-                              label="КИМ листа"
-                              value={`${fillRate.toFixed(0)}%`}
-                              muted
-                            />
-                            <MetricTile
-                              label="Крупный остаток"
-                              value={
-                                cutSheet.largestOffcut
-                                  ? `${Math.floor(cutSheet.largestOffcut.width)} × ${Math.floor(cutSheet.largestOffcut.height)} мм`
-                                  : "Нет"
-                              }
-                              muted
-                            />
-                          </div>
-
-                          {cutSheet.offcuts.length > 0 ? (
-                            <div className="mt-3 rounded-[14px] border border-[color:var(--line)] bg-[var(--surface-strong)] p-3">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <p className="text-xs font-semibold text-[var(--foreground)]">
-                                  Полезные остатки листа
-                                </p>
-                                <span className="text-[11px] text-[var(--muted)]">
-                                  {(cutSheet.offcutArea / 1_000_000).toFixed(2)}{" "}
-                                  м² свободно
-                                </span>
-                              </div>
-                              <div className="mt-2 flex flex-wrap gap-1.5 sm:gap-2">
-                                {cutSheet.offcuts.slice(0, 4).map((offcut) => (
-                                  <span
-                                    key={offcut.id}
-                                    className="inline-flex items-center rounded-full border border-[color:var(--line)] bg-[var(--surface-strong)] px-2.5 py-1.5 text-[11px] text-[var(--foreground)]"
-                                  >
-                                    {Math.floor(offcut.width)}×
-                                    {Math.floor(offcut.height)} мм
-                                  </span>
-                                ))}
-                              </div>
-                            </div>
-                          ) : null}
-                        </div>
-                      );
-                    })}
+                          return {
+                            id: piece.id,
+                            rowId,
+                            number: locked ? null : (number ?? null),
+                            title: detailTitles[rowId] ?? piece.title,
+                            x: piece.x,
+                            y: piece.y,
+                            width: piece.width,
+                            height: piece.height,
+                            rotated: piece.rotated,
+                            edges: piece.edgedSides,
+                            color: locked
+                              ? "#9a8f80"
+                              : (detailColors[rowId] ??
+                                getCutMapColor(pieceIndex)),
+                            locked,
+                          };
+                        })}
+                        cutCount={cutSheet.cutCount}
+                        cutLengthMeters={cutSheet.cutLength / 1000}
+                        fillPercent={
+                          cutSheet.usableArea > 0
+                            ? (cutSheet.usedArea / cutSheet.usableArea) * 100
+                            : 0
+                        }
+                        offcuts={cutSheet.offcuts}
+                      />
+                    ))}
                   </div>
 
                   {cutMap.unplacedPieces.length > 0 ? (
@@ -5510,8 +5376,8 @@ export function CutCalculator({
                 {drillingErrorCount > 0 ? (
                   <p className="text-[#b42318]">
                     <b>Не рассчитано:</b> присадка на {drillingErrorCount}{" "}
-                    {drillingErrorCount === 1 ? "детали" : "деталях"} с
-                    ошибками — итог неполный.
+                    {drillingErrorCount === 1 ? "детали" : "деталях"} с ошибками
+                    — итог неполный.
                   </p>
                 ) : null}
                 {unverifiedModels.length > 0 ? (
@@ -5524,8 +5390,8 @@ export function CutCalculator({
             ) : null}
             {estimate.drilling.holes > 0 ? (
               <p className="text-xs leading-5 text-[var(--muted)]">
-                В цене — только сверление. Петли, эксцентрики и ручки в
-                присадку не входят, их можно купить у нас в магазине.
+                В цене — только сверление. Петли, эксцентрики и ручки в присадку
+                не входят, их можно купить у нас в магазине.
               </p>
             ) : null}
             {estimate.setupFee > 0 ? (
