@@ -41,8 +41,8 @@ export function avoidShelves(
     if (!hitsShelf(position, zones, gap)) continue;
     const others = out.filter((_, other) => other !== index);
     const candidates = zones
-      .flatMap(([from, to]) => [from - gap, to + gap])
-      .map((value) => Math.round(value))
+      // Округляем от полки, чтобы не вернуться в запретную зону.
+      .flatMap(([from, to]) => [Math.floor(from - gap), Math.ceil(to + gap)])
       .filter(
         (value) =>
           value >= min &&
