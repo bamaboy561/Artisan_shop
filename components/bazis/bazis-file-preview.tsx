@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { AssemblyView } from "@/features/bazis/assembly/assembly-view";
-import { isModelFile } from "@/features/bazis/model-file";
+import { isModelFile, modelReadError } from "@/features/bazis/model-file";
 import type {
   BazisViewProject,
   BazisViewResponse,
@@ -42,10 +42,7 @@ export function BazisFilePreview({ file }: { file: File | null }) {
             (project) => ({ ok: true, project }) as const,
             (reason: unknown) => ({
               ok: false,
-              error:
-                reason instanceof Error && /детал/.test(reason.message)
-                  ? reason.message
-                  : "Не получилось прочитать модель.",
+              error: modelReadError(file.name, reason),
             }),
           )
       : fetch("/api/bazis/project?keep=0", {

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { create as createSkp } from "openskp";
+
 import {
   modelProjectDetails,
   readModelProject,
@@ -98,4 +100,114 @@ test("same boards become one cut-list row", async () => {
 
   assert.equal(sides?.quantity, 2);
   assert.equal(sides?.material, "ЛДСП Белый 16 мм");
+});
+
+// Шкаф в рабочем файле SketchUp: детали — компоненты, размеры в дюймах,
+// как хранит SketchUp. Файл собирает та же библиотека, что его читает.
+function sketchUpWardrobe() {
+  const mm = (value: number) => value / 25.4;
+  const builder = createSkp();
+  const oak = builder.addMaterial("Дуб Сонома", [196, 164, 120]);
+  const board = (
+    name: string,
+    dx: number,
+    dy: number,
+    dz: number,
+    places: Array<[number, number, number]>,
+  ) => {
+    const [x, y, z] = [mm(dx), mm(dy), mm(dz)];
+    const quad = (points: number[][]) =>
+      points.map(
+        ([a, b, c]) => [a * x, b * y, c * z] as [number, number, number],
+      );
+    const definition = builder.addComponentDefinition(name, (def) => {
+      for (const face of [
+        [
+          [0, 0, 0],
+          [0, 1, 0],
+          [1, 1, 0],
+          [1, 0, 0],
+        ],
+        [
+          [0, 0, 1],
+          [1, 0, 1],
+          [1, 1, 1],
+          [0, 1, 1],
+        ],
+        [
+          [0, 0, 0],
+          [1, 0, 0],
+          [1, 0, 1],
+          [0, 0, 1],
+        ],
+        [
+          [1, 0, 0],
+          [1, 1, 0],
+          [1, 1, 1],
+          [1, 0, 1],
+        ],
+        [
+          [1, 1, 0],
+          [0, 1, 0],
+          [0, 1, 1],
+          [1, 1, 1],
+        ],
+        [
+          [0, 1, 0],
+          [0, 0, 0],
+          [0, 0, 1],
+          [0, 1, 1],
+        ],
+      ]) {
+        def.addFace(quad(face), { material: oak });
+      }
+    });
+
+    return () =>
+      places.forEach(([px, py, pz]) =>
+        builder.addInstance(definition, {
+          translation: [mm(px), mm(py), mm(pz)],
+        }),
+      );
+  };
+  // SketchUp: X — ширина, Y — глубина, Z — высота.
+  const place = [
+    board("Боковина", 16, 560, 2000, [
+      [0, 0, 0],
+      [1184, 0, 0],
+    ]),
+    board("Полка", 1168, 540, 16, [
+      [16, 0, 400],
+      [16, 0, 800],
+      [16, 0, 1200],
+    ]),
+    board("Крышка", 1168, 560, 16, [[16, 0, 1984]]),
+  ];
+  place.forEach((run) => run());
+
+  return builder.toBytes();
+}
+
+test("рабочий файл SketchUp .skp: детали, размеры в мм, материал", async () => {
+  const file = new File([Uint8Array.from(sketchUpWardrobe())], "Шкаф.skp");
+  const project = await readModelProject(file);
+  const details = modelProjectDetails(project);
+  const row = (title: string) => details.find((item) => item.title === title);
+
+  assert.equal(project.orderName, "Шкаф");
+  assert.equal(project.panels.length, 6);
+  assert.deepEqual(project.materials, ["Дуб Сонома 16 мм"]);
+  assert.deepEqual(
+    [
+      row("Боковина")?.length,
+      row("Боковина")?.width,
+      row("Боковина")?.quantity,
+    ],
+    [2000, 560, 2],
+  );
+  assert.deepEqual(
+    [row("Полка")?.length, row("Полка")?.width, row("Полка")?.quantity],
+    [1168, 540, 3],
+  );
+  assert.equal(row("Крышка")?.quantity, 1);
 });

@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   cutListTemplateRows,
   parseCutListRows,
+  decodeCutListFile,
   parseCutListText,
   type CutListImportResult,
   type ImportedDetail,
@@ -19,7 +20,14 @@ import {
   type BazisImportResponse,
   type BazisMaterialGroup,
 } from "@/features/services/bazis-import";
-import { MODEL_FILE } from "@/features/bazis/model-file";
+import {
+  MODEL_FILE,
+  MODEL_FILE_ACCEPT,
+  PROGRAM_GUIDES,
+  modelReadError,
+  nativeProgram,
+  type DesignProgram,
+} from "@/features/bazis/model-file";
 import type { MaterialMatch } from "@/features/services/bazis-material-match";
 import { cn } from "@/lib/utils";
 import {
@@ -79,7 +87,9 @@ async function readSpreadsheet(file: File): Promise<CutListImportResult> {
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
 
   if (extension === "csv" || extension === "txt") {
-    return parseCutListText(await file.text());
+    return parseCutListText(
+      decodeCutListFile(new Uint8Array(await file.arrayBuffer())),
+    );
   }
 
   const XLSX = await import("xlsx");
@@ -160,6 +170,8 @@ export function CutListImportPanel({
   >({});
   const [activeGroupKey, setActiveGroupKey] = useState<string | null>(null);
   const [bazisPreviewFile, setBazisPreviewFile] = useState<File | null>(null);
+  // Открытая подсказка «как сохранить файл из программы».
+  const [guide, setGuide] = useState<DesignProgram | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const prepareGroups = (groups: BazisMaterialGroup[]) => {
@@ -328,12 +340,12 @@ export function CutListImportPanel({
       );
       applyBazisGroup(groups[0], groups, "table", materials);
     } catch (error) {
+      // Прежний макет убираем: он от другого файла.
+      setBazisPreviewFile(null);
+      setBazisChoice(null);
       setFeedback({
         tone: "error",
-        message:
-          error instanceof Error && /детал/.test(error.message)
-            ? error.message
-            : "Не получилось прочитать модель. Сохраните её из программы как .obj или .dae и загрузите снова.",
+        message: modelReadError(file.name, error),
       });
     } finally {
       setIsReadingFile(false);
@@ -342,6 +354,24 @@ export function CutListImportPanel({
 
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
+
+    // Рабочий файл SketchUp или PRO100: сайт его не читает, показываем,
+    // как сохранить проект, вместо общей ошибки.
+    const native = nativeProgram(file.name);
+
+    if (native) {
+      setGuide(native);
+      setFeedback({
+        tone: "error",
+        message: `Файл «${file.name}» открывает только ${PROGRAM_GUIDES[native].title}. Выше написано, что загрузить, чтобы сайт прочитал проект.`,
+      });
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+      return;
+    }
+
+    setGuide(null);
 
     if (MODEL_FILE.test(file.name)) {
       await handleModelFile(file);
@@ -383,9 +413,30 @@ export function CutListImportPanel({
             Есть готовый список деталей?
           </p>
           <p className="mt-1 text-sm text-[var(--muted)]">
-            Базис (.b3d), Excel, модель из SketchUp или Pro100 (.obj, .dae,
-            .3ds) — детали появятся сами
+            Загрузите проект из Базиса, PRO100 или SketchUp либо таблицу Excel —
+            детали появятся сами
           </p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[13px]">
+            <span className="text-[var(--muted)]">Что загружать из:</span>
+            {(Object.keys(PROGRAM_GUIDES) as DesignProgram[]).map((program) => (
+              <button
+                key={program}
+                type="button"
+                aria-expanded={guide === program}
+                onClick={() =>
+                  setGuide((current) => (current === program ? null : program))
+                }
+                className={cn(
+                  "border px-2.5 py-1 font-medium transition",
+                  guide === program
+                    ? "border-[var(--accent)] bg-[var(--surface-strong)] text-[var(--foreground)]"
+                    : "border-[color:var(--line)] text-[var(--foreground)] hover:border-[color:var(--line-strong)]",
+                )}
+              >
+                {PROGRAM_GUIDES[program].title}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0">
           <Button
@@ -403,19 +454,35 @@ export function CutListImportPanel({
             className="w-full px-3 text-[13px] whitespace-nowrap sm:w-auto sm:px-5 sm:text-sm"
           >
             <Upload className="size-4" />
-            {isReadingFile ? "Читаем файл…" : "Excel / Базис / 3D"}
+            {isReadingFile ? "Читаем файл…" : "Загрузить файл"}
           </Button>
           <input
             ref={fileInputRef}
             type="file"
             accept={withBazisAccept(
-              ".xlsx,.xls,.csv,.txt,.b3d,.obj,.dae,.3ds,.fbx,.glb,.gltf",
+              `.xlsx,.xls,.csv,.txt,.b3d,${MODEL_FILE_ACCEPT}`,
             )}
             className="hidden"
             onChange={(event) => void handleFile(event.target.files?.[0])}
           />
         </div>
       </div>
+
+      {guide ? (
+        <div className="mt-3 border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2.5 text-[13px] leading-5 text-[var(--foreground)]">
+          <p className="font-semibold">
+            {PROGRAM_GUIDES[guide].title}: что загружать
+          </p>
+          <ol className="mt-1 grid list-decimal gap-1 pl-5">
+            {PROGRAM_GUIDES[guide].steps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+          <p className="mt-1 text-[var(--muted)]">
+            {PROGRAM_GUIDES[guide].note}
+          </p>
+        </div>
+      ) : null}
 
       {bazisPreviewFile ? (
         <div className="mt-3">

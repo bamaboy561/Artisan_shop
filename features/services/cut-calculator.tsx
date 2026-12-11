@@ -35,6 +35,8 @@ import type { CalculatorProductContext } from "@/features/catalog/data";
 import { CALCULATOR_PRESET_HANDOFF_KEY } from "@/features/bazis/project-view";
 import type { ImportedDetail } from "@/features/services/cut-list-import";
 import { CutDetailTable } from "@/features/services/cut-detail-table";
+import { CutVoicePanel } from "@/features/services/cut-voice-panel";
+import type { VoiceDetail } from "@/features/services/cut-voice";
 import {
   NUMBER_COLUMNS,
   gridCellValue,
@@ -713,7 +715,7 @@ const MAX_REQUEST_ATTACHMENTS = 5;
 // Vercel принимает запрос до 4,5 МБ, оставляем запас на данные заявки.
 const MAX_REQUEST_ATTACHMENTS_BYTES = 4 * 1024 * 1024;
 const requestAttachmentAccept = withBazisAccept(
-  ".jpg,.jpeg,.png,.webp,.heic,.pdf,.xls,.xlsx,.csv,.txt,.doc,.docx,.zip,.rar,.b3d,.bpr,.sto,.project,.xml,.dxf,.dwg",
+  ".jpg,.jpeg,.png,.webp,.heic,.pdf,.xls,.xlsx,.csv,.txt,.doc,.docx,.zip,.rar,.b3d,.bpr,.sto,.project,.xml,.dxf,.dwg,.skp,.obj,.mtl,.dae,.3ds,.fbx,.glb,.gltf",
 );
 
 type CalculatorDraft = {
@@ -3127,6 +3129,32 @@ export function CutCalculator({
     setRestoredDraftAt(null);
   };
 
+  // Детали, продиктованные голосом: встают в конец таблицы, пустые
+  // строки заменяют.
+  const addVoiceDetails = (spoken: VoiceDetail[]) => {
+    setDetails((current) => {
+      const base = current.filter(
+        (row) =>
+          row.group || parsePositive(row.width) || parsePositive(row.height),
+      );
+      const ownBefore = base.filter((row) => !row.group).length;
+
+      return [
+        ...base,
+        ...spoken.map((detail, index) => {
+          const position = ownBefore + index + 1;
+          return importedDetailToRow(
+            detail.autoTitle
+              ? { ...detail, title: `Деталь ${position}` }
+              : detail,
+            position,
+          );
+        }),
+      ];
+    });
+    setRestoredDraftAt(null);
+  };
+
   const addAttachments = async (fileList: FileList | File[] | null) => {
     const picked = Array.from(fileList ?? []);
     if (attachmentInputRef.current) {
@@ -4273,6 +4301,11 @@ export function CutCalculator({
                   void addAttachments([file]);
                 }
               }}
+            />
+
+            <CutVoicePanel
+              edgingAvailable={edgingAvailable}
+              onAdd={addVoiceDetails}
             />
 
             {restoredDraftAt ? (

@@ -1,3 +1,4 @@
+import { isModelFileName } from "@/features/bazis/model-file";
 import { formatPrice } from "@/lib/commerce";
 import Link from "next/link";
 
@@ -152,6 +153,17 @@ export default async function AccountRequestsPage() {
                     Посмотреть макет
                   </Link>
                 ))}
+              {clientFiles
+                .filter((file) => isModelFileName(file.fileName))
+                .map((file) => (
+                  <Link
+                    key={`model-${file.id}`}
+                    href={`/account/requests/${request.id}/model/${file.id}`}
+                    className="rounded-full bg-[var(--foreground)] px-3 py-1 text-xs font-semibold text-[var(--accent-ink)] transition hover:bg-[var(--accent)]"
+                  >
+                    Посмотреть 3D-модель
+                  </Link>
+                ))}
             </div>
           ) : (
             <p className="text-sm text-[var(--muted)]">Файлы не загружены.</p>
@@ -168,7 +180,7 @@ export default async function AccountRequestsPage() {
                 type="file"
                 multiple
                 accept={withBazisAccept(
-                  ".pdf,.xls,.xlsx,.csv,.zip,.rar,.jpg,.jpeg,.png,.webp,.dwg,.dxf,.project,.b3d",
+                  ".pdf,.xls,.xlsx,.csv,.zip,.rar,.jpg,.jpeg,.png,.webp,.dwg,.dxf,.project,.b3d,.skp,.obj,.mtl,.dae,.3ds,.fbx,.glb,.gltf",
                 )}
                 className="h-auto py-2 text-xs"
               />

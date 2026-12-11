@@ -37,6 +37,7 @@ export type CutListImportResult = {
 type ColumnRole =
   | "title"
   | "material"
+  | "thickness"
   | "length"
   | "width"
   | "quantity"
@@ -83,6 +84,8 @@ function detectColumnRole(header: string): ColumnRole | null {
     return "edgeShort2";
   }
   if (/^(пильнаядлина)$/.test(value)) return "length";
+  // Список деталей PRO100 и других программ: толщина отдельной колонкой.
+  if (/^(толщина|толщ|thickness|т|t)(мм|mm)?$/.test(value)) return "thickness";
   if (/^(определение|designation|quantity|количество)$/.test(value)) {
     return value === "quantity" || value === "количество"
       ? "quantity"
@@ -289,7 +292,10 @@ function parseByHeader(
   }
 
   const quantity = parseNumber(cell("quantity") ?? "") ?? 1;
-  const material = cell("material");
+  const material = withThickness(
+    cell("material"),
+    parseLength(cell("thickness") ?? ""),
+  );
   const hasSideColumns =
     map.has("edgeLong1") ||
     map.has("edgeLong2") ||
@@ -313,8 +319,36 @@ function parseByHeader(
   };
 }
 
+// Ходовые толщины плит, мм: по ним отличаем колонку толщины от количества.
+const BOARD_THICKNESS = new Set([
+  3, 3.2, 4, 5, 6, 8, 10, 12, 16, 18, 19, 22, 25, 26, 28, 32, 36, 38, 40,
+]);
+
+// Кромка, записанная текстом: «все», «нет», «2Д», «1Д 1Ш», «Д+Ш». Название
+// материала («ДСП Белый») сюда не подходит.
+function isEdgeNotation(value: string) {
+  const text = value.toLowerCase().replace(/ё/g, "е").trim();
+
+  return (
+    /^(все|кругом|круг|по\s*периметру|нет|без|-|–)/.test(text) ||
+    /^(кромк[а-я]*\s*)?((\d\s*)?[дшк]\.?[\s+,;/]*)+$/.test(text)
+  );
+}
+
+// Толщина из своей колонки дописывается к материалу («ДСП белый 16 мм»):
+// по ней сайт подбирает лист. Если толщина в названии уже есть, не дублируем.
+function withThickness(material: string | undefined, thickness: number | null) {
+  if (!thickness || thickness <= 0 || thickness > 60) return material;
+  const label = String(Math.round(thickness * 10) / 10).replace(".", ",");
+  if (!material) return `Плита ${label} мм`;
+  const mentioned = new RegExp(`(^|[^\\d,.])${label}\\s*(мм|mm)`, "i");
+  return mentioned.test(material) ? material : `${material} ${label} мм`;
+}
+
 /**
- * Без заголовка: [название] длина ширина [кол-во] [кромка текстом | Д1 Д2 Ш1 Ш2].
+ * Без заголовка: [название] длина ширина [кол-во] [кромка текстом | Д1 Д2 Ш1 Ш2]
+ * либо, как в списке деталей PRO100: [название] длина ширина толщина кол-во
+ * [материал].
  */
 function parseByPosition(
   cells: string[],
@@ -345,6 +379,39 @@ function parseByPosition(
 
   if (!length || !width || length <= 0 || width <= 0) {
     return null;
+  }
+
+  // Четыре числа подряд, третье — ходовая толщина плиты: это «длина ширина
+  // толщина количество», дальше текстом идёт материал (список PRO100).
+  // Прежнюю запись «длина ширина количество кромка» не трогаем: кромка там
+  // либо числом «4»/«0» (все стороны / нет), либо текстом вроде «2Д 1Ш».
+  const fourth = parseNumber(rest[3] ?? "");
+  const fifthIsNumber = parseNumber(rest[4] ?? "") !== null;
+  const afterFourth = rest.slice(4).join(" ").trim();
+  const oldEdgeLayout = afterFourth
+    ? isEdgeNotation(afterFourth)
+    : fourth === 4 || fourth === 0;
+
+  if (
+    numbers.length === 3 &&
+    fourth !== null &&
+    !fifthIsNumber &&
+    !oldEdgeLayout &&
+    BOARD_THICKNESS.has(quantity) &&
+    quantity < Math.min(length, width) &&
+    fourth >= 1 &&
+    Number.isInteger(fourth)
+  ) {
+    const material = withThickness(afterFourth || undefined, quantity);
+
+    return {
+      title: title || `Деталь ${fallbackIndex}`,
+      length: Math.round(length),
+      width: Math.round(width),
+      quantity: fourth,
+      edgedSides: [],
+      ...(material ? { material } : {}),
+    };
   }
 
   const tail = rest.slice(index);
@@ -403,6 +470,26 @@ export function parseCutListRows(rows: string[][]): CutListImportResult {
   }
 
   return { details, skippedLines };
+}
+
+/**
+ * Текст из файла .csv/.txt. PRO100 и другие программы под Windows сохраняют
+ * списки в кодировке Windows-1251 (или UTF-16), а не в UTF-8: без этого
+ * русские названия и заголовки колонок превращаются в «кракозябры».
+ */
+export function decodeCutListFile(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder("utf-16le").decode(bytes.subarray(2));
+  }
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder("utf-16be").decode(bytes.subarray(2));
+  }
+
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("windows-1251").decode(bytes);
+  }
 }
 
 export function parseCutListText(text: string): CutListImportResult {
