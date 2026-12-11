@@ -16,6 +16,8 @@ export type ConstructorDecor = {
   category: string;
   thickness: number;
   imageUrl: string | null;
+  // Все фото товара: для 3D ищем среди них образец декора, а не интерьер.
+  imageUrls: string[];
   slug: string | null;
   // Для примерной цены в конструкторе: цена плиты за м² и размер листа.
   pricePerSqM: number;
@@ -24,7 +26,10 @@ export type ConstructorDecor = {
 };
 
 async function loadImages(slugs: string[]) {
-  const images = new Map<string, { url: string | null; category: string }>();
+  const images = new Map<
+    string,
+    { url: string | null; urls: string[]; category: string }
+  >();
   if (!hasDatabaseUrl() || slugs.length === 0) return images;
 
   try {
@@ -40,7 +45,7 @@ async function loadImages(slugs: string[]) {
         brand: { select: { name: true } },
         images: {
           orderBy: { sortOrder: "asc" },
-          take: 1,
+          take: 4,
           select: { url: true },
         },
       },
@@ -48,6 +53,7 @@ async function loadImages(slugs: string[]) {
     for (const row of rows) {
       images.set(row.slug, {
         url: row.images[0]?.url ?? null,
+        urls: row.images.map((image) => image.url),
         category: row.category.name,
       });
     }
@@ -92,6 +98,7 @@ export async function getConstructorDecors(): Promise<ConstructorDecor[]> {
         category: extra?.category ?? "",
         thickness,
         imageUrl: extra?.url ?? null,
+        imageUrls: extra?.urls ?? [],
         slug: isCatalog ? preset.id : null,
         // Цена листа из карточки товара, иначе общая цена материала.
         pricePerSqM: presetPricePerSqM(

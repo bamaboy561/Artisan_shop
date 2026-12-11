@@ -12,11 +12,21 @@ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeom
 import { Box, Maximize2, Minimize2, MoveHorizontal } from "lucide-react";
 
 import type { BazisViewerBox } from "@/components/bazis/bazis-viewer";
+import {
+  isSwatch,
+  paintDecor,
+  SWATCH_SAMPLE,
+  type DecorPattern,
+} from "@/features/constructor/decor-texture";
 import { cn } from "@/lib/utils";
 
 export type SceneTone = {
   color: number[];
-  imageUrl?: string | null;
+  // Фото декора по порядку: на деталь идёт первое, похожее на образец
+  // плиты. Фото интерьера пропускаются.
+  imageUrls?: string[];
+  // Рисунок декора, пока образца нет или его нет совсем.
+  pattern?: DecorPattern;
   // Металл (ручки) или плита.
   metal?: boolean;
   // Светится сам (LED-лента в профиле).
@@ -112,6 +122,104 @@ const HANDLE_FROM_END = 90;
 function textureUrl(url: string) {
   if (url.startsWith("/") && !url.startsWith("//")) return url;
   return `/_next/image?url=${encodeURIComponent(url)}&w=640&q=80`;
+}
+
+// Проверенные фото: образец декора или нет (интерьер, комната). Общий
+// кэш на всю страницу — смена декора туда-обратно не грузит фото заново.
+const swatchCache = new Map<string, Promise<THREE.Texture | null>>();
+
+function loadSwatch(url: string) {
+  let pending = swatchCache.get(url);
+  if (!pending) {
+    pending = new Promise<THREE.Texture | null>((resolve) => {
+      new THREE.TextureLoader().load(
+        url,
+        (texture) => {
+          const image = texture.image as HTMLImageElement | undefined;
+          const width = image?.naturalWidth || image?.width || 0;
+          const height = image?.naturalHeight || image?.height || 0;
+          const canvas = document.createElement("canvas");
+          canvas.width = SWATCH_SAMPLE;
+          canvas.height = SWATCH_SAMPLE;
+          const context = canvas.getContext("2d", { willReadFrequently: true });
+          if (!image || !context || !width || !height) {
+            resolve(null);
+            return;
+          }
+          // Середина фото без краёв: рамки и подписи не мешают.
+          context.drawImage(
+            image,
+            width * 0.1,
+            height * 0.1,
+            width * 0.8,
+            height * 0.8,
+            0,
+            0,
+            SWATCH_SAMPLE,
+            SWATCH_SAMPLE,
+          );
+          let swatch = false;
+          try {
+            const pixels = context.getImageData(
+              0,
+              0,
+              SWATCH_SAMPLE,
+              SWATCH_SAMPLE,
+            ).data;
+            swatch = isSwatch(pixels, SWATCH_SAMPLE);
+          } catch {
+            swatch = false;
+          }
+          if (!swatch) {
+            texture.dispose();
+            resolve(null);
+            return;
+          }
+          texture.colorSpace = THREE.SRGBColorSpace;
+          texture.anisotropy = 8;
+          resolve(texture);
+        },
+        undefined,
+        () => resolve(null),
+      );
+    });
+    swatchCache.set(url, pending);
+  }
+  return pending;
+}
+
+// Первое фото-образец из списка, по порядку.
+async function findSwatch(urls: string[]) {
+  for (const url of urls) {
+    const texture = await loadSwatch(textureUrl(url));
+    if (texture) return texture;
+  }
+  return null;
+}
+
+// Рисованный декор (дерево, мрамор, камень…) в цвете декора.
+const patternCache = new Map<string, THREE.Texture>();
+
+function patternTexture(pattern: DecorPattern, color: number[]) {
+  const key = `${pattern}|${color.join(",")}`;
+  const cached = patternCache.get(key);
+  if (cached) return cached;
+  const size = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d");
+  const texture = new THREE.CanvasTexture(canvas);
+  if (context) {
+    const image = context.createImageData(size, size);
+    paintDecor(image.data, size, pattern, color, 3);
+    context.putImageData(image, 0, 0);
+  }
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  texture.userData.seamless = true;
+  patternCache.set(key, texture);
+  return texture;
 }
 
 function rgb(color: number[]) {
@@ -238,8 +346,12 @@ function applyTexture(
 ) {
   const texture = base.clone();
   texture.needsUpdate = true;
-  texture.wrapS = THREE.MirroredRepeatWrapping;
-  texture.wrapT = THREE.MirroredRepeatWrapping;
+  // Рисованный декор бесшовный, фото — отражаем на стыках.
+  const wrap = base.userData.seamless
+    ? THREE.RepeatWrapping
+    : THREE.MirroredRepeatWrapping;
+  texture.wrapS = wrap;
+  texture.wrapT = wrap;
   // Масштаб и направление задаёт развёртка (sheetUvs); здесь только
   // свой кусок фото у каждой детали, чтобы соседние двери не были одинаковые.
   const [sizeX, sizeY, sizeZ] = (material.userData.size as
@@ -654,7 +766,10 @@ export function FurnitureScene({
       const tone = tones[box.tone] ?? { color: [200, 200, 200] };
       // У каждой детали своя копия материала: выделенная деталь
       // подсвечивается одна.
-      const key = `${box.tone}|${tone.imageUrl ?? ""}|${tone.color.join(",")}|${tone.metal ? 1 : 0}|${tone.glow ? 1 : 0}`;
+      const decorKey = tone.pattern
+        ? `${tone.pattern}|${(tone.imageUrls ?? []).join(" ")}`
+        : "";
+      const key = `${box.tone}|${decorKey}|${tone.color.join(",")}|${tone.metal ? 1 : 0}|${tone.glow ? 1 : 0}`;
       let material = state.materials.get(key);
       if (material) return material.clone();
       material = new THREE.MeshStandardMaterial({
@@ -668,38 +783,35 @@ export function FurnitureScene({
         material.emissiveIntensity = 1.4;
         material.userData.glow = glow;
       }
-      if (tone.imageUrl) {
-        const url = textureUrl(tone.imageUrl);
-        material.userData.textureUrl = url;
-        const cached = state.textures.get(url);
-        if (cached) applyTexture(material, cached);
-        else if (cached === undefined) {
-          state.textures.set(url, null);
-          new THREE.TextureLoader().load(
-            url,
-            (texture) => {
-              texture.colorSpace = THREE.SRGBColorSpace;
-              texture.anisotropy = 8;
-              state.textures.set(url, texture);
-              // Все детали этого декора, созданные пока фото грузилось.
-              const waiting = [
-                ...state.materials.values(),
-                ...state.meshes.map(
-                  (mesh) => mesh.material as THREE.MeshStandardMaterial,
-                ),
-              ];
-              for (const item of waiting) {
-                if (item.userData.textureUrl === url) {
-                  applyTexture(item, texture);
-                }
+      if (tone.pattern) {
+        const textureKey = `${decorKey}|${tone.color.join(",")}`;
+        material.userData.textureKey = textureKey;
+        const found = state.textures.get(textureKey);
+        // Пока ищем образец среди фото — рисованный декор; фото интерьера
+        // на деталь не идёт никогда.
+        applyTexture(
+          material,
+          found ?? patternTexture(tone.pattern, tone.color),
+        );
+        if (found === undefined && tone.imageUrls?.length) {
+          state.textures.set(textureKey, null);
+          void findSwatch(tone.imageUrls).then((texture) => {
+            if (!texture || stateRef.current !== state) return;
+            state.textures.set(textureKey, texture);
+            // Все детали этого декора, созданные пока фото грузилось.
+            const waiting = [
+              ...state.materials.values(),
+              ...state.meshes.map(
+                (mesh) => mesh.material as THREE.MeshStandardMaterial,
+              ),
+            ];
+            for (const item of waiting) {
+              if (item.userData.textureKey === textureKey) {
+                applyTexture(item, texture);
               }
-              state.render();
-            },
-            undefined,
-            () => {
-              // Фото не загрузилось: остаётся цвет декора.
-            },
-          );
+            }
+            state.render();
+          });
         }
       }
       state.materials.set(key, material);
