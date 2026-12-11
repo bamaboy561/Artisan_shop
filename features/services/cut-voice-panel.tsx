@@ -336,6 +336,9 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
 
   const languageRef = useRef(language);
   const wantedRef = useRef(false);
+  // Номер запуска: ответы микрофона и сервера от прошлого запуска
+  // (нажали «Стоп» и снова «Диктовать») отбрасываем.
+  const sessionRef = useRef(0);
   const recognitionRef = useRef<BrowserRecognition | null>(null);
   const stopRecorderRef = useRef<(() => void) | null>(null);
   const serverLanguagesRef = useRef<VoiceLanguage[] | null>(null);
@@ -379,6 +382,7 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
 
   const stop = useCallback(() => {
     wantedRef.current = false;
+    sessionRef.current += 1;
     setListening(false);
     setInterim("");
     const recognition = recognitionRef.current;
@@ -422,6 +426,7 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
 
   // Запись уходит на сервер по одной фразе: пауза — фраза закончилась.
   const startRecorder = async (spoken: VoiceLanguage) => {
+    const session = sessionRef.current;
     const mimeType = recorderMimeType();
     if (mimeType === null || !navigator.mediaDevices?.getUserMedia) {
       setError(
@@ -444,7 +449,7 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
       return;
     }
 
-    if (!wantedRef.current) {
+    if (!wantedRef.current || session !== sessionRef.current) {
       stream.getTracks().forEach((track) => track.stop());
       return;
     }
@@ -497,8 +502,8 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
   const startBrowser = (
     Recognition: new () => BrowserRecognition,
     spoken: VoiceLanguage,
-    canUseServer: boolean,
   ) => {
+    const session = sessionRef.current;
     let silentRounds = 0;
 
     const run = () => {
@@ -534,29 +539,39 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
       recognition.onerror = (event) => {
         if (event.error === "no-speech" || event.error === "aborted") return;
 
-        const fallback =
-          canUseServer &&
-          ["language-not-supported", "service-not-allowed", "network"].includes(
-            event.error,
-          );
         recognition.onend = null;
         recognitionRef.current = null;
+        const code = event.error;
 
-        if (fallback && wantedRef.current) {
-          void startRecorder(spoken);
+        const fail = () => {
+          setError(
+            code === "not-allowed" || code === "service-not-allowed"
+              ? "Нет доступа к микрофону. Разрешите его для сайта в настройках браузера."
+              : code === "language-not-supported"
+                ? "Этот браузер не распознаёт кыргызский. Диктуйте по-русски или введите детали вручную."
+                : code === "audio-capture"
+                  ? "Микрофон не найден."
+                  : "Диктовка прервалась. Нажмите на микрофон ещё раз.",
+          );
+          stop();
+        };
+
+        // Диктовка браузера не сработала — пробуем сервер, если он
+        // знает этот язык.
+        if (
+          ["language-not-supported", "service-not-allowed", "network"].includes(
+            code,
+          )
+        ) {
+          void serverLanguages().then((languages) => {
+            if (!wantedRef.current || session !== sessionRef.current) return;
+            if (languages.includes(spoken)) void startRecorder(spoken);
+            else fail();
+          });
           return;
         }
 
-        setError(
-          event.error === "not-allowed" || event.error === "service-not-allowed"
-            ? "Нет доступа к микрофону. Разрешите его для сайта в настройках браузера."
-            : event.error === "language-not-supported"
-              ? "Этот браузер не распознаёт кыргызский. Диктуйте по-русски или введите детали вручную."
-              : event.error === "audio-capture"
-                ? "Микрофон не найден."
-                : "Диктовка прервалась. Нажмите на микрофон ещё раз.",
-        );
-        stop();
+        fail();
       };
 
       recognition.onend = () => {
@@ -590,19 +605,20 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
     wantedRef.current = true;
     setListening(true);
 
+    const session = sessionRef.current;
     const spoken = languageRef.current;
     const Recognition = browserRecognition();
     // Русский браузер распознаёт сам и показывает слова на лету; сервер
     // нужен кыргызскому и браузерам без своей диктовки.
     const server =
       Recognition && spoken === "ru" ? [] : await serverLanguages();
-    if (!wantedRef.current) return;
+    if (!wantedRef.current || session !== sessionRef.current) return;
     const canUseServer = server.includes(spoken);
 
     if (spoken === "ky" && canUseServer) {
       await startRecorder(spoken);
     } else if (Recognition) {
-      startBrowser(Recognition, spoken, canUseServer);
+      startBrowser(Recognition, spoken);
     } else if (canUseServer) {
       await startRecorder(spoken);
     } else {
