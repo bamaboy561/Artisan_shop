@@ -698,7 +698,7 @@ const MAX_REQUEST_ATTACHMENTS = 5;
 // Vercel принимает запрос до 4,5 МБ, оставляем запас на данные заявки.
 const MAX_REQUEST_ATTACHMENTS_BYTES = 4 * 1024 * 1024;
 const requestAttachmentAccept = withBazisAccept(
-  ".jpg,.jpeg,.png,.webp,.heic,.pdf,.xls,.xlsx,.csv,.txt,.doc,.docx,.zip,.rar,.b3d,.bpr,.sto,.project,.xml,.dxf,.dwg",
+  ".jpg,.jpeg,.png,.webp,.heic,.pdf,.xls,.xlsx,.csv,.txt,.doc,.docx,.zip,.rar,.b3d,.bpr,.sto,.project,.xml,.dxf,.dwg,.skp,.obj,.mtl,.dae,.3ds,.fbx,.glb,.gltf",
 );
 
 type CalculatorDraft = {

@@ -1,3 +1,4 @@
+import { isModelFileName } from "@/features/bazis/model-file";
 import { formatPrice } from "@/lib/commerce";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -580,6 +581,14 @@ export default async function AdminRequestDetailPage({
                         Открыть проект Базиса: макет и список деталей
                       </Link>
                     ) : null}
+                    {isModelFileName(file.fileName) ? (
+                      <Link
+                        href={`/admin/requests/${request.id}/model/${file.id}`}
+                        className="inline-flex h-10 items-center justify-center bg-[var(--foreground)] px-4 text-sm font-semibold text-white transition hover:bg-[var(--accent)]"
+                      >
+                        Открыть 3D-модель: макет и список деталей
+                      </Link>
+                    ) : null}
                   </div>
                 ))}
               </div>
@@ -595,7 +604,7 @@ export default async function AdminRequestDetailPage({
               open={clientFiles.length === 0}
             >
               <summary className="cursor-pointer text-sm font-semibold text-[var(--foreground)]">
-                Добавить файл клиента (проект Базиса .b3d)
+                Добавить файл клиента (Базис, PRO100, SketchUp)
               </summary>
               <form
                 action={uploadRequestClientFilesAction}
@@ -610,14 +619,16 @@ export default async function AdminRequestDetailPage({
                     multiple
                     required
                     accept={withBazisAccept(
-                      ".b3d,.pdf,.xls,.xlsx,.csv,.txt,.doc,.docx,.zip,.rar,.jpg,.jpeg,.png,.webp,.heic,.dwg,.dxf,.project,.bpr,.sto,.xml",
+                      ".b3d,.pdf,.xls,.xlsx,.csv,.txt,.doc,.docx,.zip,.rar,.jpg,.jpeg,.png,.webp,.heic,.dwg,.dxf,.project,.bpr,.sto,.xml,.skp,.obj,.mtl,.dae,.3ds,.fbx,.glb,.gltf",
                     )}
                   />
                 </label>
                 <p className="text-xs leading-5 text-[var(--muted)]">
                   Файл Базиса сразу откроется на макете, попадёт в заказ GibLab
                   и даст QR-код «СБОРКА». Если из мессенджера файл пришёл без
-                  «.b3d» в названии, сайт сам его узнает.
+                  «.b3d» в названии, сайт сам его узнает. Модель из SketchUp или
+                  PRO100 (.obj, .dae, .3ds) тоже откроется на макете со списком
+                  деталей; рабочие файлы .skp и .sto сохраняются как вложение.
                 </p>
                 <label className="flex items-center gap-2 text-sm text-[var(--muted)]">
                   <input
@@ -857,7 +868,7 @@ export default async function AdminRequestDetailPage({
                   type="file"
                   multiple
                   accept={withBazisAccept(
-                    ".pdf,.xls,.xlsx,.csv,.txt,.doc,.docx,.zip,.rar,.jpg,.jpeg,.png,.webp,.heic,.dwg,.dxf,.project,.b3d,.bpr,.sto,.xml",
+                    ".pdf,.xls,.xlsx,.csv,.txt,.doc,.docx,.zip,.rar,.jpg,.jpeg,.png,.webp,.heic,.dwg,.dxf,.project,.b3d,.bpr,.sto,.xml,.skp,.obj,.mtl,.dae,.3ds,.fbx,.glb,.gltf",
                   )}
                 />
               </label>
@@ -924,6 +935,14 @@ export default async function AdminRequestDetailPage({
                         className="inline-flex h-10 items-center justify-center bg-[var(--foreground)] px-4 text-sm font-semibold text-white transition hover:bg-[var(--accent)]"
                       >
                         Открыть проект Базиса: макет и список деталей
+                      </Link>
+                    ) : null}
+                    {isModelFileName(file.fileName) ? (
+                      <Link
+                        href={`/admin/requests/${request.id}/model/${file.id}`}
+                        className="inline-flex h-10 items-center justify-center bg-[var(--foreground)] px-4 text-sm font-semibold text-white transition hover:bg-[var(--accent)]"
+                      >
+                        Открыть 3D-модель: макет и список деталей
                       </Link>
                     ) : null}
                   </div>

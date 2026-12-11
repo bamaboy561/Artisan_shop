@@ -31,12 +31,12 @@ test("выгрузка OpenCutList на русском: чистовой раз�
     width: 560,
     quantity: 2,
     edgedSides: ["top"],
-    material: "ЛДСП Белый",
+    material: "ЛДСП Белый 16 мм",
   });
   assert.deepEqual(result.details[1].edgedSides, ["top", "bottom"]);
   assert.equal(result.details[1].quantity, 3);
   assert.deepEqual(result.details[2].edgedSides, []);
-  assert.equal(result.details[2].material, "ХДФ");
+  assert.equal(result.details[2].material, "ХДФ 3 мм");
 });
 
 test("выгрузка OpenCutList на английском через запятую", () => {
@@ -68,4 +68,56 @@ test("свой шаблон сайта по-прежнему читается", 
     parseCutListText("Полка 564 540 3 1Д").details[0].edgedSides.length,
     1,
   );
+});
+
+test("список деталей PRO100 с заголовком: толщина дописывается к материалу", () => {
+  const csv = [
+    "Название;Длина;Ширина;Толщина;Количество;Материал",
+    "Боковина;720;560;16;2;ДСП Белый",
+    "Полка;564;540;16;3;ДСП Белый 16 мм",
+    "Задняя стенка;716;596;4;1;ДВП",
+  ].join("\n");
+  const { details, skippedLines } = parseCutListText(csv);
+
+  assert.equal(skippedLines, 0);
+  assert.deepEqual(details[0], {
+    title: "Боковина",
+    length: 720,
+    width: 560,
+    quantity: 2,
+    edgedSides: [],
+    material: "ДСП Белый 16 мм",
+  });
+  assert.equal(details[1].material, "ДСП Белый 16 мм");
+  assert.equal(details[1].quantity, 3);
+  assert.equal(details[2].material, "ДВП 4 мм");
+});
+
+test("список без заголовка «длина ширина толщина количество материал»", () => {
+  const { details } = parseCutListText(
+    ["Боковина;720;560;16;2;ДСП Белый", "Дно;564;560;16;1"].join("\n"),
+  );
+
+  assert.deepEqual(details[0], {
+    title: "Боковина",
+    length: 720,
+    width: 560,
+    quantity: 2,
+    edgedSides: [],
+    material: "ДСП Белый 16 мм",
+  });
+  assert.equal(details[1].quantity, 1);
+  assert.equal(details[1].material, "Плита 16 мм");
+});
+
+test("прежний список «длина ширина количество кромка» читается как раньше", () => {
+  const { details } = parseCutListText(
+    ["Боковина 720 560 2 все", "Полка\t564\t540\t3\t1\t0\t0\t0"].join("\n"),
+  );
+
+  assert.equal(details[0].quantity, 2);
+  assert.equal(details[0].edgedSides.length, 4);
+  assert.equal(details[0].material, undefined);
+  assert.equal(details[1].quantity, 3);
+  assert.deepEqual(details[1].edgedSides, ["top"]);
 });

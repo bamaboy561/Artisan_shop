@@ -15,6 +15,11 @@ import {
   type BazisViewProject,
   type BazisViewResponse,
 } from "@/features/bazis/project-view";
+import {
+  MODEL_FILE_ACCEPT,
+  isModelFile,
+  nativeFileMessage,
+} from "@/features/bazis/model-file";
 import { describeEdgedSides } from "@/features/bazis/part-groups";
 import { BAZIS_FILE_ACCEPT, withBazisExtension } from "@/lib/bazis-file";
 
@@ -192,6 +197,41 @@ export function BazisWorkspace({
     setError("");
 
     try {
+      // Рабочий файл SketchUp или PRO100 сайт не читает: объясняем, как
+      // сохранить проект.
+      const nativeMessage = nativeFileMessage(picked.name);
+
+      if (nativeMessage) {
+        setError(nativeMessage);
+        return;
+      }
+
+      // 3D-модель из SketchUp, PRO100 и др. читаем прямо в браузере.
+      if (isModelFile(picked)) {
+        const { readModelProject } =
+          await import("@/features/bazis/model-import");
+        let model: BazisViewProject;
+
+        try {
+          model = await readModelProject(picked);
+        } catch (reason) {
+          setError(
+            reason instanceof Error && /детал/.test(reason.message)
+              ? reason.message
+              : "Не получилось прочитать модель. Сохраните её из программы как .obj или .dae и загрузите снова.",
+          );
+          return;
+        }
+
+        setProject(model);
+        setMaterials(model.materials);
+        setRows(buildRows(model));
+        setHighlight(null);
+        setFileName(picked.name);
+        setRestored(false);
+        return;
+      }
+
       const file = await withBazisExtension(picked);
       const body = new FormData();
       body.set("file", file);
@@ -400,7 +440,7 @@ export function BazisWorkspace({
             ? "Читаем проект..."
             : project
               ? "Открыть другой проект"
-              : "Выберите файл проекта Базис-Мебельщик (.b3d)"}
+              : "Выберите проект: Базис (.b3d), SketchUp или PRO100 (.dae, .obj, .3ds)"}
         </span>
         <span className="text-xs text-[var(--muted)]">
           {fileName
@@ -409,7 +449,7 @@ export function BazisWorkspace({
         </span>
         <input
           type="file"
-          accept={BAZIS_FILE_ACCEPT}
+          accept={`${BAZIS_FILE_ACCEPT},${MODEL_FILE_ACCEPT}`}
           className="sr-only"
           disabled={loading}
           onChange={(event) => {

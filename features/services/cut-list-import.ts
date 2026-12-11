@@ -37,6 +37,7 @@ export type CutListImportResult = {
 type ColumnRole =
   | "title"
   | "material"
+  | "thickness"
   | "length"
   | "width"
   | "quantity"
@@ -83,6 +84,8 @@ function detectColumnRole(header: string): ColumnRole | null {
     return "edgeShort2";
   }
   if (/^(пильнаядлина)$/.test(value)) return "length";
+  // Список деталей PRO100 и других программ: толщина отдельной колонкой.
+  if (/^(толщина|толщ|thickness|т|t)(мм|mm)?$/.test(value)) return "thickness";
   if (/^(определение|designation|quantity|количество)$/.test(value)) {
     return value === "quantity" || value === "количество"
       ? "quantity"
@@ -289,7 +292,10 @@ function parseByHeader(
   }
 
   const quantity = parseNumber(cell("quantity") ?? "") ?? 1;
-  const material = cell("material");
+  const material = withThickness(
+    cell("material"),
+    parseLength(cell("thickness") ?? ""),
+  );
   const hasSideColumns =
     map.has("edgeLong1") ||
     map.has("edgeLong2") ||
@@ -313,8 +319,20 @@ function parseByHeader(
   };
 }
 
+// Толщина из своей колонки дописывается к материалу («ДСП белый 16 мм»):
+// по ней сайт подбирает лист. Если толщина в названии уже есть, не дублируем.
+function withThickness(material: string | undefined, thickness: number | null) {
+  if (!thickness || thickness <= 0 || thickness > 60) return material;
+  const label = String(Math.round(thickness * 10) / 10).replace(".", ",");
+  if (!material) return `Плита ${label} мм`;
+  const mentioned = new RegExp(`(^|[^\\d,.])${label}\\s*(мм|mm)`, "i");
+  return mentioned.test(material) ? material : `${material} ${label} мм`;
+}
+
 /**
- * Без заголовка: [название] длина ширина [кол-во] [кромка текстом | Д1 Д2 Ш1 Ш2].
+ * Без заголовка: [название] длина ширина [кол-во] [кромка текстом | Д1 Д2 Ш1 Ш2]
+ * либо, как в списке деталей PRO100: [название] длина ширина толщина кол-во
+ * [материал].
  */
 function parseByPosition(
   cells: string[],
@@ -345,6 +363,36 @@ function parseByPosition(
 
   if (!length || !width || length <= 0 || width <= 0) {
     return null;
+  }
+
+  // Ровно четыре числа подряд, третье похоже на толщину плиты: это
+  // «длина ширина толщина количество», дальше текстом идёт материал.
+  const fourth = parseNumber(rest[3] ?? "");
+  const fifthIsNumber = parseNumber(rest[4] ?? "") !== null;
+
+  if (
+    numbers.length === 3 &&
+    fourth !== null &&
+    !fifthIsNumber &&
+    quantity >= 2 &&
+    quantity <= 60 &&
+    quantity < Math.min(length, width) &&
+    fourth >= 1 &&
+    Number.isInteger(fourth)
+  ) {
+    const material = withThickness(
+      rest.slice(4).join(" ").trim() || undefined,
+      quantity,
+    );
+
+    return {
+      title: title || `Деталь ${fallbackIndex}`,
+      length: Math.round(length),
+      width: Math.round(width),
+      quantity: fourth,
+      edgedSides: [],
+      ...(material ? { material } : {}),
+    };
   }
 
   const tail = rest.slice(index);

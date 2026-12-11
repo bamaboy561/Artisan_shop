@@ -466,7 +466,7 @@ export function CuttingRequestForm({ customers }: CuttingRequestFormProps) {
                 name="files"
                 multiple
                 accept={withBazisAccept(
-                  ".pdf,.xls,.xlsx,.csv,.txt,.doc,.docx,.zip,.rar,.jpg,.jpeg,.png,.webp,.heic,.dwg,.dxf,.project,.b3d,.bpr,.sto,.xml",
+                  ".pdf,.xls,.xlsx,.csv,.txt,.doc,.docx,.zip,.rar,.jpg,.jpeg,.png,.webp,.heic,.dwg,.dxf,.project,.b3d,.bpr,.sto,.xml,.skp,.obj,.mtl,.dae,.3ds,.fbx,.glb,.gltf",
                 )}
                 className="sr-only"
                 onChange={(event) => {
