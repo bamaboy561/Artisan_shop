@@ -9,6 +9,7 @@ import {
   RequestStatus,
   RequestType,
 } from "@/generated/prisma";
+import { REQUEST_MODEL_EXTENSIONS } from "@/features/bazis/model-file";
 import { getDemoAdminSession } from "@/lib/auth/demo-access";
 import { getDb, hasDatabaseUrl, isDemoModeEnabled } from "@/lib/db";
 import type { AdminRequestItem } from "@/features/admin/operations-filters";
@@ -189,6 +190,8 @@ export function isAllowedRequestFile(fileName: string) {
     ".bpr",
     ".sto",
     ".xml",
+    // 3D-модели из SketchUp и PRO100: открываются на макете, как Базис.
+    ...REQUEST_MODEL_EXTENSIONS,
   ]).has(extension);
 }
 

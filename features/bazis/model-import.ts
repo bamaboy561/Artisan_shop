@@ -5,8 +5,8 @@ import type { ImportedDetail } from "@/features/services/cut-list-import";
 import { MODEL_FILE } from "./model-file";
 import type { BazisViewPanel, BazisViewProject } from "./project-view";
 
-// 3D-модель мебели из SketchUp, Pro100 и других программ (.obj, .dae, .3ds,
-// .fbx, .glb) → тот же проект, что из Базиса: детали-бруски с местом в
+// 3D-модель мебели из SketchUp, Pro100 и других программ (.skp, .obj, .dae,
+// .3ds, .fbx, .glb) → тот же проект, что из Базиса: детали-бруски с местом в
 // изделии. По нему работают 3D, сборка по шагам и «Фото как в рендере», а
 // калькулятор получает список деталей. Присадки, кромки и крепежа в таких
 // файлах нет.
@@ -31,11 +31,59 @@ type Piece = {
 // Единицы, которые формат задаёт сам: Collada (загрузчик уже перевёл
 // в метры по <unit>) и glTF — метры. Для остальных угадываем.
 function knownScale(file: File) {
-  return /\.(dae|glb|gltf)$/i.test(file.name) ? 1000 : null;
+  return /\.(dae|glb|gltf|skp)$/i.test(file.name) ? 1000 : null;
+}
+
+// Рабочий файл SketchUp больше этого в браузере не разбираем: вкладка
+// может зависнуть.
+const MAX_SKP_BYTES = 60 * 1024 * 1024;
+
+// Рабочий файл SketchUp (.skp) читает открытая библиотека openskp (формат
+// закрытый, библиотека восстановила его разбором файлов). Она отдаёт сцену
+// в метрах с именами групп и компонентов; дальше модель идёт тем же путём,
+// что .glb.
+async function loadSketchUp(file: File): Promise<THREE.Object3D> {
+  if (file.size > MAX_SKP_BYTES) throw new Error("skp-size");
+
+  const [{ buildInstancedScene, toInstancedGLB }, { GLTFLoader }] =
+    await Promise.all([
+      import("openskp"),
+      import("three/examples/jsm/loaders/GLTFLoader.js"),
+    ]);
+  const glb = toInstancedGLB(
+    buildInstancedScene(new Uint8Array(await file.arrayBuffer()), {
+      includeCurveSets: false,
+      frontSideOnly: true,
+    }),
+  );
+  const gltf = await new GLTFLoader().parseAsync(
+    glb.buffer.slice(
+      glb.byteOffset,
+      glb.byteOffset + glb.byteLength,
+    ) as ArrayBuffer,
+    "",
+  );
+
+  // Загрузчик glTF делает имена уникальными («Полка_1», «Полка_2»).
+  // Возвращаем имена из SketchUp: одинаковые детали идут одной строкой.
+  gltf.scene.traverse((node) => {
+    const original = node.userData?.name;
+    if (typeof original === "string" && original) node.name = original;
+  });
+
+  // Служебный корень «ROOT» — не модуль и не название детали.
+  const root =
+    gltf.scene.children.length === 1 ? gltf.scene.children[0] : gltf.scene;
+  gltf.scene.name = "";
+  root.name = "";
+
+  return root;
 }
 
 async function loadObject(file: File): Promise<THREE.Object3D> {
   const name = file.name.toLowerCase();
+
+  if (name.endsWith(".skp")) return loadSketchUp(file);
 
   if (name.endsWith(".obj")) {
     const { OBJLoader } =
@@ -74,7 +122,14 @@ async function loadObject(file: File): Promise<THREE.Object3D> {
 
 function materialName(material: THREE.Material | THREE.Material[]) {
   const first = Array.isArray(material) ? material[0] : material;
-  return (first?.name || "").replace(/_/g, " ").trim();
+  // SketchUp: «[Wood Cherry]» — материал из набора, «*1», «Material3» —
+  // безымянная краска.
+  const name = (first?.name || "")
+    .replace(/_/g, " ")
+    .replace(/^[<[](.*)[>\]]$/, "$1")
+    .trim();
+
+  return /^(\*|material|материал|color|цвет)?\s*\d*$/i.test(name) ? "" : name;
 }
 
 // Название детали: имя объекта, а если программа дала служебное
