@@ -19,6 +19,8 @@ export const rateLimits = {
   contact: 10,
   service: 10,
   cutting: 20,
+  // Ответ клиента мебельщика по ссылке предложения.
+  offer: 20,
   // Диктовка кроя: одна фраза — один запрос.
   speech: 400,
 } as const;

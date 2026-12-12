@@ -8,6 +8,7 @@ import { parseProjectPayload } from "@/features/constructor/project-data";
 import { getOptionalSession } from "@/lib/auth/dal";
 import { hasDatabaseUrl } from "@/lib/db";
 import { getConstructorProject } from "@/lib/server/constructor-projects";
+import { getConstructorOffersEnabled } from "@/lib/server/constructor-offer-settings";
 import {
   getConstructorDecors,
   getConstructorFittingProducts,
@@ -41,10 +42,11 @@ export default async function ConstructorPage({
   const params = await searchParams;
   const projectId =
     typeof params.project === "string" ? params.project : undefined;
-  const [decors, fittingProducts, session] = await Promise.all([
+  const [decors, fittingProducts, session, offersEnabled] = await Promise.all([
     getConstructorDecors(),
     getConstructorFittingProducts(),
     getOptionalSession().catch(() => null),
+    getConstructorOffersEnabled(),
   ]);
   const project = await openProject(session?.userId, projectId);
 
@@ -57,6 +59,7 @@ export default async function ConstructorPage({
           project={project}
           signedIn={Boolean(session?.userId)}
           savePending={params.save === "1"}
+          offersEnabled={offersEnabled}
           title={
             <h1 className="text-[24px] leading-tight font-semibold tracking-[-0.02em] text-[var(--foreground)] sm:text-[30px]">
               Конструктор мебели

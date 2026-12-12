@@ -26,6 +26,7 @@ import { createHardware, type HardwareItem } from "./drilling-hardware";
 import {
   SHELF_SUPPORTS,
   WINGLINE_L,
+  drawerDepthAdvice,
   drawerSlide,
   drawerSystem,
   drawerSystemProblem,
@@ -1679,11 +1680,8 @@ export function buildCabinet(
     const boxLength = slide > 0 ? system.boxLength(slide) : 0;
     const boxHeight = Math.floor((frontHeight - t - DRAWER_TOP_GAP) / 10) * 10;
     const boxWidth = system.boxWidth(innerWidth, t);
-    if (slide === 0) {
-      problems.push(
-        `Корпус слишком мелкий для ящиков: ${system.label} — от ${system.lengths[0] + system.depthReserve} мм внутри.`,
-      );
-    }
+    const depthAdvice = drawerDepthAdvice(system, D, t);
+    if (depthAdvice) problems.push(depthAdvice);
     const systemProblem = drawerSystemProblem(system, t);
     if (systemProblem) problems.push(systemProblem);
     if (boxHeight < 60) problems.push("Фасад ящика слишком низкий для короба.");
@@ -2332,7 +2330,13 @@ function buildKupe(spec: CabinetSpec, t: number): CabinetResult {
   const trayCount = sections.reduce((sum, section) => sum + section.trays, 0);
   let drawers: CabinetDrawers | null = null;
   if (drawerCount + trayCount > 0) {
-    if (slide === 0) problems.push("Корпус слишком мелкий для ящиков.");
+    const depthAdvice = drawerDepthAdvice(
+      system,
+      D - t - KUPE_FRONT_SETBACK,
+      t,
+      t + KUPE_FRONT_SETBACK,
+    );
+    if (depthAdvice) problems.push(depthAdvice);
     const systemProblem = drawerSystemProblem(system, t);
     if (systemProblem) problems.push(systemProblem);
     const withBoxes = sections.filter((section) => section.drawer);

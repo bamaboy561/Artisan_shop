@@ -1,3 +1,4 @@
+import { getSupersededRequests } from "@/lib/server/request-snapshots";
 import { formatPrice } from "@/lib/commerce";
 import Link from "next/link";
 import {
@@ -214,6 +215,10 @@ export default async function AdminCuttingPage({
   const plans = await getProductionPlans(
     filteredRequests.map((request) => request.id),
   ).catch(() => new Map<string, { dueDate: string | null }>());
+  // Заявки, у которых клиент прислал новую ревизию проекта.
+  const superseded = await getSupersededRequests(
+    filteredRequests.map((request) => request.id),
+  );
   const productionToday = productionDateKey(new Date());
   const overdueDue = new Map<string, string>();
   for (const request of filteredRequests) {
@@ -291,6 +296,11 @@ export default async function AdminCuttingPage({
           <p className="mt-0.5 truncate text-[12.5px] text-[var(--muted)]">
             {request.contactName}
           </p>
+          {superseded.has(request.id) ? (
+            <p className="mt-0.5 text-xs font-semibold text-red-700">
+              есть новая ревизия — уточнить перед распилом
+            </p>
+          ) : null}
           {overdueDue.has(request.id) ? (
             <p className="mt-0.5 text-xs font-semibold whitespace-nowrap text-red-700">
               просрочена на{" "}

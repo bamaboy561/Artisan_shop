@@ -112,6 +112,7 @@ import type {
   CalculatorSheetFormatDto,
 } from "@/lib/server/calculator-config";
 import { formatPrice } from "@/lib/commerce";
+import type { RequestSnapshot } from "@/features/cutting/request-snapshot";
 import {
   priceDrilling,
   type DrillCounts,
@@ -158,6 +159,90 @@ type DetailRow = {
   // с шага «Материал».
   presetId?: string;
 };
+
+// Отверстие строкой для снимка: место, диаметр, глубина.
+function holeKey(hole: ReturnType<typeof hardwareHoles>[number]) {
+  const r = (value: number) => Math.round(value * 10) / 10;
+  return hole.kind === "face"
+    ? `${hole.back ? "обр." : "лиц."} Ø${r(hole.diameter)} гл.${r(hole.depth)} ${r(hole.x)};${r(hole.y)}`
+    : `торец ${SIDE_LABELS[hole.side]} Ø${r(hole.diameter)} гл.${r(hole.depth)} ${r(hole.position)}${hole.z !== undefined ? ` z${r(hole.z)}` : ""}`;
+}
+
+// Фрезеровка для снимка: срезы и вырезы углов тоже меняют контур.
+function millingNote(milling: PartMilling | undefined) {
+  const text = [describeChamfers(milling), describeMilling(milling)]
+    .filter(Boolean)
+    .join("; ");
+  return text ? { milling: text } : {};
+}
+
+// Снимок деталей заявки для ревизий: размеры, кромка, присадка, материал.
+// Ревизии ведём для одного проекта конструктора: если в калькуляторе
+// детали нескольких проектов, заявка уходит без ревизии, чтобы не
+// пометить чужой проект устаревшим.
+function buildRequestSnapshot(
+  rows: Array<{
+    title: string;
+    groupKey: string;
+    width: number;
+    height: number;
+    quantity: number;
+    edgedSides: EdgeSide[];
+    hardware?: HardwareItem[];
+    milling?: PartMilling;
+    group?: DetailGroup;
+  }>,
+  groups: Array<{
+    key: string;
+    label: string;
+    material?: { thicknessMm?: number | null };
+  }>,
+  mainLabel: string,
+  mainThickness: number,
+): RequestSnapshot | undefined {
+  const labels = new Map(groups.map((group) => [group.key, group.label]));
+  const thicknesses = new Map(
+    groups.map((group) => [group.key, group.material?.thicknessMm ?? null]),
+  );
+  const projectKeys = new Set(
+    rows.flatMap((row) =>
+      row.group?.projectKey ? [row.group.projectKey] : [],
+    ),
+  );
+  const projectKey = projectKeys.size === 1 ? [...projectKeys][0] : null;
+  const parts = rows
+    .filter((row) => row.width > 0 && row.height > 0 && row.quantity > 0)
+    .map((row) => ({
+      title: row.title.trim() || "Деталь",
+      material: labels.get(row.groupKey) ?? mainLabel,
+      length: row.width,
+      width: row.height,
+      quantity: row.quantity,
+      edges: [...row.edgedSides],
+      holes: (row.hardware ?? []).map(
+        (item) =>
+          `${HARDWARE[item.kind].label} ×${item.kind === "handle" ? 1 : item.count} ${SIDE_LABELS[item.side]}`,
+      ),
+      drill: hardwareHoles(
+        row.hardware,
+        row.width,
+        row.height,
+        thicknesses.get(row.groupKey) ?? mainThickness,
+      )
+        .map(holeKey)
+        .sort(),
+      ...millingNote(row.milling),
+    }));
+  if (parts.length === 0) return undefined;
+  const grouped = projectKey
+    ? rows.find((row) => row.group?.projectKey === projectKey)?.group
+    : undefined;
+  return {
+    projectKey,
+    ...(grouped ? { label: grouped.label } : {}),
+    parts,
+  };
+}
 
 // Состояние присадки строк: ошибка в фурнитуре (с текстами для заявки)
 // или «не нужна» — полка без отверстий.
@@ -2947,6 +3032,13 @@ export function CutCalculator({
         ),
         source: "calculator",
       },
+      // Снимок деталей: тот же проект конструктора ещё раз — ревизия.
+      snapshot: buildRequestSnapshot(
+        calculation.rows,
+        cutGroups,
+        mainLabel,
+        material.thicknessMm ?? 16,
+      ),
     };
   }, [
     drillingProblems,

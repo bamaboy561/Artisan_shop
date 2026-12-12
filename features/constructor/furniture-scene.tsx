@@ -46,7 +46,8 @@ export type ScenePick = {
 
 // Снимок макета для печатной инструкции; что под точкой экрана.
 export type FurnitureSceneApi = {
-  snapshot: () => string | null;
+  // labels: false — без подписей деталей (картинка для клиента).
+  snapshot: (options?: { labels?: boolean }) => string | null;
   pickAt?: (clientX: number, clientY: number) => ScenePick | null;
 };
 
@@ -1259,7 +1260,7 @@ export function FurnitureScene({
         }
         return state.pickAt(clientX, clientY);
       },
-      snapshot: () => {
+      snapshot: (options) => {
         const state = stateRef.current;
         if (!state) return null;
         state.controls.update();
@@ -1281,7 +1282,8 @@ export function FurnitureScene({
         context.textAlign = "center";
         context.textBaseline = "middle";
         const seen = new Set<string>();
-        for (const point of state.labelPoints()) {
+        const points = options?.labels === false ? [] : state.labelPoints();
+        for (const point of points) {
           if (!point.visible || !point.text) continue;
           // Одинаковые полки подписываем один раз.
           const key = `${point.text}|${Math.round(point.x / 40)}|${Math.round(point.y / 40)}`;

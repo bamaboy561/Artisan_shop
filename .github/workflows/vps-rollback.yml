@@ -1,0 +1,78 @@
+name: "Сервер: откат на прошлую сборку"
+
+# Вернуть сайт на одну из прошлых сборок (сервер хранит 5 последних;
+# id сборки начинается с даты, поэтому порядок — по имени).
+# База не меняется: новые таблицы остаются, старая сборка их просто не
+# читает. Следующее слияние в main снова выложит свежую сборку.
+#   release — id сборки (например 20261212-091500-a7be48e); пусто — та,
+#             что была перед текущей.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Сборка (пусто — предыдущая)"
+        type: string
+        default: ""
+
+concurrency:
+  group: vps-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: SSH к серверу
+        uses: ./.github/actions/vps-ssh
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+
+      - name: Включить прошлую рабочую сборку
+        env:
+          WANTED: ${{ inputs.release }}
+        run: |
+          CURRENT="$(ssh vps 'basename "$(readlink -f /srv/artisan/current)"')"
+          LIST="$(ssh vps 'ls -1d /srv/artisan/releases/*/ | xargs -n1 basename | sort -r')"
+          # Сборки, которые уже работали (их пишет «Сервер: выложить сайт»
+          # после успешного включения). Неудачная сборка остаётся в папке,
+          # но в этот список не попадает.
+          OK="$(ssh vps 'cat /srv/artisan/shared/releases-ok.log 2>/dev/null' || true)"
+          echo "Сейчас работает: $CURRENT"
+          echo "Сборки на сервере (новые сверху):"
+          echo "$LIST"
+          if [ -n "$WANTED" ]; then
+            case "$WANTED" in *[!A-Za-z0-9._-]*) echo "Неверный id сборки"; exit 1;; esac
+            echo "$LIST" | grep -qx "$WANTED" || { echo "Сборки $WANTED на сервере нет"; exit 1; }
+            [ "$WANTED" != "$CURRENT" ] || { echo "Эта сборка уже работает"; exit 1; }
+            CANDIDATES="$WANTED"
+          else
+            # Старше текущей, новые сверху; известные рабочие — первыми.
+            OLDER="$(echo "$LIST" | awk -v cur="$CURRENT" 'f{print} $0==cur{f=1}')"
+            KNOWN="$(echo "$OLDER" | grep -Fxf <(printf '%s\n' "$OK") || true)"
+            OTHER="$(echo "$OLDER" | grep -vFxf <(printf '%s\n' "$KNOWN") || true)"
+            CANDIDATES="$(printf '%s\n%s\n' "$KNOWN" "$OTHER" | sed '/^$/d')"
+          fi
+          [ -n "$CANDIDATES" ] || { echo "Нет более старой сборки"; exit 1; }
+          # artisan-activate сам возвращает текущую сборку, если выбранная не
+          # поднялась; тогда пробуем следующую.
+          for ID in $CANDIDATES; do
+            echo "Включаю: $ID"
+            if ssh vps "sudo /usr/local/sbin/artisan-activate $ID"; then
+              echo "Готово: работает $ID"
+              exit 0
+            fi
+            echo "$ID не поднялась, сайт остался на $CURRENT"
+          done
+          echo "Ни одна старая сборка не поднялась"
+          exit 1
+
+      - name: Убрать ключ
+        if: always()
+        run: rm -f ~/.ssh/id_ed25519

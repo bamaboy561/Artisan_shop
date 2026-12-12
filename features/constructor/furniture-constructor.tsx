@@ -105,7 +105,14 @@ import { useEstimate } from "./use-estimate";
 import { HardwarePicker } from "./hardware-picker";
 import { workshopPackHtml } from "./workshop-pack";
 import { RoomFields, SiteNotes, SiteQuestions } from "./room-fields";
-import { ProjectSaveBox } from "./project-save";
+import { ProjectSaveBox, useProjectKey } from "./project-save";
+import {
+  DRAWER_DEPTH_PROBLEM,
+  DRAWER_SYSTEM_ORDER,
+  DRAWER_SYSTEMS,
+  type DrawerSystemId,
+} from "@/features/services/hardware-systems";
+import { OfferBox } from "./offer-box";
 import {
   carryManualDrilling,
   hardwareSignature,
@@ -247,15 +254,28 @@ export function sendBatchesToCalculator(batches: CalculatorBatch[]) {
   );
   // Прежние строки той же мебели: с них переносим ручную присадку.
   const replaced: DrillRow[] = [];
+  // Тот же проект после правок: прежняя версия деталей уходит целиком.
+  const projectKeys = new Set(
+    batches.flatMap((batch) =>
+      batch.parts.flatMap((part) =>
+        part.group?.projectKey ? [part.group.projectKey] : [],
+      ),
+    ),
+  );
   const kept = (Array.isArray(draft.details) ? draft.details : []).filter(
     (row: unknown) => {
       if (!row || typeof row !== "object") return false;
       const item = row as {
         width?: unknown;
         height?: unknown;
-        group?: { id?: unknown };
+        group?: { id?: unknown; projectKey?: unknown };
       };
-      if (item.group && groupIds.has(String(item.group.id))) {
+      if (
+        item.group &&
+        (groupIds.has(String(item.group.id)) ||
+          (item.group.projectKey &&
+            projectKeys.has(String(item.group.projectKey))))
+      ) {
         replaced.push(row as DrillRow);
         return false;
       }
@@ -486,6 +506,31 @@ export function FurnitureConstructor({
         : buildCabinet({ ...spec, sheets }, thickness),
     [spec, sheets, thickness],
   );
+  // Ящики не входят по глубине: системы из магазина, которые встанут в
+  // эту глубину, — одной кнопкой.
+  const depthFixes = useMemo(() => {
+    if (!result.problems.some((p) => p.includes(DRAWER_DEPTH_PROBLEM))) {
+      return [];
+    }
+    const build = (drawers: DrawerSystemId) => {
+      const next = { ...spec, sheets, hardware: { ...spec.hardware, drawers } };
+      return spec.kind === "wardrobe"
+        ? buildWardrobe(next, thickness)
+        : buildCabinet(next, thickness);
+    };
+    return DRAWER_SYSTEM_ORDER.filter(
+      (id) => id !== (spec.hardware?.drawers ?? "ball"),
+    )
+      .filter(
+        (id) =>
+          !build(id).problems.some(
+            (p) =>
+              p.includes(DRAWER_DEPTH_PROBLEM) ||
+              p.includes(DRAWER_SYSTEMS[id].label),
+          ),
+      )
+      .slice(0, 3);
+  }, [result.problems, spec, sheets, thickness]);
   // Задние стенки ХДФ: у шкафа из модулей — своя у каждого модуля.
   const backs =
     result.set?.backs ?? (result.back ? [{ ...result.back, count: 1 }] : []);
@@ -715,6 +760,7 @@ export function FurnitureConstructor({
         { ...result.drawers.bottom, count: result.drawers.count },
       ])
     : [];
+  const projectKeyFor = useProjectKey("wardrobe");
   // «Весь шкаф в распил»: корпус, фасады, задние стенки и днища ящиков из
   // ХДФ — одной заявкой, у каждой детали свой материал.
   const send = () => {
@@ -724,7 +770,9 @@ export function FurnitureConstructor({
     const fittingsNote = fittings.length
       ? `Фурнитура: ${fittings.map((item) => `${item.label.toLowerCase()} ${item.note} — ${item.count} ${item.unit ?? "шт."}`).join(", ")}.`
       : "";
+    const projectKey = projectKeyFor();
     const group = {
+      ...(projectKey ? { projectKey } : {}),
       id: stableGroupId(
         JSON.stringify({
           spec,
@@ -1697,6 +1745,21 @@ export function FurnitureConstructor({
         summary={projectSummary}
         fallbackName={cabinetGroupLabel(spec)}
       />
+      <OfferBox
+        title={spec.name.trim() || cabinetGroupLabel(spec)}
+        lines={[
+          {
+            label: "Размеры",
+            value: `${spec.width} × ${spec.height} × ${spec.depth} мм (ширина × высота × глубина)`,
+          },
+          ...(bodyDecor ? [{ label: "Корпус", value: bodyDecor.name }] : []),
+          ...(!sameDecor && facadeDecor
+            ? [{ label: "Фасады", value: facadeDecor.name }]
+            : []),
+        ]}
+        basePrice={total}
+        getImage={() => sceneApi.current?.snapshot({ labels: false }) ?? null}
+      />
       <div>
         {fittings.length > 0 ? (
           <More title="Фурнитура в корзину">
@@ -1839,6 +1902,22 @@ export function FurnitureConstructor({
           {blocked ? (
             <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-[13px] leading-5 text-red-800">
               {result.problems.join(" ")}
+              {depthFixes.length ? (
+                <span className="mt-2 flex flex-wrap gap-2">
+                  {depthFixes.map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() =>
+                        set({ hardware: { ...spec.hardware, drawers: id } })
+                      }
+                      className="rounded-full border border-red-300 bg-white px-3 py-1 text-[12px] font-semibold text-red-800 hover:border-red-700"
+                    >
+                      Поставить {DRAWER_SYSTEMS[id].label}
+                    </button>
+                  ))}
+                </span>
+              ) : null}
             </p>
           ) : null}
           {error ? (

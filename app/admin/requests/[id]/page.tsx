@@ -68,6 +68,8 @@ import { withBazisAccept } from "@/lib/bazis-file";
 import { MaterialLinesEditor } from "@/components/cutting/material-lines-editor";
 import { MaterialLinesTable } from "@/components/cutting/material-lines-table";
 import { getRequestMaterialLines } from "@/lib/server/request-material-lines";
+import { getRequestRevisionInfo } from "@/lib/server/request-snapshots";
+import { RequestRevisionPanel } from "@/components/cutting/request-revision-panel";
 
 type AdminRequestDetailPageProps = {
   params: Promise<{ id: string }>;
@@ -211,6 +213,10 @@ export default async function AdminRequestDetailPage({
     request.type === RequestType.CUTTING_SERVICE
       ? await getRequestMaterialLines(request.id)
       : [];
+  const revisionInfo =
+    request.type === RequestType.CUTTING_SERVICE
+      ? await getRequestRevisionInfo(request.id)
+      : null;
   const canDeleteRequest = canDeleteRequests(session.roleCode);
   const canCreateOrder =
     !cuttingManager &&
@@ -284,6 +290,8 @@ export default async function AdminRequestDetailPage({
           </div>
         </div>
       </section>
+
+      {revisionInfo ? <RequestRevisionPanel info={revisionInfo} /> : null}
 
       <section className="grid gap-5 xl:grid-cols-[1.15fr_0.85fr]">
         <div className="space-y-5">

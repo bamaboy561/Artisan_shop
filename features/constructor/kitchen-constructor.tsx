@@ -57,7 +57,8 @@ import {
   primaryButton,
   secondaryButton,
 } from "./constructor-shell";
-import { ProjectSaveBox } from "./project-save";
+import { ProjectSaveBox, useProjectKey } from "./project-save";
+import { OfferBox } from "./offer-box";
 import styles from "./constructor.module.css";
 import { workshopPackHtml } from "./workshop-pack";
 import { RoomFields, SiteNotes, SiteQuestions } from "./room-fields";
@@ -481,6 +482,7 @@ export function KitchenConstructor({
 
   // В распил вся кухня или один блок («Н3»): у блока свои ХДФ и
   // фурнитура, столешница — только у всей кухни.
+  const projectKeyFor = useProjectKey("kitchen");
   const send = (which: "all" | "body" | "facade", block?: string) => {
     const kitchen = spec.name.trim() || "Кухня";
     const name = block ? `${kitchen}, блок ${block}` : kitchen;
@@ -498,9 +500,11 @@ export function KitchenConstructor({
       which === "body" && facadeDecor
         ? `Фасады — отдельный декор: ${facadeDecor.label}.`
         : "";
+    const projectKey = projectKeyFor(`${which}:${block ?? ""}`);
     const group = {
       id: `constructor-${Math.random().toString(36).slice(2, 9)}`,
       label: which === "facade" ? `${name}, фасады` : name,
+      ...(projectKey ? { projectKey } : {}),
       note: [
         which === "facade" || block ? "" : countertopNote,
         which === "facade" ? "" : hdfNote,
@@ -1071,6 +1075,24 @@ export function KitchenConstructor({
           .filter(Boolean)
           .join(" · ")}
         fallbackName={`${KITCHEN_LAYOUTS[spec.layout]} кухня`}
+      />
+      <OfferBox
+        title={spec.name.trim() || `${KITCHEN_LAYOUTS[spec.layout]} кухня`}
+        lines={[
+          {
+            label: "Кухня",
+            value: `${KITCHEN_LAYOUTS[spec.layout]}, ${walls
+              .map((wall) => sizeFormatter.format(wall.length))
+              .join(" + ")} мм`,
+          },
+          { label: "Блоков", value: String(bodies) },
+          ...(bodyDecor ? [{ label: "Корпуса", value: bodyDecor.name }] : []),
+          ...(!sameDecor && facadeDecor
+            ? [{ label: "Фасады", value: facadeDecor.name }]
+            : []),
+        ]}
+        basePrice={total}
+        getImage={() => sceneApi.current?.snapshot({ labels: false }) ?? null}
       />
       {!sameDecor ? (
         <div className="grid gap-2 rounded-xl bg-[var(--surface)] p-3">
