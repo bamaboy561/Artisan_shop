@@ -31,15 +31,19 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
     searchParams,
   ]);
 
+  const next = getSafeRedirectPath(resolvedSearchParams.next, "/account");
+
+  // Уже вошли (или вход только что прошёл и страница обновилась): клиента
+  // ведём туда, откуда он пришёл, а не всегда в кабинет.
   if (session?.userId) {
     redirect(
       canAccessAdmin(session.roleCode)
         ? getAdminHomePath(session.roleCode)
-        : "/account",
+        : next.startsWith("/admin")
+          ? "/account"
+          : next,
     );
   }
-
-  const next = getSafeRedirectPath(resolvedSearchParams.next, "/account");
   const demoCredentials = getDemoAdminCredentials();
 
   return (

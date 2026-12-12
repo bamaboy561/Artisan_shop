@@ -15,6 +15,11 @@ import {
   Scissors,
 } from "lucide-react";
 
+import { wardrobeOpeningNotes } from "@/features/services/opening-check";
+import {
+  siteQuestions,
+  wardrobeSiteNotes,
+} from "@/features/services/site-measure";
 import { guessDecorColor } from "@/features/bazis/decor-color";
 import {
   decorPattern,
@@ -99,6 +104,8 @@ import { formatSom } from "./estimate";
 import { useEstimate } from "./use-estimate";
 import { HardwarePicker } from "./hardware-picker";
 import { workshopPackHtml } from "./workshop-pack";
+import { RoomFields, SiteNotes, SiteQuestions } from "./room-fields";
+import { ProjectSaveBox } from "./project-save";
 import {
   AssemblyStepCard,
   FittingsPanel,
@@ -377,23 +384,35 @@ export function FurnitureConstructor({
   fittingProducts,
   kind,
   onKindChange,
+  initial,
 }: {
   decors: ConstructorDecor[];
   fittingProducts: ConstructorFittingProduct[];
+  // Проект из «Моих проектов»: размеры, наполнение и плиты.
+  initial?: { spec: CabinetSpec; bodyId: string; facadeId: string } | null;
   // С чего начинаем: шкаф с распашными дверями или купе. Дальше человек
   // меняет это на первом шаге.
   kind: CabinetKind;
   onKindChange?: (kind: CabinetKind) => void;
 }) {
-  const [spec, setSpec] = useState<CabinetSpec>(() => initialSpec(kind));
+  const [spec, setSpec] = useState<CabinetSpec>(() =>
+    initial?.spec ? { ...initial.spec } : initialSpec(kind),
+  );
   // Модуль шкафа, который настраивают на шаге «Внутри»: «М1», «Б2».
   const [moduleCode, setModuleCode] = useState("М1");
   const defaultDecor =
     decors.find((decor) => /бел/i.test(decor.name) && decor.thickness === 16) ??
     decors.find((decor) => decor.thickness === 16) ??
     decors[0];
-  const [bodyId, setBodyId] = useState(defaultDecor?.id ?? "");
-  const [facadeId, setFacadeId] = useState(defaultDecor?.id ?? "");
+  // Плиту из проекта могли убрать из каталога: тогда берём плиту по умолчанию.
+  const knownDecor = (id: string | undefined) =>
+    id && decors.some((decor) => decor.id === id) ? id : undefined;
+  const [bodyId, setBodyId] = useState(
+    knownDecor(initial?.bodyId) ?? defaultDecor?.id ?? "",
+  );
+  const [facadeId, setFacadeId] = useState(
+    knownDecor(initial?.facadeId) ?? defaultDecor?.id ?? "",
+  );
   const [doorsOpen, setDoorsOpen] = useState(false);
   // Насколько открыты двери сейчас: плавно идёт к doorsOpen.
   const [doorOpen, setDoorOpen] = useState(0);
@@ -915,6 +934,11 @@ export function FurnitureConstructor({
     onKindChange?.(next);
   };
   const blocked = result.problems.length > 0;
+  // Замер: потолок и плинтус. Всё шкафу целиком, с угловой частью.
+  const siteNotes = [
+    ...wardrobeSiteNotes(spec),
+    ...wardrobeOpeningNotes(spec, result, thickness),
+  ];
 
   const sizeStep = (
     <>
@@ -1055,6 +1079,8 @@ export function FurnitureConstructor({
           onChange={(plinth) => set({ plinth })}
         />
       ) : null}
+      <RoomFields room={spec.room} onChange={(room) => set({ room })} />
+      <SiteNotes notes={siteNotes} />
     </>
   );
 
@@ -1537,6 +1563,9 @@ export function FurnitureConstructor({
                 )
               : spec.doors > 0)
           }
+          connector={(spec.joint ?? "minifix") === "minifix"}
+          folding={spec.doorStyle === "folding" && !isKupe}
+          kupe={isKupe}
         />
       </div>
     </>
@@ -1619,9 +1648,19 @@ export function FurnitureConstructor({
     </>
   );
 
+  // Строка проекта в кабинете: что за шкаф, размер и декор.
+  const projectSummary = [
+    `${spec.width}×${spec.height}×${spec.depth} мм`,
+    bodyDecor?.name,
+    total !== null ? `≈ ${formatSom(total)}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   const summaryStep = (
     <>
       <StepHead title="Итог" hint={cabinetGroupLabel(spec)} />
+      <SiteNotes notes={siteNotes} />
       {estimate ? (
         <EstimateRows estimate={estimate} fittings={fittingsCost} />
       ) : null}
@@ -1633,6 +1672,16 @@ export function FurnitureConstructor({
         ХДФ задних стенок и днищ ящиков уходит в ту же заявку. Детали, уже
         введённые в калькуляторе, сохранятся.
       </p>
+      <ProjectSaveBox
+        payload={{
+          product: "wardrobe",
+          spec,
+          bodyId,
+          facadeId: facadeDecor?.id ?? bodyId,
+        }}
+        summary={projectSummary}
+        fallbackName={cabinetGroupLabel(spec)}
+      />
       <div>
         {fittings.length > 0 ? (
           <More title="Фурнитура в корзину">
@@ -1640,6 +1689,7 @@ export function FurnitureConstructor({
           </More>
         ) : null}
         <More title={`Детали, ${partsText}`}>{partsTable}</More>
+        <SiteQuestions questions={siteQuestions("wardrobe", spec.room)} />
         <div className="border-t border-[color:var(--line)] pt-3">
           <button
             type="button"

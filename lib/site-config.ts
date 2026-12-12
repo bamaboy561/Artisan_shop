@@ -32,6 +32,11 @@ export const accountNavigation: NavItem[] = [
     description: "Расчет, консультации и распил.",
   },
   {
+    href: "/account/projects",
+    label: "Проекты",
+    description: "Шкафы и кухни из конструктора.",
+  },
+  {
     href: "/account/favorites",
     label: "Избранное",
     description: "Сохраненные товары и подборки.",

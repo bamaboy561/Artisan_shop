@@ -1,5 +1,10 @@
 "use client";
 
+import { kitchenOpeningNotes } from "@/features/services/opening-check";
+import {
+  kitchenSiteNotes,
+  siteQuestions,
+} from "@/features/services/site-measure";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
@@ -52,8 +57,10 @@ import {
   primaryButton,
   secondaryButton,
 } from "./constructor-shell";
+import { ProjectSaveBox } from "./project-save";
 import styles from "./constructor.module.css";
 import { workshopPackHtml } from "./workshop-pack";
+import { RoomFields, SiteNotes, SiteQuestions } from "./room-fields";
 import { DecorStep } from "./decor-grid";
 import { formatSom } from "./estimate";
 import { HardwarePicker } from "./hardware-picker";
@@ -308,20 +315,34 @@ function ModuleRow<T extends string>({
 export function KitchenConstructor({
   decors,
   fittingProducts,
+  initial,
 }: {
   decors: ConstructorDecor[];
   fittingProducts: ConstructorFittingProduct[];
+  // Проект из «Моих проектов»: стены, блоки и плиты.
+  initial?: { spec: KitchenSpec; bodyId: string; facadeId: string } | null;
 }) {
-  const [spec, setSpec] = useState<KitchenSpec>(() => ({
-    ...KITCHEN_DEFAULTS,
-    walls: kitchenPreset("line"),
-  }));
+  const [spec, setSpec] = useState<KitchenSpec>(() =>
+    initial?.spec
+      ? { ...KITCHEN_DEFAULTS, ...initial.spec }
+      : {
+          ...KITCHEN_DEFAULTS,
+          walls: kitchenPreset("line"),
+        },
+  );
   const defaultDecor =
     decors.find((decor) => /бел/i.test(decor.name) && decor.thickness === 16) ??
     decors.find((decor) => decor.thickness === 16) ??
     decors[0];
-  const [bodyId, setBodyId] = useState(defaultDecor?.id ?? "");
-  const [facadeId, setFacadeId] = useState(defaultDecor?.id ?? "");
+  // Плиту из проекта могли убрать из каталога: тогда берём плиту по умолчанию.
+  const knownDecor = (id: string | undefined) =>
+    id && decors.some((decor) => decor.id === id) ? id : undefined;
+  const [bodyId, setBodyId] = useState(
+    knownDecor(initial?.bodyId) ?? defaultDecor?.id ?? "",
+  );
+  const [facadeId, setFacadeId] = useState(
+    knownDecor(initial?.facadeId) ?? defaultDecor?.id ?? "",
+  );
   const [doorsOpen, setDoorsOpen] = useState(false);
   const doorOpen = useDoorOpen(doorsOpen);
   const [selected, setSelected] = useState<string | null>(null);
@@ -651,6 +672,25 @@ export function KitchenConstructor({
   );
   const total = estimate ? estimate.total + fittingsCost : null;
   const blocked = result.problems.length > 0;
+  // Замер: потолок, вытяжка, техника и то, что есть на стенах.
+  const wallLengths = walls.map((wall) => wall.length);
+  const siteNotes = [
+    ...kitchenSiteNotes(spec, result, wallLengths),
+    ...kitchenOpeningNotes(spec, result, wallLengths, thickness),
+  ];
+  const baseTypes = new Set(
+    result.modules
+      .filter((item) => item.row === "base")
+      .map((item) => item.type),
+  );
+  const questions = siteQuestions("kitchen", spec.room, {
+    corners: walls.length - 1,
+    hasSink: baseTypes.has("sink"),
+    hasHob: baseTypes.has("hob"),
+    hasDishwasher: baseTypes.has("dishwasher"),
+    hasOven: baseTypes.has("oven") || baseTypes.has("tallOven"),
+    hasFridge: baseTypes.has("fridge"),
+  });
 
   // Шаги для человека: один на экране, цена всегда внизу.
   const wizard = KITCHEN_STEPS.filter((id) => id !== "decor" || decors.length);
@@ -751,11 +791,15 @@ export function KitchenConstructor({
           Рабочая поверхность на высоте {sizeFormatter.format(result.worktop)}{" "}
           мм от пола. Пеналы — от ножек до верха навесных.
         </p>
-        <p className="text-[12px] leading-5 text-[var(--muted)]">
-          Рабочая поверхность на высоте {sizeFormatter.format(result.worktop)}{" "}
-          мм от пола. Пеналы — от ножек до верха навесных.
-        </p>
       </More>
+      <RoomFields
+        room={spec.room}
+        onChange={(room) => set({ room })}
+        walls={walls.map((_, w) =>
+          walls.length > 1 ? WALL_NAMES[w] : "Стена",
+        )}
+      />
+      <SiteNotes notes={siteNotes} />
     </>
   );
 
@@ -1007,6 +1051,27 @@ export function KitchenConstructor({
         Точную сумму покажет калькулятор распила: там карта раскроя и заявка.
         Столешница, ХДФ и техника считаются отдельно.
       </p>
+      <SiteNotes notes={siteNotes} />
+      <SiteQuestions questions={questions} />
+      <ProjectSaveBox
+        payload={{
+          product: "kitchen",
+          spec,
+          bodyId,
+          facadeId: facadeDecor?.id ?? bodyId,
+        }}
+        summary={[
+          `${KITCHEN_LAYOUTS[spec.layout]}, ${walls
+            .map((wall) => sizeFormatter.format(wall.length))
+            .join(" + ")} мм`,
+          plural(bodies, ["блок", "блока", "блоков"]),
+          bodyDecor?.name,
+          total !== null ? `≈ ${formatSom(total)}` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        fallbackName={`${KITCHEN_LAYOUTS[spec.layout]} кухня`}
+      />
       {!sameDecor ? (
         <div className="grid gap-2 rounded-xl bg-[var(--surface)] p-3">
           <p className="text-[13px] leading-5">
