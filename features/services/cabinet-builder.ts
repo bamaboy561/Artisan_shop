@@ -23,14 +23,20 @@ import {
 import type { ImportedDetail } from "./cut-list-import";
 import { createHardware, type HardwareItem } from "./drilling-hardware";
 import {
+  SHELF_SUPPORTS,
+  WINGLINE_L,
   drawerSlide,
   drawerSystem,
   drawerSystemProblem,
   hingeSystem,
   hingeSystemProblem,
+  wingLineHinges,
   type CabinetHardware,
+  type DrawerSystem,
   type DrawerSystemId,
+  type HingeSystem,
 } from "./hardware-systems";
+import { connectorModel } from "./connector-models";
 import { LED_GROOVE, type PartMilling } from "./part-milling";
 import {
   FALLBACK_SHEET,
@@ -704,6 +710,9 @@ const DRAWER_FRONT = 180; // фасад ящика под дверями, мм
 const DRAWER_LIFT = 10; // короб над нижним краем проёма, мм
 const DRAWER_TOP_GAP = 30; // над коробом до следующего ящика, мм
 const DRAWER_CONFIRMAT_OFFSET = 30; // конфирмат короба от верха и низа
+// Конфирматы дна короба под скрытые направляющие: от торцов боковины, мм
+// (дальше стенок короба и их конфирматов).
+const DRAWER_BOTTOM_SCREW = 80;
 
 export type CabinetDrawers = {
   count: number;
@@ -922,6 +931,80 @@ export function hingeCount(doorHeight: number) {
 
 const round = (value: number) => Math.round(value * 10) / 10;
 
+// Направляющая ящика на боковине корпуса: место по высоте от низа
+// боковины, кернения от переднего торца.
+export function slideItem(height: number, slide: number): HardwareItem {
+  return {
+    ...createHardware("slide", "top"),
+    count: 1,
+    offset: height,
+    spacing: slide,
+  };
+}
+
+// Присадка двери-купе Hettich TopLine L (каталог Sliding & Folding
+// 2025, с. 17, чертёж двери): Ø5 × 12 под ходовой ролик сверху и
+// направляющий элемент снизу — ряды в 10 и 42 мм от верхнего и нижнего
+// края, по два отверстия в 68 и 132 мм от каждого бокового края.
+export const TOPLINE_DOOR_ROWS = [10, 42];
+export const TOPLINE_DOOR_COLUMNS = [68, 132];
+export function topLineDoorHoles(doorWidth: number): HardwareItem[] {
+  const places = [
+    ...TOPLINE_DOOR_COLUMNS,
+    ...TOPLINE_DOOR_COLUMNS.map((at) => round(doorWidth - at)).reverse(),
+  ];
+  if (doorWidth < 2 * TOPLINE_DOOR_COLUMNS[1] + 10) return [];
+  return TOPLINE_DOOR_ROWS.map((row) => ({
+    ...createHardware("hole", "left"),
+    count: places.length,
+    places,
+    indent: row,
+    mirror: true,
+    holes: [{ diameter: 5, depth: 12 }],
+  }));
+}
+
+// Стяжка не для этой толщины плиты.
+export function jointConnectorProblem(
+  joint: CabinetJoint,
+  hardware: CabinetHardware | undefined,
+  t: number,
+) {
+  if (joint !== "minifix" || !hardware?.connector) return null;
+  const model = connectorModel(hardware.connector);
+  if (!model) return null;
+  const [min, max] = model.thickness;
+  return t < min || t > max
+    ? `${model.name}: плита ${min}–${max} мм, а у вас ${t} мм — выберите другую стяжку или конфирматы.`
+    : null;
+}
+
+// Отверстие под полкодержатель выбранной системы: Ø5 × 12, у скрытого
+// Italiana Ferramenta KINTAI — Ø5 × 9 (справочник Italiana Ferramenta).
+export function shelfPinHole(hardware?: CabinetHardware) {
+  const support = SHELF_SUPPORTS[hardware?.shelves ?? "pin"];
+  return { diameter: 5, depth: support?.pinDepth ?? 12 };
+}
+
+// Петля на фасаде по системе: чашка своей глубины и, если у системы есть
+// модель, отверстия под крепёж петли по её схеме (Hettich 52 × 5,5,
+// Samet и Nuomi 48 × 6).
+export function hingeItem(
+  system: HingeSystem,
+  side: "top" | "bottom",
+  places: Partial<HardwareItem>,
+): HardwareItem {
+  return {
+    ...createHardware("hinge", side),
+    ...places,
+    holes: [
+      { diameter: 35, depth: system.cupDepth },
+      ...(system.model && system.pilot ? [{ ...system.pilot }] : []),
+    ],
+    ...(system.model ? { model: system.model } : {}),
+  };
+}
+
 // Фасады: двери, фасады ящиков и заглушки — из плиты фасадов.
 export const isFacadePart = (part: Pick<CabinetPart, "title">) =>
   /: (дверь|фасад ящика|заглушка)/.test(part.title);
@@ -986,7 +1069,11 @@ export function bodyJoints(
   t: number,
   D: number,
   plinth: number,
+  connector?: string,
 ) {
+  // Модель стяжки: корпус и канал в крыше и дне, ответное отверстие в
+  // боковине. По умолчанию — эксцентрик Ø15 с каналом Ø8 × 34.
+  const model = connectorModel(connector) ?? connectorModel("cam15-34")!;
   // Шканты: два на стык (между эксцентриками), в неглубоком корпусе —
   // один посередине.
   const dowelPlaces =
@@ -1008,7 +1095,7 @@ export function bodyJoints(
               ...createHardware("faceRow", side),
               indent,
               offset: MINIFIX_OFFSET,
-              holes: [{ diameter: 5, depth: 12 }],
+              holes: [{ ...model.partner }],
             }
           : {
               ...createHardware("faceRow", side),
@@ -1052,6 +1139,9 @@ export function bodyJoints(
           ...createHardware("minifix", "left"),
           mirror: true,
           offset: MINIFIX_OFFSET,
+          indent: model.indent,
+          holes: model.holes.map((hole) => ({ ...hole })),
+          ...(model.id !== "cam15-34" ? { model: model.id } : {}),
         }
       : {
           ...createHardware("confirmatEdge", "left"),
@@ -1071,6 +1161,14 @@ export function bodyJoints(
 
 // Короба ящиков: боковины по длине короба (по системе направляющих) и две
 // стенки между ними на конфирматах (сквозные Ø7 в боковинах, в торец стенок).
+//
+// Под скрытые направляющие (system.box) дно — из плиты корпуса, между
+// боковинами и стенками, поднято на bottomRecess над низом короба (там
+// идёт направляющая) и стоит на конфирматах через боковины. В заднем
+// торце боковины — отверстие под крючок направляющей. Боковины в паре
+// зеркальные, а деталь одна: крючок сверлим в обоих торцах по диагонали
+// (у левой боковины сзади окажется один, у правой — другой; второй
+// уходит под фасад).
 function drawerBoxParts(
   name: string,
   length: number,
@@ -1080,6 +1178,7 @@ function drawerBoxParts(
   count: number,
   suffix = "",
   kind = "ящик",
+  system?: DrawerSystem,
 ): CabinetPart[] {
   const boxScrews = (side: "left" | "right") => ({
     ...createHardware("faceRow", side),
@@ -1087,6 +1186,27 @@ function drawerBoxParts(
     offset: DRAWER_CONFIRMAT_OFFSET,
     indent: round(t / 2),
     holes: [{ diameter: 7, depth: 0 }],
+  });
+  const box = system?.box;
+  const bottomLength = round(boxWidth - 2 * t);
+  const bottomWidth = round(length - 2 * t);
+  const undermount =
+    box &&
+    bottomLength > 50 &&
+    bottomWidth > 50 &&
+    boxHeight > box.bottomRecess + t + 20
+      ? box
+      : null;
+  const hook = (side: "left" | "right", z: number): HardwareItem => ({
+    ...createHardware("hole", side),
+    edge: true,
+    count: 1,
+    offset: undermount!.hook.fromBottom,
+    indent: 0,
+    z,
+    holes: [
+      { diameter: undermount!.hook.diameter, depth: undermount!.hook.depth },
+    ],
   });
   return [
     {
@@ -1096,8 +1216,44 @@ function drawerBoxParts(
       quantity: 2 * count,
       edgedSides: ["top"],
       fixedGrain: true,
-      hardware: [boxScrews("left"), boxScrews("right")],
+      hardware: [
+        boxScrews("left"),
+        boxScrews("right"),
+        ...(undermount
+          ? [
+              {
+                ...createHardware("faceRow", "bottom"),
+                count: 2,
+                offset: DRAWER_BOTTOM_SCREW,
+                indent: round(undermount.bottomRecess + t / 2),
+                holes: [{ diameter: 7, depth: 0 }],
+              },
+              hook("left", undermount.hook.fromOuter),
+              hook("right", round(t - undermount.hook.fromOuter)),
+            ]
+          : []),
+      ],
     },
+    ...(undermount
+      ? [
+          {
+            title: `${name}: ${kind} дно${suffix}`,
+            length: bottomLength,
+            width: bottomWidth,
+            quantity: count,
+            edgedSides: [] as CabinetPart["edgedSides"],
+            fixedGrain: false,
+            hardware: [
+              {
+                ...createHardware("confirmatEdge", "left"),
+                count: 2,
+                offset: round(DRAWER_BOTTOM_SCREW - t),
+                mirror: true,
+              },
+            ],
+          },
+        ]
+      : []),
     {
       title: `${name}: ${kind} стенка${suffix}`,
       length: round(boxWidth - 2 * t),
@@ -1148,7 +1304,15 @@ export function buildCabinet(
       `Паз ${LED_GROOVE.width}×${LED_GROOVE.depth} под подсветку не сделать в плите ${t} мм: нужна толщина от ${LED_GROOVE.depth + 4} мм.`,
     );
   }
-  const { sideHardware, roofHardware } = bodyJoints(joint, t, D, plinth);
+  const { sideHardware, roofHardware } = bodyJoints(
+    joint,
+    t,
+    D,
+    plinth,
+    spec.hardware?.connector,
+  );
+  const connectorProblem = jointConnectorProblem(joint, spec.hardware, t);
+  if (connectorProblem) problems.push(connectorProblem);
 
   // Ящики: накладные фасады снизу вверх от цоколя с зазором DOOR_GAP.
   // У тумбы без дверей фасады делят всю высоту, иначе — по DRAWER_FRONT,
@@ -1216,6 +1380,7 @@ export function buildCabinet(
     ...createHardware("shelfPins", "top"),
     count: 1,
     offset: round(shelf - PIN_BELOW_SHELF),
+    holes: [shelfPinHole(spec.hardware)],
   }));
 
   // Двери накладные: от верха ящиков (или цоколя) до верха корпуса с
@@ -1242,7 +1407,12 @@ export function buildCabinet(
     doors === 1 && (blind ? blind.side === "left" : spec.hinge === "right");
   // Подъёмная или выдвижная дверь — без петель.
   const lift = Boolean(spec.lift || spec.pullOut) && doors === 1;
-  const hinges = hingeCount(doorHeight);
+  // Складные двери Hettich WingLine L: петель по высоте створки по их
+  // таблице (до 1000 — 2, до 1700 — 3, до 2200 — 4, до 2400 — 5).
+  const foldingDoor = spec.doorStyle === "folding" && doors > 0 && !lift;
+  const hinges = foldingDoor
+    ? wingLineHinges(doorHeight)
+    : hingeCount(doorHeight);
   const hingeZones = [
     ...(fixedShelfAt !== null ? [fixedShelfAt] : []),
     ...shelvesAt,
@@ -1413,6 +1583,11 @@ export function buildCabinet(
       `Створка складной двери ${leafWidth} мм: механизм держит створки от ${FOLD_LEAF_MIN} до ${FOLD_LEAF_MAX} мм — ${leafWidth < FOLD_LEAF_MIN ? "сделайте одну дверь на модуль или модуль шире" : "сделайте две двери или модуль уже"}.`,
     );
   }
+  if (folding && (t < WINGLINE_L.door[0] || t > WINGLINE_L.door[1])) {
+    problems.push(
+      `Складные двери WingLine L — из плиты ${WINGLINE_L.door[0]}–${WINGLINE_L.door[1]} мм, а плита ${t} мм.`,
+    );
+  }
   if (folding && doorHeight > FOLD_MAX_HEIGHT) {
     problems.push(
       `Складная дверь высотой ${doorHeight} мм: механизм — до ${FOLD_MAX_HEIGHT} мм.`,
@@ -1434,15 +1609,7 @@ export function buildCabinet(
         "left",
       ] as CabinetPart["edgedSides"],
       fixedGrain: true,
-      hardware: hingeSide
-        ? [
-            {
-              ...createHardware("hinge", hingeSide),
-              ...hingePlaces,
-              holes: [{ diameter: 35, depth: hingeKind.cupDepth }],
-            },
-          ]
-        : [],
+      hardware: hingeSide ? [hingeItem(hingeKind, hingeSide, hingePlaces)] : [],
     });
     if (doors === 1) {
       const side = hingeRight ? "top" : "bottom";
@@ -1467,15 +1634,7 @@ export function buildCabinet(
         "left",
       ] as CabinetPart["edgedSides"],
       fixedGrain: true,
-      hardware: lift
-        ? []
-        : [
-            {
-              ...createHardware("hinge", hingeSide),
-              ...hingePlaces,
-              holes: [{ diameter: 35, depth: hingeKind.cupDepth }],
-            },
-          ],
+      hardware: lift ? [] : [hingeItem(hingeKind, hingeSide, hingePlaces)],
     });
     if (doors === 1) {
       parts.push(door("", hingeRight ? "top" : "bottom"));
@@ -1531,10 +1690,35 @@ export function buildCabinet(
       boxesAt,
       bottom: { length: boxLength, width: boxWidth },
       shelfAt: fixedShelfAt,
+      // Под скрытые направляющие дно из плиты корпуса — ХДФ нет.
+      ...(system.box ? { bottoms: [] } : {}),
     };
+    // Направляющие на боковинах корпуса: кернения по системе 32 от 37 мм
+    // в пределах длины направляющей, на высоте линии её саморезов —
+    // шариковая по центру короба, скрытая у его низа.
+    if (slide > 0 && boxHeight >= 60) {
+      const runners = boxesAt.map((at) =>
+        slideItem(round(at + (system.screwLine ?? boxHeight / 2)), slide),
+      );
+      for (const part of parts) {
+        if (/: боковина (левая|правая)$/.test(part.title)) {
+          part.hardware = [...(part.hardware ?? []), ...runners];
+        }
+      }
+    }
     if (slide > 0 && boxHeight >= 60) {
       parts.push(
-        ...drawerBoxParts(name, boxLength, boxHeight, boxWidth, t, drawerCount),
+        ...drawerBoxParts(
+          name,
+          boxLength,
+          boxHeight,
+          boxWidth,
+          t,
+          drawerCount,
+          "",
+          "ящик",
+          system,
+        ),
       );
     }
     parts.push({
@@ -1621,7 +1805,10 @@ function buildKupe(spec: CabinetSpec, t: number): CabinetResult {
     t,
     D,
     plinth,
+    spec.hardware?.connector,
   );
+  const connectorProblem = jointConnectorProblem(joint, spec.hardware, t);
+  if (connectorProblem) problems.push(connectorProblem);
   if ((spec.led ?? "none") !== "none") {
     problems.push(
       "Подсветку в шкафу-купе пока не считаем: добавьте профиль отдельно.",
@@ -1905,7 +2092,9 @@ function buildKupe(spec: CabinetSpec, t: number): CabinetResult {
       ...createHardware("shelfPins", "top"),
       count: 1,
       offset: round(height - PIN_BELOW_SHELF - base),
-      ...(through ? { holes: [{ diameter: 5, depth: 0 }] } : {}),
+      holes: [
+        through ? { diameter: 5, depth: 0 } : shelfPinHole(spec.hardware),
+      ],
     }));
 
   const parts: CabinetPart[] = [];
@@ -2152,11 +2341,13 @@ function buildKupe(spec: CabinetSpec, t: number): CabinetResult {
       inset: KUPE_FRONT_SETBACK,
       spacer: first.spacerLeft,
       trays: trayCount,
-      bottoms: withBoxes.map((section) => ({
-        length: boxLength,
-        width: section.drawer!.boxWidth,
-        count: section.drawers + section.trays,
-      })),
+      bottoms: system.box
+        ? []
+        : withBoxes.map((section) => ({
+            length: boxLength,
+            width: section.drawer!.boxWidth,
+            count: section.drawers + section.trays,
+          })),
     };
     for (const section of withBoxes) {
       const suffix = sectionSuffix(section.index);
@@ -2172,6 +2363,8 @@ function buildKupe(spec: CabinetSpec, t: number): CabinetResult {
               t,
               section.drawers,
               suffix,
+              "ящик",
+              system,
             ),
           );
         }
@@ -2197,6 +2390,7 @@ function buildKupe(spec: CabinetSpec, t: number): CabinetResult {
             section.trays,
             suffix,
             "выдвижная полка",
+            system,
           ),
         );
       }
@@ -2228,6 +2422,7 @@ function buildKupe(spec: CabinetSpec, t: number): CabinetResult {
     quantity: n,
     edgedSides: ["top", "right", "bottom", "left"],
     fixedGrain: true,
+    hardware: topLineDoorHoles(doorWidth),
   });
   const sheet = sheetProblem(parts, spec.sheets);
   if (sheet) problems.push(sheet);
