@@ -11,6 +11,7 @@ import {
 } from "../services/cabinet-builder";
 import { hardwareHoles } from "../services/drilling-hardware";
 import {
+  CONNECTOR_SYSTEMS,
   LIFT_SYSTEMS,
   SHELF_SUPPORTS,
   drawerSystem,
@@ -386,6 +387,26 @@ function hardwareInfo(
   hardware: CabinetHardware | undefined,
 ): Partial<FittingLine> {
   switch (key) {
+    case "minifix": {
+      const connector = hardware?.connector;
+      if (!connector || connector === "cam15-34") return {};
+      const system = CONNECTOR_SYSTEMS[connector];
+      return system
+        ? { label: system.label, note: "стяжка корпуса", search: system.search }
+        : {};
+    }
+    case "minifixStem": {
+      const connector = hardware?.connector;
+      if (!connector || connector === "cam15-34") return {};
+      const system = CONNECTOR_SYSTEMS[connector];
+      return system
+        ? {
+            label: `Ответная часть ${system.label}`,
+            note: "в боковину",
+            search: system.search,
+          }
+        : {};
+    }
     case "slide": {
       const system = drawerSystem(hardware?.drawers);
       if (system.id === "ball") return {};
@@ -485,12 +506,13 @@ export function cabinetFittings(
 
   for (const part of result.parts) {
     for (const item of part.hardware ?? []) {
-      const holes = hardwareHoles(
-        [item],
-        part.length,
-        part.width,
-        thickness,
-      ).length;
+      const all = hardwareHoles([item], part.length, part.width, thickness);
+      // У петли с моделью к чашке добавлены отверстия под крепёж: петель
+      // столько, сколько чашек.
+      const holes =
+        item.kind === "hinge"
+          ? all.filter((hole) => hole.diameter === 35).length
+          : all.length;
       const total = holes * part.quantity;
       switch (item.kind) {
         case "minifix":
@@ -624,7 +646,7 @@ export function cabinetFittings(
       : {}),
     ...(leaves > 0
       ? {
-          foldingSet: `створки ${result.leafWidth} × ${result.doorHeight} мм, направляющая ${Math.round(result.doorWidth)} мм; WingLine L или аналог`,
+          foldingSet: `створки ${result.leafWidth} × ${result.doorHeight} мм, направляющая ${Math.round(result.doorWidth)} мм; Hettich WingLine L: створка 250–600 мм, до 2400 мм, плита 16–25 мм; каретка и петли между створками — по кондуктору`,
         }
       : {}),
     ...(kupe
@@ -800,11 +822,16 @@ export function cabinetAssembly(
   // Конфирматы цоколя: по одному с каждой стороны, остальные — корпус.
   const plinthScrews = hasPlinth ? 2 : 0;
   // Конфирматы коробов ящиков: по 2 на каждый из 4 углов.
+  // Конфирматы коробов: по 4 на стенку, у дна под скрытые направляющие —
+  // тоже 4 (по 2 с каждой боковины).
   const drawerScrews = result.parts
     .filter((part) =>
-      ["ящик стенка", "выдвижная полка стенка"].includes(
-        baseKind(partKind(part.title)),
-      ),
+      [
+        "ящик стенка",
+        "выдвижная полка стенка",
+        "ящик дно",
+        "выдвижная полка дно",
+      ].includes(baseKind(partKind(part.title))),
     )
     .reduce((sum, part) => sum + part.quantity * 4, 0);
   const drawerNails = drawerScrews > 0 ? bottomNails(result) : 0;
@@ -953,7 +980,7 @@ export function cabinetAssembly(
     const grooved = shelfParts.some((part) => part.milling?.grooves?.length);
     steps.push({
       title: "Поставьте полки",
-      text: `Поставьте корпус. Вставьте полкодержатели в отверстия Ø5 — по 4 на полку — и уложите ${total} ${total === 1 ? "полку" : total < 5 ? "полки" : "полок"}${grooved ? " пазом вниз" : ""}.${fixedShelf ? (kupe ? " Полка над ящиками закрывает их сверху." : " Нижняя полка отделяет ящики от отделения за дверями.") : ""}${has("полка антресоли") ? " Полки антресоли отделяют верх секций." : ""}`,
+      text: `Поставьте корпус. ${SHELF_SUPPORTS[spec.hardware?.shelves ?? "pin"]?.shelfNote ? `${SHELF_SUPPORTS[spec.hardware?.shelves ?? "pin"].shelfNote} ` : ""}Вставьте полкодержатели в отверстия Ø5 — по 4 на полку — и уложите ${total} ${total === 1 ? "полку" : total < 5 ? "полки" : "полок"}${grooved ? " пазом вниз" : ""}.${fixedShelf ? (kupe ? " Полка над ящиками закрывает их сверху." : " Нижняя полка отделяет ящики от отделения за дверями.") : ""}${has("полка антресоли") ? " Полки антресоли отделяют верх секций." : ""}`,
       shown: [...withBack, ...shelfKinds],
       added: shelfKinds,
       fittings: item("shelfPin", count("shelfPin")),
@@ -1040,7 +1067,11 @@ export function cabinetAssembly(
   const boxKinds = [
     ...boxSideKinds,
     ...kindsWhere(
-      (kind) => kind === "ящик стенка" || kind === "выдвижная полка стенка",
+      (kind) =>
+        kind === "ящик стенка" ||
+        kind === "выдвижная полка стенка" ||
+        kind === "ящик дно" ||
+        kind === "выдвижная полка дно",
     ),
     ...boxSideKinds.map((kind) =>
       kind.replace(/(ящик|выдвижная полка) боковина/, (_, what: string) =>
@@ -1063,7 +1094,11 @@ export function cabinetAssembly(
     const undermount = system.kind === "undermount";
     steps.push({
       title: "Соберите короба ящиков",
-      text: `Соберите ${boxes} ${boxes === 1 ? "короб" : boxes < 5 ? "короба" : "коробов"}: стенки между боковинами на конфирматах через отверстия Ø7. Проверьте диагонали и прибейте снизу дно ХДФ ${bottoms}.${undermount ? ` Направляющие ${system.label} идут под коробом: вырез в задней стенке и место под фиксаторы — по шаблону производителя.` : ""}${trays > 0 ? ` Низкие короба по ${KUPE_TRAY_BOX} мм — выдвижные полки без фасада.` : ""}`,
+      text: `Соберите ${boxes} ${boxes === 1 ? "короб" : boxes < 5 ? "короба" : "коробов"}: стенки между боковинами на конфирматах через отверстия Ø7. ${
+        undermount && system.box
+          ? `Под ${system.label} дно из плиты корпуса: вставьте его между боковинами и стенками на ${system.box.bottomRecess} мм выше низа короба (там пройдёт направляющая) и закрутите конфирматы через нижние отверстия Ø7 боковин. В заднем торце каждой боковины — отверстие Ø${system.box.hook.diameter} под крючок направляющей (второе такое же — в переднем торце, оно уйдёт под фасад). Фиксаторы прикрутите снизу дна у передних углов.${system.verify ? ` ${system.verify}` : ""}`
+          : `Проверьте диагонали и прибейте снизу дно ХДФ ${bottoms}.`
+      }${trays > 0 ? ` Низкие короба по ${KUPE_TRAY_BOX} мм — выдвижные полки без фасада.` : ""}`,
       shown: boxKinds,
       added: boxKinds,
       fittings: [
@@ -1099,14 +1134,14 @@ export function cabinetAssembly(
     steps.push({
       title: "Поставьте ящики на направляющие",
       text: undermount
-        ? `Прикрутите направляющие ${drawers.slide} мм к ${kupe ? "стенкам секции (или проставкам)" : "боковинам корпуса"} по разметке, низ направляющей на уровне низа короба: ${[
+        ? `Прикрутите направляющие ${drawers.slide} мм к ${kupe ? "стенкам секции (или проставкам) по разметке" : "боковинам корпуса по кернениям (первое в 37 мм от переднего края)"}, низ направляющей на уровне низа короба: ${[
             ...new Set(boxBottoms.map((at) => Math.round(at))),
           ]
             .sort((a, b) => a - b)
             .join(
               ", ",
             )} мм от пола (снизу вверх). Прикрутите фиксаторы снизу короба спереди, положите короб на выдвинутые направляющие и задвиньте до щелчка.`
-        : `Разделите направляющие ${drawers.slide} мм на половины. Узкие прикрутите к боковинам коробов по центру высоты, широкие — к ${kupe ? "стенкам секции (или проставкам)" : "боковинам корпуса"} по разметке, центр направляющей от пола: ${[
+        : `Разделите направляющие ${drawers.slide} мм на половины. Узкие прикрутите к боковинам коробов по центру высоты, широкие — к ${kupe ? "стенкам секции (или проставкам) по разметке" : "боковинам корпуса по кернениям (первое в 37 мм от переднего края)"}, центр направляющей от пола: ${[
             ...new Set(centers.map((at) => Math.round(at))),
           ]
             .sort((a, b) => a - b)

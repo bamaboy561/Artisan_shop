@@ -51,6 +51,10 @@ export type HardwareItem = {
   points?: PartHole[];
   // Сверлить с обратной пласти (B). Вид на чертеже всё равно на A.
   back?: boolean;
+  // Только для отверстия в торец: высота от лицевой пласти, мм; нет —
+  // посередине толщины (крючок скрытой направляющей — 7 мм от наружной
+  // пласти боковины ящика).
+  z?: number;
   // Только у планки петли: id петли на двери, за которой планка идёт —
   // меняют петли, калькулятор двигает и планки.
   linkedFrom?: string;
@@ -427,6 +431,9 @@ function holesForSide(
       position,
       diameter: spec.diameter,
       depth: spec.depth,
+      ...(item.z !== undefined && item.z > 0 && item.z < thickness
+        ? { z: item.z }
+        : {}),
     });
   };
 
@@ -518,9 +525,7 @@ export function outsideHoles(
     .flatMap((side) => holesForSide(item, side, length, width, safeThickness))
     .filter(
       (hole) =>
-        hole.diameter > 0 &&
-        hole.depth > 0 &&
-        !isInside(hole, length, width),
+        hole.diameter > 0 && hole.depth > 0 && !isInside(hole, length, width),
     );
 }
 
@@ -649,6 +654,9 @@ export function sanitizeHardware(value: unknown): HardwareItem[] | undefined {
         holes,
         ...(kind === "bazis" ? { points: sanitizePoints(item.points) } : {}),
         ...(item.back === true && kind !== "bazis" ? { back: true } : {}),
+        ...(typeof item.z === "number" && Number.isFinite(item.z) && item.z > 0
+          ? { z: item.z }
+          : {}),
         ...(kind === "hinge" &&
         (item.partner === "made" ||
           item.partner === "self" ||

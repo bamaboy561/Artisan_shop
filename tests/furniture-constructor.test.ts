@@ -355,12 +355,29 @@ test("kupe: antresol, two rods, drawers between spacers", () => {
   assert.deepEqual(result.kupe?.partitions, [892]);
   assert.equal(part("перегородка 1")?.length, 2400 - 70 - 32);
   // Двери: (1800 + 25) / 2; по чертежу Hettich верх на 2,5 мм выше
-  // крыши, низ в 35 мм от пола: 2400 + 2,5 − 35. Без присадки.
+  // крыши, низ в 35 мм от пола: 2400 + 2,5 − 35. Присадка TopLine L:
+  // Ø5 × 12 рядами в 10 и 42 мм от верха и низа, в 68 и 132 мм от боков.
   assert.equal(part("дверь купе")?.quantity, 2);
   assert.equal(part("дверь купе")?.width, 912.5);
   assert.equal(part("дверь купе")?.length, 2367.5);
   assert.equal(result.kupe?.doors.bottom, 35);
-  assert.equal(part("дверь купе")?.hardware, undefined);
+  const doorHoles = hardwareHoles(
+    part("дверь купе")?.hardware,
+    2367.5,
+    912.5,
+    16,
+  );
+  assert.equal(doorHoles.length, 16);
+  assert.ok(
+    doorHoles.every(
+      (hole) =>
+        hole.kind === "face" &&
+        hole.diameter === 5 &&
+        hole.depth === 12 &&
+        [10, 42, 2357.5, 2325.5].includes(hole.x) &&
+        [68, 132, 780.5, 844.5].includes(hole.y),
+    ),
+  );
   // Секция 1: 2 ящика, полка над ними, 3 полки, антресоль.
   assert.equal(part("полка над ящиками, секция 1")?.quantity, 1);
   assert.equal(part("полка, секция 1")?.quantity, 3);
