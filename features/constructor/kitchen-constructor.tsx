@@ -57,7 +57,7 @@ import {
   primaryButton,
   secondaryButton,
 } from "./constructor-shell";
-import { ProjectSaveBox } from "./project-save";
+import { ProjectSaveBox, useProjectKey } from "./project-save";
 import styles from "./constructor.module.css";
 import { workshopPackHtml } from "./workshop-pack";
 import { RoomFields, SiteNotes, SiteQuestions } from "./room-fields";
@@ -481,6 +481,7 @@ export function KitchenConstructor({
 
   // В распил вся кухня или один блок («Н3»): у блока свои ХДФ и
   // фурнитура, столешница — только у всей кухни.
+  const projectKeyFor = useProjectKey("kitchen");
   const send = (which: "all" | "body" | "facade", block?: string) => {
     const kitchen = spec.name.trim() || "Кухня";
     const name = block ? `${kitchen}, блок ${block}` : kitchen;
@@ -498,9 +499,11 @@ export function KitchenConstructor({
       which === "body" && facadeDecor
         ? `Фасады — отдельный декор: ${facadeDecor.label}.`
         : "";
+    const projectKey = projectKeyFor(`${which}:${block ?? ""}`);
     const group = {
       id: `constructor-${Math.random().toString(36).slice(2, 9)}`,
       label: which === "facade" ? `${name}, фасады` : name,
+      ...(projectKey ? { projectKey } : {}),
       note: [
         which === "facade" || block ? "" : countertopNote,
         which === "facade" ? "" : hdfNote,

@@ -105,7 +105,7 @@ import { useEstimate } from "./use-estimate";
 import { HardwarePicker } from "./hardware-picker";
 import { workshopPackHtml } from "./workshop-pack";
 import { RoomFields, SiteNotes, SiteQuestions } from "./room-fields";
-import { ProjectSaveBox } from "./project-save";
+import { ProjectSaveBox, useProjectKey } from "./project-save";
 import {
   AssemblyStepCard,
   FittingsPanel,
@@ -238,15 +238,29 @@ export function sendBatchesToCalculator(batches: CalculatorBatch[]) {
       batch.parts.flatMap((part) => (part.group ? [part.group.id] : [])),
     ),
   );
+  // Тот же проект после правок: прежняя версия деталей уходит целиком.
+  const projectKeys = new Set(
+    batches.flatMap((batch) =>
+      batch.parts.flatMap((part) =>
+        part.group?.projectKey ? [part.group.projectKey] : [],
+      ),
+    ),
+  );
   const kept = (Array.isArray(draft.details) ? draft.details : []).filter(
     (row: unknown) => {
       if (!row || typeof row !== "object") return false;
       const item = row as {
         width?: unknown;
         height?: unknown;
-        group?: { id?: unknown };
+        group?: { id?: unknown; projectKey?: unknown };
       };
       if (item.group && groupIds.has(String(item.group.id))) return false;
+      if (
+        item.group?.projectKey &&
+        projectKeys.has(String(item.group.projectKey))
+      ) {
+        return false;
+      }
       // Пустая строка калькулятора — не деталь.
       return Boolean(item.group || (item.width && item.height));
     },
@@ -700,6 +714,7 @@ export function FurnitureConstructor({
         { ...result.drawers.bottom, count: result.drawers.count },
       ])
     : [];
+  const projectKeyFor = useProjectKey("wardrobe");
   // «Весь шкаф в распил»: корпус, фасады, задние стенки и днища ящиков из
   // ХДФ — одной заявкой, у каждой детали свой материал.
   const send = () => {
@@ -709,7 +724,9 @@ export function FurnitureConstructor({
     const fittingsNote = fittings.length
       ? `Фурнитура: ${fittings.map((item) => `${item.label.toLowerCase()} ${item.note} — ${item.count} ${item.unit ?? "шт."}`).join(", ")}.`
       : "";
+    const projectKey = projectKeyFor();
     const group = {
+      ...(projectKey ? { projectKey } : {}),
       id: stableGroupId(
         JSON.stringify({
           spec,

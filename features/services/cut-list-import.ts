@@ -5,6 +5,9 @@ export type DetailGroup = {
   label: string;
   // Для менеджера: задняя стенка и прочее, что не входит в раскрой.
   note?: string;
+  // Один и тот же проект конструктора при повторной отправке: по нему
+  // заявка становится следующей ревизией.
+  projectKey?: string;
 };
 
 export type ImportedEdgeSide = "top" | "right" | "bottom" | "left";
