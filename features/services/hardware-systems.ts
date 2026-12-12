@@ -215,6 +215,42 @@ export function drawerSlide(system: DrawerSystem, depth: number) {
   );
 }
 
+// Ящики не входят по глубине: какая глубина нужна этой системе и какие
+// системы из магазина встают в нынешнюю глубину. available — глубина
+// под направляющую, extra — сколько к ней добавить, чтобы вышла глубина
+// шкафа, которую вводит клиент (у купе — плита и отступ под двери).
+export function drawerDepthAdvice(
+  system: DrawerSystem,
+  available: number,
+  t: number,
+  extra = 0,
+): string | null {
+  if (drawerSlide(system, available) > 0) return null;
+  const shortest = Math.min(...system.lengths);
+  const need = shortest + system.depthReserve + extra;
+  const now = Math.round(available + extra);
+  const fits = DRAWER_SYSTEM_ORDER.map((id) => DRAWER_SYSTEMS[id])
+    .filter(
+      (other) =>
+        other.id !== system.id &&
+        drawerSlide(other, available) > 0 &&
+        !drawerSystemProblem(other, t),
+    )
+    .map(
+      (other) =>
+        `${other.label} (направляющая ${drawerSlide(other, available)} мм)`,
+    )
+    .slice(0, 3);
+  return [
+    `${DRAWER_DEPTH_PROBLEM}: ${system.label} — самая короткая направляющая ${shortest} мм, нужна глубина шкафа от ${need} мм, сейчас ${now} мм.`,
+    fits.length
+      ? `В эту глубину встанут: ${fits.join("; ")}.`
+      : `Увеличьте глубину до ${need} мм.`,
+  ].join(" ");
+}
+
+export const DRAWER_DEPTH_PROBLEM = "Ящики не помещаются по глубине";
+
 // Почему короб не собрать на этой системе (толщина боковин).
 export function drawerSystemProblem(system: DrawerSystem, t: number) {
   if (system.maxSide && t > system.maxSide) {
