@@ -9,7 +9,9 @@ const KEY = "cutting:request-revisions:v1";
 export async function getRequestRevisionsEnabled(): Promise<boolean> {
   if (!hasDatabaseUrl()) return false;
   try {
-    const setting = await getDb().siteSetting.findUnique({ where: { key: KEY } });
+    const setting = await getDb().siteSetting.findUnique({
+      where: { key: KEY },
+    });
     const value = setting?.value as { enabled?: unknown } | null;
     return value?.enabled !== false;
   } catch {

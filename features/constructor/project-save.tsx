@@ -35,7 +35,9 @@ export const ProjectProvider = ProjectContext.Provider;
 // Ключ проекта для ревизий заявок: сохранённый проект — его id, иначе
 // ключ этой вкладки браузера (живёт, пока вкладка открыта). Та же мебель,
 // отправленная в распил ещё раз, станет следующей ревизией заявки.
-export function useProjectKey(product: string): (scope?: string) => string | undefined {
+export function useProjectKey(
+  product: string,
+): (scope?: string) => string | undefined {
   const project = useContext(ProjectContext);
   return (scope) => {
     const base = project?.id || tabProjectKey(product);

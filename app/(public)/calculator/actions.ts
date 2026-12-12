@@ -110,7 +110,9 @@ export async function submitCuttingRequestAction(
       message = `${message}\n\n⚠ Проверка программы станка: ${issues
         .slice(0, 20)
         .map((issue) => `${issue.part} — ${issue.text}`)
-        .join("; ")}${issues.length > 20 ? ` и ещё ${issues.length - 20}` : ""}. Нужна проверка технолога.`;
+        .join(
+          "; ",
+        )}${issues.length > 20 ? ` и ещё ${issues.length - 20}` : ""}. Нужна проверка технолога.`;
     }
   }
 

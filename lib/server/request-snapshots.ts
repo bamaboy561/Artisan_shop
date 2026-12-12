@@ -136,7 +136,9 @@ export async function getRequestRevisionInfo(
         })
       : [];
     const find = (id: string | null) =>
-      id ? (linked.find((item) => item.id === id) ?? { id, number: null }) : null;
+      id
+        ? (linked.find((item) => item.id === id) ?? { id, number: null })
+        : null;
     return {
       revision: snapshot.revision,
       label: snapshot.label,
@@ -159,10 +161,15 @@ export async function getSupersededRequests(requestIds: string[]) {
   if (!(await getRequestRevisionsEnabled())) return new Map<string, string>();
   try {
     const rows = await getDb().cuttingRequestSnapshot.findMany({
-      where: { requestId: { in: requestIds }, supersededByRequestId: { not: null } },
+      where: {
+        requestId: { in: requestIds },
+        supersededByRequestId: { not: null },
+      },
       select: { requestId: true, supersededByRequestId: true },
     });
-    return new Map(rows.map((row) => [row.requestId, row.supersededByRequestId!]));
+    return new Map(
+      rows.map((row) => [row.requestId, row.supersededByRequestId!]),
+    );
   } catch {
     return new Map<string, string>();
   }

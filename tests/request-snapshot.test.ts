@@ -44,10 +44,10 @@ test("снимок: лишнее отбрасывается, кривые дет
 });
 
 test("разница: тот же проект без правок — пусто", () => {
-  const diff = diffSnapshots([part(), part({ title: "Полка" })], [
-    part({ title: "Полка" }),
-    part(),
-  ]);
+  const diff = diffSnapshots(
+    [part(), part({ title: "Полка" })],
+    [part({ title: "Полка" }), part()],
+  );
   assert.equal(isEmptyDiff(diff), true);
   assert.deepEqual(describeDiff(diff), ["Детали не изменились."]);
 });

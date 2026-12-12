@@ -43,10 +43,15 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 const cleanText = (value: unknown, max = TEXT_MAX) =>
-  typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
+  typeof value === "string"
+    ? value.replace(/\s+/g, " ").trim().slice(0, max)
+    : "";
 
 const cleanNumber = (value: unknown) =>
-  typeof value === "number" && Number.isFinite(value) && value > 0 && value < 100_000
+  typeof value === "number" &&
+  Number.isFinite(value) &&
+  value > 0 &&
+  value < 100_000
     ? Math.round(value * 10) / 10
     : 0;
 
