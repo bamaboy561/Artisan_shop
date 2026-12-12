@@ -210,6 +210,7 @@ model User {
   requests                 Request[]            @relation("CustomerRequests")
   managedRequests          Request[]            @relation("ManagerRequests")
   favorites                Favorite[]
+  constructorProjects      ConstructorProject[]
   loyaltyTransactions      LoyaltyTransaction[]
   notifications            Notification[]
   pushDevices              PushDevice[]
@@ -804,6 +805,23 @@ model Favorite {
 
   @@id([userId, productId])
   @@index([productId])
+}
+
+// Проект конструктора мебели (/konstruktor) в личном кабинете: кухня или
+// шкаф со всеми размерами, наполнением, декором и фурнитурой. data —
+// { product, spec, bodyId, facadeId } как в конструкторе.
+model ConstructorProject {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  product   String
+  summary   String?
+  data      Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, updatedAt])
 }
 
 model LoyaltyTransaction {

@@ -27,6 +27,7 @@ import {
   TrendingUp,
   UserCog,
   Users2,
+  FolderOpen,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -65,6 +66,7 @@ const iconMap = {
   "/account": LayoutDashboard,
   "/account/orders": ReceiptText,
   "/account/requests": FileStack,
+  "/account/projects": FolderOpen,
   "/account/favorites": BadgePercent,
 } as const;
 
@@ -167,7 +169,7 @@ function AccountMobileNav({
   return (
     <nav
       aria-label="Разделы кабинета"
-      className="-mx-4 flex min-w-0 gap-2 overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="-mx-4 flex min-w-0 [scrollbar-width:none] gap-2 overflow-x-auto px-4 [&::-webkit-scrollbar]:hidden"
     >
       {items.map((item) => {
         const Icon =

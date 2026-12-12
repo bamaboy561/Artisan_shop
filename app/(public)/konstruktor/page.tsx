@@ -1,6 +1,13 @@
 import type { Metadata } from "next";
 
-import { ConstructorTabs } from "@/features/constructor/constructor-tabs";
+import {
+  ConstructorTabs,
+  type OpenedProject,
+} from "@/features/constructor/constructor-tabs";
+import { parseProjectPayload } from "@/features/constructor/project-data";
+import { getOptionalSession } from "@/lib/auth/dal";
+import { hasDatabaseUrl } from "@/lib/db";
+import { getConstructorProject } from "@/lib/server/constructor-projects";
 import {
   getConstructorDecors,
   getConstructorFittingProducts,
@@ -14,11 +21,32 @@ export const metadata: Metadata = createSeoMetadata({
   path: "/konstruktor",
 });
 
-export default async function ConstructorPage() {
-  const [decors, fittingProducts] = await Promise.all([
+// Свой проект из «Моих проектов» по ?project=…: чужой или удалённый не
+// открываем, конструктор начинается с начала.
+async function openProject(
+  userId: string | undefined,
+  id: string | undefined,
+): Promise<OpenedProject | null> {
+  if (!userId || !id || id.length > 40 || !hasDatabaseUrl()) return null;
+  const project = await getConstructorProject(userId, id).catch(() => null);
+  const data = project ? parseProjectPayload(project.data) : null;
+  return project && data ? { id: project.id, name: project.name, data } : null;
+}
+
+export default async function ConstructorPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ project?: string | string[]; save?: string }>;
+}) {
+  const params = await searchParams;
+  const projectId =
+    typeof params.project === "string" ? params.project : undefined;
+  const [decors, fittingProducts, session] = await Promise.all([
     getConstructorDecors(),
     getConstructorFittingProducts(),
+    getOptionalSession().catch(() => null),
   ]);
+  const project = await openProject(session?.userId, projectId);
 
   return (
     <div className="bg-[var(--surface)]">
@@ -26,6 +54,9 @@ export default async function ConstructorPage() {
         <ConstructorTabs
           decors={decors}
           fittingProducts={fittingProducts}
+          project={project}
+          signedIn={Boolean(session?.userId)}
+          savePending={params.save === "1"}
           title={
             <h1 className="text-[24px] leading-tight font-semibold tracking-[-0.02em] text-[var(--foreground)] sm:text-[30px]">
               Конструктор мебели

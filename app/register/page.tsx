@@ -30,15 +30,19 @@ export default async function RegisterPage({
     searchParams,
   ]);
 
+  const next = getSafeRedirectPath(resolvedSearchParams.next, "/account");
+
+  // Уже вошли (или регистрация только что прошла): клиента ведём туда,
+  // откуда он пришёл.
   if (session?.userId) {
     redirect(
       canAccessAdmin(session.roleCode)
         ? getAdminHomePath(session.roleCode)
-        : "/account",
+        : next.startsWith("/admin")
+          ? "/account"
+          : next,
     );
   }
-
-  const next = getSafeRedirectPath(resolvedSearchParams.next, "/account");
 
   return (
     <Container className="grid min-h-[calc(100vh-9rem)] place-items-center py-12">
