@@ -135,3 +135,20 @@ test("уточнить на замере: только то, чего не зн�
     siteQuestions("wardrobe", undefined).some((item) => /заноса/.test(item)),
   );
 });
+
+test("кухня: «Пусто» над окном снимает замечание", () => {
+  const walls = KITCHEN_DEFAULTS.walls.map((wall) => ({
+    ...wall,
+    top: wall.top.map((item, index) =>
+      index === 1 ? { type: "none" as const, width: item.width } : item,
+    ),
+  }));
+  const notes = kitchen({
+    ...KITCHEN_DEFAULTS,
+    walls,
+    room: {
+      obstacles: [{ ...obstacleDefaults("window"), from: 400, width: 800 }],
+    },
+  });
+  assert.ok(!notes.some((note) => /Окно попадает/.test(note.text)));
+});

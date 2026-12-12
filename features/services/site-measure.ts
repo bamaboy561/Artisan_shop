@@ -195,7 +195,11 @@ export function kitchenSiteNotes(
   const ceiling = positive(room?.ceiling);
   const modules = result.modules;
   const base = modules.filter((item) => item.row === "base");
-  const top = modules.filter((item) => item.row === "top");
+  // «Пусто» в верхнем ряду — место без шкафа: окну, розетке и коробу
+  // не мешает.
+  const top = modules.filter(
+    (item) => item.row === "top" && item.type !== "none",
+  );
   const legs = result.legs;
 
   if (ceiling) {
