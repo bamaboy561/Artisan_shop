@@ -91,7 +91,10 @@ jobs:
             bundle/ "vps:/srv/artisan/releases/$RELEASE_ID/" | grep -E "Number of regular files transferred|Total transferred file size"
 
       - name: Включить новую сборку
-        run: ssh vps "sudo /usr/local/sbin/artisan-activate $RELEASE_ID"
+        run: |
+          ssh vps "sudo /usr/local/sbin/artisan-activate $RELEASE_ID"
+          # Список сборок, которые поднялись: по нему работает откат.
+          ssh vps "echo $RELEASE_ID >> /srv/artisan/shared/releases-ok.log"
 
       - name: Убрать ключ
         if: always()
