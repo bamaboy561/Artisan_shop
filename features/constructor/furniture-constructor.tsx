@@ -114,6 +114,11 @@ import {
 } from "@/features/services/hardware-systems";
 import { OfferBox } from "./offer-box";
 import {
+  carryManualDrilling,
+  hardwareSignature,
+  type DrillRow,
+} from "@/features/services/drilling-manual";
+import {
   AssemblyStepCard,
   FittingsPanel,
   instructionHtml,
@@ -212,6 +217,8 @@ function partsToDraftRows(
     ),
     orientationMode: part.fixedGrain ? "fixed" : "free",
     ...(part.hardware?.length ? { hardware: part.hardware } : {}),
+    // Отпечаток присадки конструктора: по нему видно ручные правки.
+    drillSource: hardwareSignature(part.hardware),
     ...(part.milling ? { milling: part.milling } : {}),
     ...(part.group ? { group: part.group } : {}),
     ...(presetId ? { presetId } : {}),
@@ -245,6 +252,8 @@ export function sendBatchesToCalculator(batches: CalculatorBatch[]) {
       batch.parts.flatMap((part) => (part.group ? [part.group.id] : [])),
     ),
   );
+  // Прежние строки той же мебели: с них переносим ручную присадку.
+  const replaced: DrillRow[] = [];
   // Тот же проект после правок: прежняя версия деталей уходит целиком.
   const projectKeys = new Set(
     batches.flatMap((batch) =>
@@ -261,19 +270,24 @@ export function sendBatchesToCalculator(batches: CalculatorBatch[]) {
         height?: unknown;
         group?: { id?: unknown; projectKey?: unknown };
       };
-      if (item.group && groupIds.has(String(item.group.id))) return false;
       if (
-        item.group?.projectKey &&
-        projectKeys.has(String(item.group.projectKey))
+        item.group &&
+        (groupIds.has(String(item.group.id)) ||
+          (item.group.projectKey &&
+            projectKeys.has(String(item.group.projectKey))))
       ) {
+        replaced.push(row as DrillRow);
         return false;
       }
       // Пустая строка калькулятора — не деталь.
       return Boolean(item.group || (item.width && item.height));
     },
   );
-  const added = batches.flatMap((batch, index) =>
-    partsToDraftRows(batch.parts, batch.presetId, index + 1),
+  const added = carryManualDrilling(
+    replaced,
+    batches.flatMap((batch, index) =>
+      partsToDraftRows(batch.parts, batch.presetId, index + 1),
+    ),
   );
   window.localStorage.setItem(
     CALCULATOR_DRAFT_KEY,

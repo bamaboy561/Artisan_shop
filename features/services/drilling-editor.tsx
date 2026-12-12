@@ -1565,7 +1565,10 @@ export function DrillingEditor({
   edgeThickness,
   parts = [],
   onOpenPart,
+  partNotice,
 }: {
+  // Предупреждение по детали целиком: ручная присадка после пересчёта.
+  partNotice?: string;
   title: string;
   length: number;
   width: number;
@@ -1802,8 +1805,14 @@ export function DrillingEditor({
     icon: string;
     text: string;
     tone: "info" | "warn" | "done";
-  } =
-    value.length === 0
+  } = partNotice
+    ? {
+        key: "notice",
+        icon: "⚠",
+        text: `${partNotice} Проверили — нажмите «Готово».`,
+        tone: "warn",
+      }
+    : value.length === 0
       ? {
           key: "empty",
           icon: "👉",

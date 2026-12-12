@@ -151,6 +151,10 @@ type DetailRow = {
   partRole?: PartRole;
   // Мебель из конструктора: деталировку видит только менеджер.
   group?: DetailGroup;
+  // Отпечаток присадки, поставленной конструктором, и конфликт ручной
+  // присадки после пересчёта мебели (drilling-manual.ts).
+  drillSource?: string;
+  drillConflict?: string;
   // Свой материал детали (плита из каталога). Нет — основной материал
   // с шага «Материал».
   presetId?: string;
@@ -254,6 +258,13 @@ function drillingStateOf(details: DetailRow[], materialThickness: number) {
     if (notchError) {
       status[row.id] = "error";
       problemsById[row.id] = [`Вырез угла: ${notchError}`];
+    }
+    if (row.drillConflict) {
+      status[row.id] = "error";
+      problemsById[row.id] = [
+        ...(problemsById[row.id] ?? []),
+        row.drillConflict,
+      ];
     }
     if (items.length === 0) {
       if (row.partRole === "shelf" && !hasMilling(row.milling)) {
@@ -4595,6 +4606,7 @@ export function CutCalculator({
               <DrillingEditor
                 // Другая деталь — свежий редактор (сторона, выбор, копирование).
                 key={drillingRow.id}
+                partNotice={drillingRow.drillConflict}
                 position={
                   drillingIndex >= 0
                     ? { index: drillingIndex, total: drillableRows.length }
@@ -4715,6 +4727,8 @@ export function CutCalculator({
                         ? {
                             ...row,
                             hardware: hardware.length ? hardware : undefined,
+                            // Мебельщик поправил отверстия — конфликт снят.
+                            drillConflict: undefined,
                           }
                         : movedPlates.length && row.hardware
                           ? { ...row, hardware: row.hardware.map(followHinge) }
@@ -4771,7 +4785,13 @@ export function CutCalculator({
                     120,
                   );
                 }}
-                onClose={() => setDrillingRowId(null)}
+                onClose={() => {
+                  // Деталь с конфликтом открыли и проверили — снимаем.
+                  if (drillingRow.drillConflict) {
+                    updateRow(drillingRow.id, { drillConflict: undefined });
+                  }
+                  setDrillingRowId(null);
+                }}
               />
             ) : null}
 
