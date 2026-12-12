@@ -74,6 +74,11 @@ export type SiteObstacle = {
 export type SiteRoom = {
   // Высота потолка в месте установки, мм.
   ceiling?: number;
+  // Свободно перед мебелью до стены, двери или острова, мм: от фасадов
+  // шкафа, у кухни — от края столешницы.
+  front?: number;
+  // Стена вплотную к боку мебели: у двери с петлями с этой стороны.
+  walls?: { left?: boolean; right?: boolean };
   // Плинтус у пола: высота и толщина, мм.
   skirting?: { height: number; thickness: number };
   obstacles?: SiteObstacle[];
@@ -452,6 +457,11 @@ export function siteQuestions(
     list.push("Есть ли плинтус у пола: высота и толщина, можно ли снять.");
   }
   list.push("Перепад пола и завал стен по уровню: сколько мм на длину мебели.");
+  if (!positive(room?.front)) {
+    list.push(
+      "Сколько свободно перед мебелью — до стены, двери или острова: хватит ли открыть двери и ящики.",
+    );
+  }
   if ((context.corners ?? 0) > 0 || product === "wardrobe") {
     list.push("Углы — 90° или нет (диагонали ниши).");
   }

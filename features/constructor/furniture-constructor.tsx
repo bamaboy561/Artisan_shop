@@ -14,6 +14,7 @@ import {
   Scissors,
 } from "lucide-react";
 
+import { wardrobeOpeningNotes } from "@/features/services/opening-check";
 import {
   siteQuestions,
   wardrobeSiteNotes,
@@ -864,7 +865,10 @@ export function FurnitureConstructor({
   };
   const blocked = result.problems.length > 0;
   // Замер: потолок и плинтус. Всё шкафу целиком, с угловой частью.
-  const siteNotes = wardrobeSiteNotes(spec);
+  const siteNotes = [
+    ...wardrobeSiteNotes(spec),
+    ...wardrobeOpeningNotes(spec, result, thickness),
+  ];
 
   const sizeStep = (
     <>
