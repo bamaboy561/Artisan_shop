@@ -70,3 +70,22 @@ test("разница: размер, кромка, присадка, новая �
   assert.ok(lines.some((line) => line.startsWith("Добавлена: Полка")));
   assert.ok(lines.some((line) => line.startsWith("Убрана: Крыша")));
 });
+
+test("сдвиг отверстия без смены фурнитуры — тоже изменение", () => {
+  const part = {
+    title: "бок",
+    material: "белый",
+    length: 700,
+    width: 560,
+    quantity: 2,
+    edges: ["top"],
+    holes: ["петля ×2 низ"],
+    drill: ["лиц. Ø35 гл.13 22;100"],
+  };
+  const parsed = parseRequestSnapshot({
+    projectKey: "proj-123",
+    parts: [{ ...part, drill: ["лиц. Ø35 гл.13 22;120"] }],
+  });
+  const lines = describeDiff(diffSnapshots([part], parsed!.parts));
+  assert.match(lines.join("\n"), /отверстия сдвинуты/);
+});

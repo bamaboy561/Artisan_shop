@@ -12,6 +12,9 @@ export type SnapshotPart = {
   edges: string[];
   // Фурнитура на детали: «петля ×2», «эксцентрик ×4»… — коротко.
   holes: string[];
+  // Сами отверстия: «лиц. Ø35 гл.13 22;100», «торец низ Ø8 гл.30 50» —
+  // чтобы сдвиг, диаметр или глубина тоже были видны как изменение.
+  drill?: string[];
   milling?: string;
 };
 
@@ -63,6 +66,17 @@ const cleanList = (value: unknown) =>
         .slice(0, LIST_MAX)
     : [];
 
+const DRILL_MAX = 600;
+
+const cleanDrill = (value: unknown) =>
+  Array.isArray(value)
+    ? value
+        .map((item) => cleanText(item, 60))
+        .filter(Boolean)
+        .slice(0, DRILL_MAX)
+        .sort()
+    : undefined;
+
 const EDGE_ORDER = ["top", "right", "bottom", "left"];
 
 // То, что пришло от браузера: только понятная форма, без лишнего.
@@ -76,7 +90,8 @@ export function parseRequestSnapshot(value: unknown): RequestSnapshot | null {
       const width = cleanNumber(raw.width);
       const quantity = Math.round(cleanNumber(raw.quantity));
       if (!length || !width || !quantity) return [];
-      const milling = cleanText(raw.milling);
+      const milling = cleanText(raw.milling, 400);
+      const drill = cleanDrill(raw.drill);
       return [
         {
           title: cleanText(raw.title) || "Деталь",
@@ -88,6 +103,7 @@ export function parseRequestSnapshot(value: unknown): RequestSnapshot | null {
             .filter((side) => EDGE_ORDER.includes(side))
             .sort((a, b) => EDGE_ORDER.indexOf(a) - EDGE_ORDER.indexOf(b)),
           holes: cleanList(raw.holes),
+          ...(drill ? { drill } : {}),
           ...(milling ? { milling } : {}),
         },
       ];
@@ -139,6 +155,16 @@ function partChanges(before: SnapshotPart, after: SnapshotPart) {
     changes.push(
       `присадка: ${holesBefore.join(", ") || "нет"} → ${holesAfter.join(", ") || "нет"}`,
     );
+  } else if (
+    before.drill &&
+    after.drill &&
+    !sameList(before.drill, after.drill)
+  ) {
+    changes.push(
+      before.drill.length === after.drill.length
+        ? `присадка: отверстия сдвинуты или изменены диаметр/глубина (${after.drill.length} отв.)`
+        : `присадка: отверстий ${before.drill.length} → ${after.drill.length}`,
+    );
   }
   if ((before.milling ?? "") !== (after.milling ?? "")) {
     changes.push(
@@ -158,6 +184,7 @@ const fullKey = (part: SnapshotPart) =>
     part.quantity,
     part.edges,
     [...part.holes].sort(),
+    part.drill ?? null,
     part.milling ?? "",
   ]);
 
