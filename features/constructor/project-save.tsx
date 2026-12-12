@@ -35,6 +35,40 @@ const ProjectContext = createContext<ProjectState | null>(null);
 export const ProjectProvider = ProjectContext.Provider;
 export const useProjectState = () => useContext(ProjectContext);
 
+// Ключ проекта для ревизий заявок: сохранённый проект — его id, иначе
+// ключ этой вкладки браузера (живёт, пока вкладка открыта). Та же мебель,
+// отправленная в распил ещё раз, станет следующей ревизией заявки.
+export function useProjectKey(
+  product: string,
+): (scope?: string) => string | undefined {
+  const project = useContext(ProjectContext);
+  return (scope) => {
+    const base = project?.id || tabProjectKey(product);
+    if (!base) return undefined;
+    return (scope ? `${base}-${shortHash(scope)}` : base).slice(0, 64);
+  };
+}
+
+function tabProjectKey(product: string) {
+  const storageKey = `artisan-konstruktor-key-${product}`;
+  try {
+    const existing = window.sessionStorage.getItem(storageKey);
+    if (existing && /^[A-Za-z0-9_-]{6,40}$/.test(existing)) return existing;
+    const created = `tab-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    window.sessionStorage.setItem(storageKey, created);
+    return created;
+  } catch {
+    return undefined;
+  }
+}
+
+// Короткая метка части проекта («блок Н3», «фасады») латиницей.
+function shortHash(text: string) {
+  let hash = 0;
+  for (const char of text) hash = (hash * 31 + char.charCodeAt(0)) | 0;
+  return (hash >>> 0).toString(36);
+}
+
 // Проект, отложенный до входа в кабинет.
 export type PendingProject = {
   name: string;
