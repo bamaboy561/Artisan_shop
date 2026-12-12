@@ -531,12 +531,31 @@ model Request {
   productionPlan        ProductionPlan?
   cuttingWorkflow       CuttingWorkflow?
   materialLines         RequestMaterialLine[]
+  snapshot              CuttingRequestSnapshot?
   createdAt             DateTime         @default(now())
   updatedAt             DateTime         @updatedAt
 
   @@index([userId, status, createdAt])
   @@index([managerId, status])
   @@index([productId, type])
+}
+
+// Снимок деталей заявки на распил и её ревизия: тот же проект
+// конструктора, отправленный ещё раз, — следующая ревизия с разницей.
+model CuttingRequestSnapshot {
+  requestId             String   @id
+  request               Request  @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  projectKey            String?
+  ownerKey              String?
+  revision              Int      @default(1)
+  previousRequestId     String?
+  supersededByRequestId String?
+  label                 String?
+  parts                 Json
+  diff                  Json?
+  createdAt             DateTime @default(now())
+
+  @@index([projectKey, ownerKey, createdAt])
 }
 
 model ProductionPlan {

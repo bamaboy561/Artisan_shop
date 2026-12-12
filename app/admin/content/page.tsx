@@ -26,6 +26,9 @@ import { hasDatabaseUrl } from "@/lib/db";
 import { getAdminContentOverview } from "@/lib/server/content-admin";
 import { getSeasonMode } from "@/lib/server/season-settings";
 import { SeasonForm } from "@/app/admin/content/season-form";
+import { FeatureSwitchForm } from "@/components/admin/feature-switch-form";
+import { saveRequestRevisionsAction } from "@/app/admin/content/revisions-actions";
+import { getRequestRevisionsEnabled } from "@/lib/server/request-revisions-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -337,9 +340,10 @@ export default async function AdminContentPage() {
 
   await requireAdminSession("/login?next=/admin/content", "/admin/content");
 
-  const [{ pages, banners }, seasonMode] = await Promise.all([
+  const [{ pages, banners }, seasonMode, revisionsEnabled] = await Promise.all([
     getAdminContentOverview(),
     getSeasonMode(),
+    getRequestRevisionsEnabled(),
   ]);
   const activeBanners = banners.filter((banner) => banner.isActive);
   const publishedPages = pages.filter(
@@ -358,6 +362,13 @@ export default async function AdminContentPage() {
       </section>
 
       <SeasonForm mode={seasonMode} />
+
+      <FeatureSwitchForm
+        title="Ревизии заявок на распил"
+        text="Мебель из конструктора, отправленная в распил ещё раз, становится новой ревизией: в карточке заявки видно, что изменилось, а у прошлой заявки — красная отметка «есть новая ревизия». Выключите, если что-то мешает: заявки принимаются как раньше."
+        enabled={revisionsEnabled}
+        action={saveRequestRevisionsAction}
+      />
 
       <section className="grid grid-cols-2 gap-2.5 sm:gap-4 md:grid-cols-3 [&>*:last-child:nth-child(odd)]:col-span-2 md:[&>*:last-child:nth-child(odd)]:col-span-1">
         <MetricCard

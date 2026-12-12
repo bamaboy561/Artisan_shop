@@ -16,12 +16,17 @@ import {
   type CuttingRequestSubmission,
 } from "@/lib/server/request-inbox";
 import { withBazisExtensions } from "@/lib/bazis-file";
+import { parseRequestSnapshot } from "@/features/cutting/request-snapshot";
+import { saveRequestSnapshot } from "@/lib/server/request-snapshots";
 import {
   checkGibLabProject,
   type ProgramIssue,
 } from "@/lib/giblab-program-check";
 
-export type SubmitCuttingRequestInput = CuttingRequestSubmission;
+export type SubmitCuttingRequestInput = CuttingRequestSubmission & {
+  // Снимок деталей для ревизий: тот же проект ещё раз — новая ревизия.
+  snapshot?: unknown;
+};
 
 export type SubmitCuttingRequestResult =
   | {
@@ -184,6 +189,21 @@ export async function submitCuttingRequestAction(
     });
 
     if (!createdRequest.duplicate) {
+      // Снимок и ревизия не должны мешать самой заявке.
+      const snapshot = parseRequestSnapshot(input.snapshot);
+      const revision = snapshot
+        ? await saveRequestSnapshot(
+            { id: createdRequest.id, number: createdRequest.number ?? null },
+            snapshot,
+            { userId: session?.userId ?? null, phone: contactPhone },
+          ).catch((error) => {
+            console.error("[cutting:snapshot]", error);
+            return null;
+          })
+        : null;
+      if (revision?.previous) {
+        message = `⚠ Ревизия ${revision.revision}: проект уже был в заявке ${revision.previous.number ?? "без номера"}.\n${revision.diffLines.slice(0, 30).join("\n")}\n\n${message}`;
+      }
       await handleCuttingRequestCreated({
         id: createdRequest.id,
         userId: session?.userId ?? null,

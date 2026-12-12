@@ -112,6 +112,7 @@ import type {
   CalculatorSheetFormatDto,
 } from "@/lib/server/calculator-config";
 import { formatPrice } from "@/lib/commerce";
+import type { RequestSnapshot } from "@/features/cutting/request-snapshot";
 import {
   priceDrilling,
   type DrillCounts,
@@ -154,6 +155,49 @@ type DetailRow = {
   // с шага «Материал».
   presetId?: string;
 };
+
+// Снимок деталей заявки для ревизий: размеры, кромка, присадка, материал.
+function buildRequestSnapshot(
+  rows: Array<{
+    title: string;
+    groupKey: string;
+    width: number;
+    height: number;
+    quantity: number;
+    edgedSides: EdgeSide[];
+    hardware?: HardwareItem[];
+    milling?: PartMilling;
+    group?: DetailGroup;
+  }>,
+  groups: Array<{ key: string; label: string }>,
+  mainLabel: string,
+): RequestSnapshot | undefined {
+  const labels = new Map(groups.map((group) => [group.key, group.label]));
+  const parts = rows
+    .filter((row) => row.width > 0 && row.height > 0 && row.quantity > 0)
+    .map((row) => ({
+      title: row.title.trim() || "Деталь",
+      material: labels.get(row.groupKey) ?? mainLabel,
+      length: row.width,
+      width: row.height,
+      quantity: row.quantity,
+      edges: [...row.edgedSides],
+      holes: (row.hardware ?? []).map(
+        (item) =>
+          `${HARDWARE[item.kind].label} ×${item.kind === "handle" ? 1 : item.count} ${SIDE_LABELS[item.side]}`,
+      ),
+      ...(describeMilling(row.milling)
+        ? { milling: describeMilling(row.milling) }
+        : {}),
+    }));
+  if (parts.length === 0) return undefined;
+  const grouped = rows.find((row) => row.group?.projectKey)?.group;
+  return {
+    projectKey: grouped?.projectKey ?? null,
+    ...(grouped ? { label: grouped.label } : {}),
+    parts,
+  };
+}
 
 // Состояние присадки строк: ошибка в фурнитуре (с текстами для заявки)
 // или «не нужна» — полка без отверстий.
@@ -2936,6 +2980,8 @@ export function CutCalculator({
         ),
         source: "calculator",
       },
+      // Снимок деталей: тот же проект конструктора ещё раз — ревизия.
+      snapshot: buildRequestSnapshot(calculation.rows, cutGroups, mainLabel),
     };
   }, [
     drillingProblems,
