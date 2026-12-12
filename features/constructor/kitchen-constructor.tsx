@@ -55,6 +55,7 @@ import {
   primaryButton,
   secondaryButton,
 } from "./constructor-shell";
+import { ProjectSaveBox } from "./project-save";
 import styles from "./constructor.module.css";
 import { RoomFields, SiteNotes, SiteQuestions } from "./room-fields";
 import { DecorStep } from "./decor-grid";
@@ -311,20 +312,34 @@ function ModuleRow<T extends string>({
 export function KitchenConstructor({
   decors,
   fittingProducts,
+  initial,
 }: {
   decors: ConstructorDecor[];
   fittingProducts: ConstructorFittingProduct[];
+  // Проект из «Моих проектов»: стены, блоки и плиты.
+  initial?: { spec: KitchenSpec; bodyId: string; facadeId: string } | null;
 }) {
-  const [spec, setSpec] = useState<KitchenSpec>(() => ({
-    ...KITCHEN_DEFAULTS,
-    walls: kitchenPreset("line"),
-  }));
+  const [spec, setSpec] = useState<KitchenSpec>(() =>
+    initial?.spec
+      ? { ...KITCHEN_DEFAULTS, ...initial.spec }
+      : {
+          ...KITCHEN_DEFAULTS,
+          walls: kitchenPreset("line"),
+        },
+  );
   const defaultDecor =
     decors.find((decor) => /бел/i.test(decor.name) && decor.thickness === 16) ??
     decors.find((decor) => decor.thickness === 16) ??
     decors[0];
-  const [bodyId, setBodyId] = useState(defaultDecor?.id ?? "");
-  const [facadeId, setFacadeId] = useState(defaultDecor?.id ?? "");
+  // Плиту из проекта могли убрать из каталога: тогда берём плиту по умолчанию.
+  const knownDecor = (id: string | undefined) =>
+    id && decors.some((decor) => decor.id === id) ? id : undefined;
+  const [bodyId, setBodyId] = useState(
+    knownDecor(initial?.bodyId) ?? defaultDecor?.id ?? "",
+  );
+  const [facadeId, setFacadeId] = useState(
+    knownDecor(initial?.facadeId) ?? defaultDecor?.id ?? "",
+  );
   const [doorsOpen, setDoorsOpen] = useState(false);
   const doorOpen = useDoorOpen(doorsOpen);
   const [selected, setSelected] = useState<string | null>(null);
@@ -983,6 +998,25 @@ export function KitchenConstructor({
       </p>
       <SiteNotes notes={siteNotes} />
       <SiteQuestions questions={questions} />
+      <ProjectSaveBox
+        payload={{
+          product: "kitchen",
+          spec,
+          bodyId,
+          facadeId: facadeDecor?.id ?? bodyId,
+        }}
+        summary={[
+          `${KITCHEN_LAYOUTS[spec.layout]}, ${walls
+            .map((wall) => sizeFormatter.format(wall.length))
+            .join(" + ")} мм`,
+          plural(bodies, ["блок", "блока", "блоков"]),
+          bodyDecor?.name,
+          total !== null ? `≈ ${formatSom(total)}` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        fallbackName={`${KITCHEN_LAYOUTS[spec.layout]} кухня`}
+      />
       {!sameDecor ? (
         <div className="grid gap-2 rounded-xl bg-[var(--surface)] p-3">
           <p className="text-[13px] leading-5">

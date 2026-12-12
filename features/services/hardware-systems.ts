@@ -37,7 +37,42 @@ export type DrawerSystem = {
   // Фиксаторы (защёлки) короба к скрытым направляющим: левый и правый
   // продаются отдельно.
   catch?: { label: string; search: RegExp };
+  // Линия саморезов направляющей на боковине корпуса: на сколько выше
+  // низа короба, мм. Шариковая — по центру высоты короба (null),
+  // скрытая — у низа: направляющая под дном короба.
+  screwLine: number | null;
+  // Короб под скрытые направляющие: дно из плиты корпуса поднято на
+  // bottomRecess над низом боковин (там идёт направляющая), в заднем
+  // торце боковин — отверстие под крючок направляющей.
+  box?: UndermountBox;
+  // Цифры не из чертежа производителя этой системы — сверить по шаблону.
+  verify?: string;
 };
+
+export type UndermountBox = {
+  bottomRecess: number;
+  hook: {
+    diameter: number;
+    depth: number;
+    fromOuter: number;
+    fromBottom: number;
+  };
+};
+
+// Деревянный короб под скрытые направляющие (Samet Smart Slide, чертёж
+// 14691085063488: крючок «Ø6x10mm bore for hook», 7 и 11 мм; Hettich
+// BlueJig Actro YOU: сверло 6 мм под крючок C и 2,5 мм под фиксаторы):
+// дно поднято на 13 мм, крючок — Ø6 × 10 в заднем торце боковины, 7 мм от
+// наружной пласти, 11 мм от низа.
+export const UNDERMOUNT_BOX: UndermountBox = {
+  bottomRecess: 13,
+  hook: { diameter: 6, depth: 10, fromOuter: 7, fromBottom: 11 },
+};
+
+// Саморезы скрытой направляющей в боковину корпуса: 9 мм над её низом
+// (Samet Smart Slide, размер «9» на чертеже крепления), по системе 32
+// от 37 мм.
+export const UNDERMOUNT_SCREW_LINE = 9;
 
 // Поиск левой или правой детали: и название системы, и сторона.
 export function handedSearch(base: RegExp, side: "left" | "right") {
@@ -53,6 +88,7 @@ const round = (value: number) => Math.round(value * 10) / 10;
 const BALL_GAP = 13;
 const ball = {
   kind: "ball" as const,
+  screwLine: null,
   depthReserve: 4,
   boxWidth: (opening: number) => round(opening - 2 * BALL_GAP),
   boxLength: (slide: number) => slide,
@@ -65,6 +101,10 @@ const ball = {
 const hettichYou = {
   brand: "Hettich",
   kind: "undermount" as const,
+  screwLine: UNDERMOUNT_SCREW_LINE,
+  box: UNDERMOUNT_BOX,
+  verify:
+    "Крючок и высота саморезов — как у Samet Smart Slide; для Hettich сверьте по кондуктору BlueJig Actro YOU.",
   depthReserve: 3,
   boxWidth: (opening: number, t: number) => round(opening - 42 + 2 * t),
   boxLength: (slide: number) => slide - 10,
@@ -137,6 +177,8 @@ export const DRAWER_SYSTEMS: Record<DrawerSystemId, DrawerSystem> = {
     label: "Samet SMART, скрытые полного выдвижения",
     hint: "Под дном, не видно сбоку. Короб уже проёма на 45 мм внутри.",
     kind: "undermount",
+    screwLine: UNDERMOUNT_SCREW_LINE,
+    box: UNDERMOUNT_BOX,
     depthReserve: 3,
     boxWidth: (opening, t) => round(opening - (t >= 19 ? 46 : 45) + 2 * t),
     boxLength: (slide) => slide - 10,
@@ -201,6 +243,11 @@ export type HingeSystem = {
   door?: [number, number];
   search: RegExp;
   plate?: { label: string; search: RegExp };
+  // Модель из hinge-models.ts: по ней к чашке добавляются отверстия под
+  // крепёж петли (Hettich 52 × 5,5, Samet и Nuomi 48 × 6).
+  model?: string;
+  // Отверстия под крепёж петли в фасаде: диаметр и глубина.
+  pilot?: { diameter: number; depth: number };
 };
 
 export const HINGE_SYSTEMS: Record<HingeSystemId, HingeSystem> = {
@@ -221,6 +268,9 @@ export const HINGE_SYSTEMS: Record<HingeSystemId, HingeSystem> = {
     cupDepth: 13,
     door: [15, 24],
     search: /sensys\s*86(45|75)/i,
+    // Библиотека фурнитуры Базиса (Hettich BY): наметки Ø2,5 × 2 по 52 × 5,5.
+    model: "sensys-8645-overlay",
+    pilot: { diameter: 2.5, depth: 2 },
     plate: {
       label: "Монтажная планка Hettich 8099",
       search: /планк.*hettich|hettich.*планк|монтажн.*8099/i,
@@ -233,6 +283,8 @@ export const HINGE_SYSTEMS: Record<HingeSystemId, HingeSystem> = {
     hint: "Чашка Ø35, без доводчика.",
     cupDepth: 13,
     search: /intermat/i,
+    model: "intermat-9973-overlay",
+    pilot: { diameter: 2.5, depth: 2 },
     plate: {
       label: "Монтажная планка Hettich 8099",
       search: /планк.*hettich|hettich.*планк|монтажн.*8099/i,
@@ -246,6 +298,8 @@ export const HINGE_SYSTEMS: Record<HingeSystemId, HingeSystem> = {
     hint: "Чашка Ø35 × 12,5 мм.",
     cupDepth: 12.5,
     search: /samet.*master.*soft|master.*48ax.*soft/i,
+    model: "master-0",
+    pilot: { diameter: 3, depth: 5 },
     plate: {
       label: "Монтажная планка Samet 3D",
       search: /samet.*планк|планк.*master/i,
@@ -258,6 +312,8 @@ export const HINGE_SYSTEMS: Record<HingeSystemId, HingeSystem> = {
     hint: "Чашка Ø35 × 11,2 мм — сверлим мельче.",
     cupDepth: 11.5,
     search: /samet.*star|star\s+48ax/i,
+    model: "star-0",
+    pilot: { diameter: 3, depth: 5 },
     plate: {
       label: "Монтажная планка Samet STAR",
       search: /планк.*star/i,
@@ -270,6 +326,8 @@ export const HINGE_SYSTEMS: Record<HingeSystemId, HingeSystem> = {
     hint: "Чашка Ø35 глубиной 13 мм.",
     cupDepth: 13,
     search: /nuomi.*петл|петл.*nuomi/i,
+    model: "nuomi-overlay",
+    pilot: { diameter: 3, depth: 5 },
   },
 };
 
@@ -293,12 +351,22 @@ export function hingeSystemProblem(system: HingeSystem, t: number) {
   return null;
 }
 
-// Полкодержатели: все под отверстие Ø5, меняется только товар.
-export type ShelfSupportId = "pin" | "if-flipper" | "if-k-line";
+// Полкодержатели: все под отверстие Ø5. У скрытого KINTAI отверстие в
+// боковине мельче (Ø5 × 9 по справочнику Italiana Ferramenta), а в полке
+// своя присадка — по шаблону.
+export type ShelfSupportId = "pin" | "if-flipper" | "if-k-line" | "if-kintai";
 
 export const SHELF_SUPPORTS: Record<
   ShelfSupportId,
-  { label: string; note: string; search: RegExp }
+  {
+    label: string;
+    note: string;
+    search: RegExp;
+    // Глубина отверстия Ø5 в боковине, мм (нет — 12).
+    pinDepth?: number;
+    // Что сверлят в самой полке.
+    shelfNote?: string;
+  }
 > = {
   pin: {
     label: "Полкодержатель Ø5, любой",
@@ -315,13 +383,82 @@ export const SHELF_SUPPORTS: Record<
     note: "штифт Ø5",
     search: /k-?line/i,
   },
+  "if-kintai": {
+    label: "Italiana Ferramenta KINTAI, скрытый",
+    note: "скрытый, полка от 16 мм",
+    search: /kintai/i,
+    pinDepth: 9,
+    shelfNote:
+      "В полке под KINTAI: Ø15 × 15 снизу в пласть и Ø8 × 22 в торец, ось в 6 мм от низа полки — по шаблону Italiana Ferramenta.",
+  },
 };
 
 export const SHELF_SUPPORT_ORDER: ShelfSupportId[] = [
   "pin",
   "if-flipper",
   "if-k-line",
+  "if-kintai",
 ];
+
+// Стяжка корпуса при соединении «минификс»: модель из connector-models.ts
+// задаёт корпус, канал под шток и ответное отверстие в боковине.
+export type ConnectorId =
+  | "cam15-34"
+  | "rastex15"
+  | "rastex-rapid-18"
+  | "if-target-j10";
+
+export const CONNECTOR_SYSTEMS: Record<
+  ConnectorId,
+  { label: string; hint: string; search: RegExp }
+> = {
+  "cam15-34": {
+    label: "Эксцентрик Ø15 + шток, любой",
+    hint: "Корпус Ø15 × 13 в 34 мм от торца, канал Ø8, в боковину Ø5 × 12.",
+    search: /эксцентрик|минификс/i,
+  },
+  rastex15: {
+    label: "Hettich Rastex 15 + Twister",
+    hint: "Плита 15–16 мм. Корпус Ø15 × 13, канал Ø8 × 34, в боковину Ø5 × 12.",
+    search: /rastex/i,
+  },
+  "rastex-rapid-18": {
+    label: "Hettich Rastex + Rapid S, плита 18",
+    hint: "Плита 18–19 мм. Корпус Ø15 × 14, канал Ø8 × 34, дюбель Ø8 × 12.",
+    search: /rastex|rapid/i,
+  },
+  "if-target-j10": {
+    label: "Italiana Ferramenta TARGET J10",
+    hint: "Плита 15–25 мм. Ø10 в пласть в 20 мм от торца, Ø10 × 40 в торец, в боковину Ø5 × 12.",
+    search: /target/i,
+  },
+};
+
+export const CONNECTOR_ORDER: ConnectorId[] = [
+  "cam15-34",
+  "rastex15",
+  "rastex-rapid-18",
+  "if-target-j10",
+];
+
+// Складные двери Hettich WingLine L (каталог WingLine L, HNZ 2017):
+// створка 250–600 мм, высота до 2400 мм, плита 16–25 мм, до 25 кг,
+// чашка петли Ø35 × 13.
+export const WINGLINE_L = {
+  leaf: [250, 600] as [number, number],
+  height: 2400,
+  door: [16, 25] as [number, number],
+  weight: 25,
+};
+
+// Петель на створку WingLine L по высоте: до 1000 — 2, до 1700 — 3,
+// до 2200 — 4, до 2400 — 5.
+export function wingLineHinges(height: number) {
+  if (height <= 1000) return 2;
+  if (height <= 1700) return 3;
+  if (height <= 2200) return 4;
+  return 5;
+}
 
 // Подъёмники для навесных шкафов кухни.
 export type LiftSystemId = "any" | "samet-multi-mech" | "if-kiaro-easy";
@@ -387,4 +524,5 @@ export type CabinetHardware = {
   hinges?: HingeSystemId;
   shelves?: ShelfSupportId;
   lift?: LiftSystemId;
+  connector?: ConnectorId;
 };

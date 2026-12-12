@@ -215,3 +215,176 @@ test("kitchen passes hardware to every module and sizes the lift", () => {
     /Quadro V6 YOU/,
   );
 });
+
+// ── Своя присадка у каждой системы (2026-12-12) ──────────────────────
+
+const holesOf = (part: { hardware?: unknown; length: number; width: number }) =>
+  hardwareHoles(
+    (part as { hardware?: Parameters<typeof hardwareHoles>[0] }).hardware,
+    part.length,
+    part.width,
+    16,
+  );
+const partOf = (spec: CabinetSpec, title: string, t = 16) =>
+  buildCabinet(spec, t).parts.find((part) => part.title.endsWith(title))!;
+
+test("hinges: each brand drills its own fixing pattern next to the cup", () => {
+  const doors: CabinetSpec = { ...base, drawers: 0, doors: 1 };
+  const pattern = (hinges: CabinetSpec["hardware"]) => {
+    const door = partOf({ ...doors, hardware: hinges }, ": дверь");
+    const holes = holesOf(door).filter((hole) => hole.kind === "face");
+    const cups = holes.filter((hole) => hole.diameter === 35);
+    const pilots = holes.filter((hole) => hole.diameter !== 35);
+    return { cups, pilots };
+  };
+  const plain = pattern(undefined);
+  assert.equal(plain.pilots.length, 0);
+  const hettich = pattern({ hinges: "hettich-sensys" });
+  assert.equal(hettich.cups.length, 2);
+  assert.equal(hettich.pilots.length, 4);
+  // Hettich: крепёж 52 мм друг от друга, на 5,5 мм дальше от края.
+  const cup = hettich.cups[0] as { x: number; y: number };
+  const near = hettich.pilots
+    .map((hole) => hole as { x: number; y: number; diameter: number })
+    .filter((hole) => Math.abs(hole.x - cup.x) < 40);
+  assert.deepEqual(
+    near.map((hole) => Math.round(Math.abs(hole.x - cup.x) * 2)).sort(),
+    [52, 52],
+  );
+  assert.ok(
+    near.every((hole) => Math.abs(Math.abs(hole.y - cup.y) - 5.5) < 0.01),
+  );
+  assert.ok(near.every((hole) => hole.diameter === 2.5));
+  // Samet: 48 × 6.
+  const samet = pattern({ hinges: "samet-master" });
+  const sametCup = samet.cups[0] as { x: number; y: number };
+  const sametNear = samet.pilots
+    .map((hole) => hole as { x: number; y: number })
+    .filter((hole) => Math.abs(hole.x - sametCup.x) < 40);
+  assert.deepEqual(
+    sametNear.map((hole) => Math.round(Math.abs(hole.x - sametCup.x) * 2)),
+    [48, 48],
+  );
+  // Петель в списке — по чашкам, не по всем отверстиям.
+  const spec = { ...doors, hardware: { hinges: "hettich-sensys" as const } };
+  const result = buildCabinet(spec, 16);
+  const line = cabinetFittings(spec, result, 16).find(
+    (entry) => entry.key === "hinge",
+  );
+  assert.equal(line?.count, 2);
+});
+
+test("drawer runners are drilled on the cabinet sides by system", () => {
+  const side = (spec: CabinetSpec) =>
+    holesOf(partOf(spec, ": боковина левая")).filter(
+      (hole) => hole.kind === "face" && hole.diameter === 3,
+    ) as Array<{ x: number; y: number }>;
+  const ball = buildCabinet(base, 16);
+  const ballHoles = side(base);
+  // По 3 кернения на ящик: 37 мм от переднего торца, середина, конец.
+  assert.equal(ballHoles.length, 9);
+  const first = ball.drawers!;
+  const ballLine = first.boxesAt[0] + first.boxHeight / 2;
+  assert.ok(ballHoles.some((hole) => Math.abs(hole.x - ballLine) < 0.1));
+  assert.ok(ballHoles.every((hole) => (560 - hole.y - 37) % 32 === 0));
+  // Скрытые: линия саморезов в 9 мм над низом короба.
+  const smart = { ...base, hardware: { drawers: "samet-smart" as const } };
+  const under = buildCabinet(smart, 16).drawers!;
+  assert.ok(
+    side(smart).some((hole) => Math.abs(hole.x - (under.boxesAt[0] + 9)) < 0.1),
+  );
+});
+
+test("undermount box: raised board bottom on confirmats, hook holes, no ХДФ", () => {
+  const spec = { ...base, hardware: { drawers: "hettich-actro-you" as const } };
+  const result = buildCabinet(spec, 16);
+  assert.deepEqual(result.drawers?.bottoms, []);
+  const bottom = result.parts.find((part) => part.title.endsWith("ящик дно"))!;
+  const box = result.drawers!;
+  assert.equal(bottom.quantity, 3);
+  assert.equal(bottom.length, box.boxWidth - 32);
+  assert.equal(bottom.width, box.boxLength - 32);
+  const side = sides(spec);
+  const holes = holesOf(side);
+  const hooks = holes.filter(
+    (hole) => hole.kind === "edge" && hole.diameter === 6,
+  ) as Array<{ side: string; position: number; z?: number; depth: number }>;
+  assert.equal(hooks.length, 2);
+  assert.deepEqual(
+    hooks.map((hook) => [hook.side, hook.position, hook.z, hook.depth]),
+    [
+      ["left", 11, 7, 10],
+      ["right", 11, 9, 10],
+    ],
+  );
+  // Конфирматы дна: Ø7 насквозь на 13 + 8 мм от низа боковины.
+  assert.equal(
+    holes.filter(
+      (hole) => hole.kind === "face" && hole.diameter === 7 && hole.y === 21,
+    ).length,
+    2,
+  );
+  // Шариковые — по-старому: дно ХДФ, без дна из плиты.
+  const ball = buildCabinet(base, 16);
+  assert.equal(ball.drawers?.bottoms, undefined);
+  assert.ok(!ball.parts.some((part) => part.title.endsWith("ящик дно")));
+});
+
+test("shelf supports, connectors and folding doors change drilling", () => {
+  const wardrobe: CabinetSpec = {
+    kind: "wardrobe",
+    ...CABINET_KINDS.wardrobe.defaults,
+    modules: undefined,
+    shelves: 2,
+  };
+  const pinDepths = (spec: CabinetSpec) =>
+    new Set(
+      holesOf(partOf(spec, ": боковина левая"))
+        .filter((hole) => hole.diameter === 5 && hole.kind === "face")
+        .map((hole) => hole.depth),
+    );
+  assert.ok(pinDepths({ ...wardrobe, joint: "confirmat" }).has(12));
+  assert.deepEqual(
+    [
+      ...pinDepths({
+        ...wardrobe,
+        joint: "confirmat",
+        hardware: { shelves: "if-kintai" },
+      }),
+    ],
+    [9],
+  );
+  // TARGET J10: Ø10 в пласть крыши в 20 мм от торца и Ø10 × 40 в торец.
+  const target = {
+    ...wardrobe,
+    joint: "minifix" as const,
+    hardware: { connector: "if-target-j10" as const },
+  };
+  const roof = holesOf(partOf(target, ": крыша"));
+  assert.ok(
+    roof.some(
+      (hole) =>
+        hole.kind === "face" &&
+        hole.diameter === 10 &&
+        (hole.x === 20 || hole.x === 584),
+    ),
+  );
+  assert.ok(roof.some((hole) => hole.kind === "edge" && hole.depth === 40));
+  assert.deepEqual(buildCabinet(target, 16).problems, []);
+  // Rastex 15 — только для плиты 15–16 мм.
+  const rastex = {
+    ...wardrobe,
+    joint: "minifix" as const,
+    hardware: { connector: "rastex15" as const },
+  };
+  assert.ok(
+    buildCabinet(rastex, 18).problems.some((text) => /15–16 мм/.test(text)),
+  );
+  // WingLine L: на створку 2400 мм — 5 петель, плита 16–25 мм.
+  const folding = { ...wardrobe, doorStyle: "folding" as const, height: 2400 };
+  const outer = partOf(folding, "створка у боковины");
+  assert.equal(holesOf(outer).filter((hole) => hole.diameter === 35).length, 5);
+  assert.ok(
+    buildCabinet(folding, 26).problems.some((text) => /16–25 мм/.test(text)),
+  );
+});

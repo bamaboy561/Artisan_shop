@@ -339,6 +339,11 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
   // Номер запуска: ответы микрофона и сервера от прошлого запуска
   // (нажали «Стоп» и снова «Диктовать») отбрасываем.
   const sessionRef = useRef(0);
+  // Номер записи: растёт при каждом «Диктовать» и смене языка, но не при
+  // «Стоп». Ответ распознавания принимаем, только если он от последней
+  // записи: так последняя фраза после «Стоп» догружается, а запоздавший
+  // ответ старой записи не попадает в «Услышали» и не выключает новую.
+  const recordingRef = useRef(0);
   const recognitionRef = useRef<BrowserRecognition | null>(null);
   const stopRecorderRef = useRef<(() => void) | null>(null);
   const serverLanguagesRef = useRef<VoiceLanguage[] | null>(null);
@@ -427,6 +432,7 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
   // Запись уходит на сервер по одной фразе: пауза — фраза закончилась.
   const startRecorder = async (spoken: VoiceLanguage) => {
     const session = sessionRef.current;
+    const recording = recordingRef.current;
     const mimeType = recorderMimeType();
     if (mimeType === null || !navigator.mediaDevices?.getUserMedia) {
       setError(
@@ -472,6 +478,7 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
           const data = (await response.json()) as
             | { ok: true; text: string }
             | { ok: false; error: string };
+          if (recording !== recordingRef.current) return;
           if (data.ok) {
             setError(null);
             handlePhrase(data.text);
@@ -480,6 +487,7 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
             if (response.status === 429 || response.status === 501) stop();
           }
         } catch {
+          if (recording !== recordingRef.current) return;
           setError("Нет связи с сайтом. Проверьте интернет и повторите.");
         } finally {
           setBusy(false);
@@ -504,6 +512,7 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
     spoken: VoiceLanguage,
   ) => {
     const session = sessionRef.current;
+    const recording = recordingRef.current;
     let silentRounds = 0;
     // Сбои подряд: связь с распознаванием на телефоне рвётся часто,
     // поэтому сначала пробуем ещё раз и только потом сдаёмся.
@@ -528,6 +537,7 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
       let heard = false;
 
       recognition.onresult = (event) => {
+        if (recording !== recordingRef.current) return;
         let draft = "";
         for (
           let index = event.resultIndex;
@@ -549,6 +559,7 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
 
       recognition.onerror = (event) => {
         if (event.error === "no-speech" || event.error === "aborted") return;
+        if (recording !== recordingRef.current) return;
 
         recognition.onend = null;
         recognitionRef.current = null;
@@ -632,6 +643,7 @@ export function CutVoicePanel({ edgingAvailable, onAdd }: CutVoicePanelProps) {
     setNotice(null);
     setAdded(0);
     wantedRef.current = true;
+    recordingRef.current += 1;
     setListening(true);
 
     const session = sessionRef.current;

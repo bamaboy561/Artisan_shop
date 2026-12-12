@@ -17,6 +17,7 @@ import {
   type WardrobeSet,
 } from "@/features/services/cabinet-builder";
 import { hardwareHoles } from "../services/drilling-hardware";
+import { drawerSystem } from "../services/hardware-systems";
 
 // Номера материалов для цвета на макете.
 export const TONE_BODY = 0;
@@ -325,22 +326,39 @@ export function buildCabinetModel(
           TONE_BODY,
           info(boxWall, "Ящик", body),
         ),
-        brick(
-          left,
-          y - BACK_THICKNESS,
-          back,
-          drawers.boxWidth,
-          BACK_THICKNESS,
-          drawers.boxLength,
-          TONE_BACK,
-          {
-            name: `${spec.name || "Корпус"}: дно ящика`,
-            material: "ХДФ (считает менеджер)",
-            length: drawers.bottom.length,
-            width: drawers.bottom.width,
-            thickness: BACK_THICKNESS,
-          },
-        ),
+      );
+      // Под скрытые направляющие дно из плиты, поднято внутри короба;
+      // иначе ХДФ прибит снизу.
+      const undermount = drawerSystem(drawers.system).box;
+      const boardBottom = undermount ? byTitle("ящик дно") : undefined;
+      boxes.push(
+        undermount && boardBottom
+          ? brick(
+              left + t,
+              y + undermount.bottomRecess,
+              back + t,
+              drawers.boxWidth - 2 * t,
+              t,
+              drawers.boxLength - 2 * t,
+              TONE_BODY,
+              info(boardBottom, "Дно ящика", body),
+            )
+          : brick(
+              left,
+              y - BACK_THICKNESS,
+              back,
+              drawers.boxWidth,
+              BACK_THICKNESS,
+              drawers.boxLength,
+              TONE_BACK,
+              {
+                name: `${spec.name || "Корпус"}: дно ящика`,
+                material: "ХДФ (считает менеджер)",
+                length: drawers.bottom.length,
+                width: drawers.bottom.width,
+                thickness: BACK_THICKNESS,
+              },
+            ),
       );
     });
   }
@@ -815,22 +833,39 @@ function kupeInterior(
           TONE_BODY,
           info(boxWall, label, body),
         ),
-        brick(
-          left,
-          y - BACK_THICKNESS,
-          back,
-          box.boxWidth,
-          BACK_THICKNESS,
-          drawers.boxLength,
-          TONE_BACK,
-          {
-            name: `${name}: ${kind === "ящик" ? "дно ящика" : "дно выдвижной полки"}${suffix}`,
-            material: "ХДФ (считает менеджер)",
-            length: drawers.boxLength,
-            width: box.boxWidth,
-            thickness: BACK_THICKNESS,
-          },
-        ),
+      );
+      const undermount = drawerSystem(drawers.system).box;
+      const boardBottom = undermount
+        ? byTitle(`${kind} дно${suffix}`)
+        : undefined;
+      boxes.push(
+        undermount && boardBottom
+          ? brick(
+              left + t,
+              y + undermount.bottomRecess,
+              back + t,
+              box.boxWidth - 2 * t,
+              t,
+              drawers.boxLength - 2 * t,
+              TONE_BODY,
+              info(boardBottom, label, body),
+            )
+          : brick(
+              left,
+              y - BACK_THICKNESS,
+              back,
+              box.boxWidth,
+              BACK_THICKNESS,
+              drawers.boxLength,
+              TONE_BACK,
+              {
+                name: `${name}: ${kind === "ящик" ? "дно ящика" : "дно выдвижной полки"}${suffix}`,
+                material: "ХДФ (считает менеджер)",
+                length: drawers.boxLength,
+                width: box.boxWidth,
+                thickness: BACK_THICKNESS,
+              },
+            ),
       );
     };
     const z = D - t - (drawers.inset ?? 0) + out;
