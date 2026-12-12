@@ -53,11 +53,11 @@ export async function createConstructorOffer(
     select: { id: true },
   });
   if (!project) return { error: "Сначала сохраните проект в «Мои проекты»." };
-  const last = await db.constructorOffer.findFirst({
-    where: { projectId: project.id },
-    orderBy: { version: "desc" },
-    select: { version: true },
-  });
+  if (!(input.basePrice > 0)) {
+    return { error: "Цена материала неизвестна — выберите декор с ценой." };
+  }
+  const total = offerTotal(input.basePrice, input.markup);
+  if (total <= 0) return { error: "Укажите цену для клиента." };
   const token = newToken();
   let imageUrl: string | null = null;
   if (input.image) {
@@ -74,32 +74,44 @@ export async function createConstructorOffer(
       console.error("[offer:image]", error);
     }
   }
-  const total = offerTotal(input.basePrice, input.markup);
-  if (total <= 0) return { error: "Укажите цену для клиента." };
   const expiresAt = new Date(Date.now() + input.days * 24 * 60 * 60 * 1000);
-  const offer = await db.constructorOffer.create({
-    data: {
-      token,
-      userId,
-      projectId: project.id,
-      version: (last?.version ?? 0) + 1,
-      title: input.title,
-      lines: input.lines as unknown as object,
-      imageUrl,
-      basePrice: input.basePrice > 0 ? Math.round(input.basePrice) : null,
-      markupPercent: input.markup.percent,
-      workPrice: input.markup.work,
-      assemblyPrice: input.markup.assembly,
-      deliveryPrice: input.markup.delivery,
-      total,
-      note: input.note || null,
-      makerName: input.makerName || null,
-      makerPhone: input.makerPhone || null,
-      expiresAt,
-    },
-    select: { token: true, version: true, total: true, expiresAt: true },
-  });
-  return { offer };
+  // Номер версии берём прямо перед записью; пара (проект, версия)
+  // уникальна, и если две вкладки взяли один номер — вторая берёт следующий.
+  for (let attempt = 0; ; attempt += 1) {
+    const last = await db.constructorOffer.findFirst({
+      where: { projectId: project.id },
+      orderBy: { version: "desc" },
+      select: { version: true },
+    });
+    try {
+      const offer = await db.constructorOffer.create({
+        data: {
+          token,
+          userId,
+          projectId: project.id,
+          version: (last?.version ?? 0) + 1,
+          title: input.title,
+          lines: input.lines as unknown as object,
+          imageUrl,
+          basePrice: Math.round(input.basePrice),
+          markupPercent: input.markup.percent,
+          workPrice: input.markup.work,
+          assemblyPrice: input.markup.assembly,
+          deliveryPrice: input.markup.delivery,
+          total,
+          note: input.note || null,
+          makerName: input.makerName || null,
+          makerPhone: input.makerPhone || null,
+          expiresAt,
+        },
+        select: { token: true, version: true, total: true, expiresAt: true },
+      });
+      return { offer };
+    } catch (error) {
+      const duplicate = (error as { code?: string } | null)?.code === "P2002";
+      if (!duplicate || attempt >= 4) throw error;
+    }
+  }
 }
 
 // Предложение по ссылке: то, что видит клиент мебельщика. Нашей цены и
@@ -167,15 +179,28 @@ export async function decideOffer(
       };
     }
   }
-  await db.constructorOffer.update({
-    where: { token },
+  // Пишем ответ, только если предложение всё ещё живое: так согласование
+  // и отзыв или два ответа подряд не перетрут друг друга.
+  const now = new Date();
+  const updated = await db.constructorOffer.updateMany({
+    where: {
+      token,
+      revokedAt: null,
+      expiresAt: { gt: now },
+      OR: [{ decision: null }, { decision: { not: "approved" } }],
+    },
     data: {
       decision,
       decisionName: name || null,
       decisionComment: comment || null,
-      decidedAt: new Date(),
+      decidedAt: now,
     },
   });
+  if (updated.count === 0) {
+    return {
+      error: "Предложение уже согласовано, отозвано или срок истёк.",
+    };
+  }
   return { ok: true as const };
 }
 

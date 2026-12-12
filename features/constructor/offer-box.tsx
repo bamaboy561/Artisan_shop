@@ -102,6 +102,12 @@ export function OfferBox({
       setError("Сначала сохраните проект в «Мои проекты» — кнопка выше.");
       return;
     }
+    if (!basePrice || basePrice <= 0) {
+      setError(
+        "Цена материала неизвестна — выберите декор с ценой, тогда можно отправить предложение.",
+      );
+      return;
+    }
     if (total <= 0) {
       setError("Укажите цену: наценку, работу или сборку.");
       return;
@@ -247,7 +253,7 @@ export function OfferBox({
         <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg bg-[var(--surface)] px-3 py-2 text-[13px]">
           <span className="text-[var(--muted)]">
             Детали у нас{" "}
-            {basePrice ? `≈ ${formatSom(basePrice)}` : "— цена в распиле"}
+            {basePrice ? `≈ ${formatSom(basePrice)}` : "— цена неизвестна"}
           </span>
           <span className="font-semibold">
             Клиенту: {total > 0 ? formatSom(total) : "—"}
