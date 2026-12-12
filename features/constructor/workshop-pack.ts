@@ -16,6 +16,7 @@ import {
   type PartSide,
 } from "@/features/services/drilling-hardware";
 import {
+  describeChamfers,
   describeMilling,
   grooveRect,
   hasMilling,
@@ -203,6 +204,15 @@ function holeTable(holes: PartHole[], thickness: number) {
   return `<table class="h"><tr><th>№</th><th>Где</th><th>X / вдоль</th><th>Y / z</th><th>Ø × глубина</th></tr>${rows}</table>`;
 }
 
+// Фрезеровка целиком: срезы и вырезы углов с размерами и кромкой по ним,
+// скругления, скосы, пазы.
+function millingText(milling: PartMilling | undefined) {
+  if (!hasMilling(milling)) return "";
+  return [describeChamfers(milling), describeMilling(milling)]
+    .filter(Boolean)
+    .join("; ");
+}
+
 // Счёт отверстий: «Ø5 × 12 — 16 шт.».
 function holeSummary(holes: PartHole[], thickness: number) {
   const counts = new Map<string, number>();
@@ -254,7 +264,7 @@ export function workshopPackHtml({
   const partRows = withHoles
     .map(
       ({ part, holes }, index) =>
-        `<tr><td class="n">${index + 1}</td><td>${escape(part.name)}<div class="m">${escape(part.material)}</div></td><td>${n(part.length)} × ${n(part.width)} × ${n(part.thickness)}</td><td>${escape(part.edgeText)}</td><td>${holes.length ? `${holes.length} отв.` : "—"}${hasMilling(part.milling) ? `<div class="m">${escape(describeMilling(part.milling))}</div>` : ""}</td><td class="n">${part.quantity}</td></tr>`,
+        `<tr><td class="n">${index + 1}</td><td>${escape(part.name)}<div class="m">${escape(part.material)}</div></td><td>${n(part.length)} × ${n(part.width)} × ${n(part.thickness)}</td><td>${escape(part.edgeText)}</td><td>${holes.length ? `${holes.length} отв.` : "—"}${millingText(part.milling) ? `<div class="m">${escape(millingText(part.milling))}</div>` : ""}</td><td class="n">${part.quantity}</td></tr>`,
     )
     .join("");
   const sheetRows = sheets
@@ -273,7 +283,7 @@ export function workshopPackHtml({
     .map(
       ({ part, holes }, index) => `<section class="part">
 <h3>${index + 1}. ${escape(part.name)} <span class="m">— ${n(part.length)} × ${n(part.width)} × ${n(part.thickness)} мм, ${part.quantity} шт.</span></h3>
-<p class="m">${escape(part.material)} · кромка: ${escape(part.edgeText)}${part.fixedGrain ? " · текстура вдоль длины" : ""}${hasMilling(part.milling) ? ` · ${escape(describeMilling(part.milling))}` : ""}${holes.length ? ` · ${escape(holeSummary(holes, part.thickness))}` : ""}</p>
+<p class="m">${escape(part.material)} · кромка: ${escape(part.edgeText)}${part.fixedGrain ? " · текстура вдоль длины" : ""}${millingText(part.milling) ? ` · ${escape(millingText(part.milling))}` : ""}${holes.length ? ` · ${escape(holeSummary(holes, part.thickness))}` : ""}</p>
 ${partDrawingSvg(part, holes)}
 ${holeTable(holes, part.thickness)}
 </section>`,

@@ -56,3 +56,31 @@ test("комплект для цеха: чертёж на каждую дета�
   assert.equal(rows?.length, holes);
   assert.ok(!/NaN|undefined/.test(html));
 });
+
+test("комплект для цеха: срез угла с размером и кромкой по срезу", () => {
+  const html = workshopPackHtml({
+    title: "Угол",
+    subtitle: "",
+    parts: [
+      {
+        name: "крыша",
+        length: 884,
+        width: 884,
+        thickness: 16,
+        quantity: 1,
+        edgedSides: [],
+        edgeText: "без кромки",
+        material: "ЛДСП",
+        milling: {
+          corners: { topLeft: 0, topRight: 0, bottomRight: 0, bottomLeft: 0 },
+          bevels: { top: 0, right: 0, bottom: 0, left: 0 },
+          chamfers: [{ corner: "topRight", leg: 300, edge: true }],
+        },
+      },
+    ],
+    sheets: [],
+    fittings: [],
+    steps: [],
+  });
+  assert.match(html, /срез угла 300×300 мм .*кромка по срезу 424 мм/);
+});
