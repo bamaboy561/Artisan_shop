@@ -142,3 +142,39 @@ test("ручная присадка: деталь изменилась — ко�
     undefined,
   );
 });
+
+test("правка диаметра отверстия считается ручной присадкой", () => {
+  const base = createHardware("hinge", "bottom");
+  const edited = {
+    ...base,
+    id: "другой",
+    holes: base.holes.map((hole, index) =>
+      index === 0 ? { ...hole, diameter: hole.diameter + 1 } : hole,
+    ),
+  };
+  assert.notEqual(hardwareSignature([base]), hardwareSignature([edited]));
+  assert.equal(
+    hardwareSignature([base]),
+    hardwareSignature([{ ...base, id: "x" }]),
+  );
+});
+
+test("непросмотренный конфликт не пропадает при следующей отправке", () => {
+  const prev: DrillRow = {
+    title: "бок",
+    width: "700",
+    height: "560",
+    hardware: [],
+    drillSource: "",
+    drillConflict: DRILL_CONFLICT_TEXT,
+  };
+  const fresh: DrillRow = {
+    title: "бок",
+    width: "700",
+    height: "560",
+    hardware: [],
+    drillSource: "",
+  };
+  const [row] = carryManualDrilling([prev], [fresh]);
+  assert.equal(row.drillConflict, DRILL_CONFLICT_TEXT);
+});

@@ -6,6 +6,20 @@
 
 import type { HardwareItem } from "./drilling-hardware";
 
+// JSON с ключами по алфавиту на всех уровнях (вложенные отверстия тоже).
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .filter((key) => record[key] !== undefined)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
 // Отпечаток присадки без случайных id: те же отверстия — тот же отпечаток.
 export function hardwareSignature(items: HardwareItem[] | undefined) {
   if (!items?.length) return "";
@@ -15,7 +29,7 @@ export function hardwareSignature(items: HardwareItem[] | undefined) {
         const { id: _id, linkedFrom: _linked, ...rest } = item;
         void _id;
         void _linked;
-        return JSON.stringify(rest, Object.keys(rest).sort());
+        return stableJson(rest);
       })
       .sort(),
   );
@@ -47,7 +61,11 @@ export function carryManualDrilling<T extends DrillRow>(
   replaced: DrillRow[],
   added: T[],
 ): T[] {
-  const manual = replaced.filter(isManualDrilling);
+  // Строки с непросмотренным конфликтом тоже переносим, иначе при
+  // следующей отправке предупреждение пропадёт само.
+  const manual = replaced.filter(
+    (row) => isManualDrilling(row) || Boolean(row.drillConflict),
+  );
   if (manual.length === 0) return added;
   const used = new Set<DrillRow>();
   return added.map((row) => {
