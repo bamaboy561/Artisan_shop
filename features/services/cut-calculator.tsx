@@ -96,6 +96,8 @@ import {
   contourMillingProgram,
   grooveMillingProgram,
   describeChamfers,
+  hasCutEdge,
+  notchProblem,
   describeMilling,
   hasMilling,
   mergePrograms,
@@ -162,6 +164,12 @@ function drillingStateOf(details: DetailRow[], materialThickness: number) {
     const length = parsePositive(row.width);
     const width = parsePositive(row.height);
     const items = row.hardware ?? [];
+    const notchError =
+      length > 0 && width > 0 ? notchProblem(row.milling, length, width) : "";
+    if (notchError) {
+      status[row.id] = "error";
+      problemsById[row.id] = [`Вырез угла: ${notchError}`];
+    }
     if (items.length === 0) {
       if (row.partRole === "shelf" && !hasMilling(row.milling)) {
         status[row.id] = "none";
@@ -185,12 +193,15 @@ function drillingStateOf(details: DetailRow[], materialThickness: number) {
     ).filter(isDrillingError);
     if (problems.length > 0) {
       status[row.id] = "error";
-      problemsById[row.id] = problems.map((problem) => {
-        const item = items.find((entry) => entry.id === problem.itemId);
-        return item
-          ? `${HARDWARE[item.kind].label}: ${problem.text}`
-          : problem.text;
-      });
+      problemsById[row.id] = [
+        ...(problemsById[row.id] ?? []),
+        ...problems.map((problem) => {
+          const item = items.find((entry) => entry.id === problem.itemId);
+          return item
+            ? `${HARDWARE[item.kind].label}: ${problem.text}`
+            : problem.text;
+        }),
+      ];
     }
   }
   return { drillingStatus: status, drillingProblems: problemsById };
@@ -498,8 +509,10 @@ type GibLabMaterialGroup = {
 function chamferWorkshopLines(rows: CalculatedDetailRow[]) {
   return rows.flatMap((row) => {
     const note = describeChamfers(row.milling);
-    return note && row.milling?.chamfers?.some((item) => item.edge)
-      ? [`${row.title} × ${row.quantity}: ${note} (кромку по срезу — вручную)`]
+    return note && hasCutEdge(row.milling)
+      ? [
+          `${row.title} × ${row.quantity}: ${note} (кромку по срезу/вырезу — вручную)`,
+        ]
       : [];
   });
 }
@@ -1951,7 +1964,7 @@ function buildCuttingRequestMessage({
               ? `пазы ${estimate.milling.groove.toFixed(2)} м`
               : "",
             estimate.milling.chamfer > 0
-              ? `срезы углов ${estimate.milling.chamfer.toFixed(2)} м`
+              ? `срезы и вырезы углов ${estimate.milling.chamfer.toFixed(2)} м`
               : "",
           ]
             .filter(Boolean)
@@ -4585,9 +4598,9 @@ export function CutCalculator({
                     const old = previous.find((entry) => entry.id === item.id);
                     return Boolean(
                       old &&
-                        (old.count !== item.count ||
-                          old.offset !== item.offset ||
-                          !samePlaces(old.places, item.places)),
+                      (old.count !== item.count ||
+                        old.offset !== item.offset ||
+                        !samePlaces(old.places, item.places)),
                     );
                   });
                   const followHinge = (item: HardwareItem): HardwareItem => {

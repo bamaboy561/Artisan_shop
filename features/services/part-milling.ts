@@ -26,9 +26,99 @@ export type PartMilling = {
   // Срез угла по прямой (диагональный модуль шкафа): катет leg по обеим
   // сторонам угла, edge — кромка по срезу.
   chamfers?: PartChamfer[];
+  // Прямоугольный вырез угла (боковина подиума, ступеньки, Г-образная
+  // деталь): along — вдоль длины детали, across — вдоль ширины, edge —
+  // кромка по двум сторонам выреза.
+  notches?: PartNotch[];
 };
 
 export type PartChamfer = { corner: PartCorner; leg: number; edge: boolean };
+
+export type PartNotch = {
+  corner: PartCorner;
+  along: number;
+  across: number;
+  edge: boolean;
+};
+
+// Вырез, который можно сделать: обе стороны больше нуля и меньше детали.
+export function validNotches(
+  milling: PartMilling | undefined,
+  length = Infinity,
+  width = Infinity,
+) {
+  return (milling?.notches ?? []).filter(
+    (item) =>
+      CORNERS.includes(item.corner) &&
+      Number.isFinite(item.along) &&
+      Number.isFinite(item.across) &&
+      item.along > 0 &&
+      item.across > 0 &&
+      item.along < length &&
+      item.across < width,
+  );
+}
+
+// Длина реза выреза, мм: две его стороны.
+export function notchLength(notch: Pick<PartNotch, "along" | "across">) {
+  return notch.along + notch.across;
+}
+
+// Вырезы и срезы на одной стороне детали не должны заходить друг на
+// друга: возвращает текст ошибки или "".
+export function notchProblem(
+  milling: PartMilling | undefined,
+  length: number,
+  width: number,
+) {
+  const raw = milling?.notches ?? [];
+  for (const item of raw) {
+    if (!(item.along > 0 && item.across > 0)) {
+      return "У выреза укажите обе стороны больше нуля.";
+    }
+    if (item.along >= length || item.across >= width) {
+      return `Вырез ${Math.round(item.along)}×${Math.round(item.across)} мм не меньше самой детали ${Math.round(length)}×${Math.round(width)} мм.`;
+    }
+  }
+  const take = (corner: PartCorner) => {
+    const notch = validNotches(milling, length, width).find(
+      (item) => item.corner === corner,
+    );
+    if (notch) return { x: notch.along, y: notch.across };
+    const chamfer = validChamfers(milling, length, width).find(
+      (item) => item.corner === corner,
+    );
+    if (chamfer) return { x: chamfer.leg, y: chamfer.leg };
+    const radius = cornerRadius(milling, corner, length, width);
+    return { x: radius, y: radius };
+  };
+  const pairs: [PartCorner, PartCorner, "x" | "y", number][] = [
+    ["bottomLeft", "bottomRight", "x", length],
+    ["topLeft", "topRight", "x", length],
+    ["bottomLeft", "topLeft", "y", width],
+    ["bottomRight", "topRight", "y", width],
+  ];
+  for (const [a, b, axis, size] of pairs) {
+    if (take(a)[axis] + take(b)[axis] > size + 1e-6) {
+      return "Вырезы заходят друг на друга: уменьшите размеры.";
+    }
+  }
+  // Вырезы в противоположных углах пересекаются внутри детали, если
+  // заходят друг на друга и по длине, и по ширине.
+  const diagonals: [PartCorner, PartCorner][] = [
+    ["topLeft", "bottomRight"],
+    ["topRight", "bottomLeft"],
+  ];
+  for (const [a, b] of diagonals) {
+    if (
+      take(a).x + take(b).x > length + 1e-6 &&
+      take(a).y + take(b).y > width + 1e-6
+    ) {
+      return "Вырезы заходят друг на друга: уменьшите размеры.";
+    }
+  }
+  return "";
+}
 
 // Срез, который можно сделать: катет больше нуля и меньше сторон детали.
 export function validChamfers(
@@ -83,7 +173,8 @@ export function hasMilling(milling: PartMilling | undefined) {
     (Object.values(milling.corners).some((radius) => radius > 0) ||
       Object.values(milling.bevels).some((angle) => angle > 0) ||
       (milling.grooves?.length ?? 0) > 0 ||
-      (milling.chamfers?.length ?? 0) > 0),
+      (milling.chamfers?.length ?? 0) > 0 ||
+      (milling.notches?.length ?? 0) > 0),
   );
 }
 
@@ -150,6 +241,20 @@ export function sanitizeMilling(value: unknown): PartMilling | undefined {
       })
     : [];
   if (chamfers.length > 0) milling.chamfers = chamfers;
+  const rawNotches = (value as { notches?: unknown }).notches;
+  const notches = Array.isArray(rawNotches)
+    ? rawNotches.slice(0, 4).flatMap((item): PartNotch[] => {
+        if (!item || typeof item !== "object") return [];
+        const raw = item as Record<string, unknown>;
+        const corner = raw.corner as PartCorner;
+        if (!CORNERS.includes(corner)) return [];
+        const along = Math.min(number(raw.along), 5000);
+        const across = Math.min(number(raw.across), 5000);
+        if (!(along > 0 && across > 0)) return [];
+        return [{ corner, along, across, edge: raw.edge === true }];
+      })
+    : [];
+  if (notches.length > 0) milling.notches = notches;
   return hasMilling(milling) ? milling : undefined;
 }
 
@@ -188,65 +293,103 @@ export function rotateMilling(milling: PartMilling): PartMilling {
       corner: ROTATED_CORNER[chamfer.corner],
     }));
   }
+  if (milling.notches?.length) {
+    // Длина и ширина детали меняются местами — и стороны выреза тоже.
+    rotated.notches = milling.notches.map((notch) => ({
+      ...notch,
+      corner: ROTATED_CORNER[notch.corner],
+      along: notch.across,
+      across: notch.along,
+    }));
+  }
   return rotated;
 }
 
-// Контур детали со скруглёнными углами: обход против часовой стрелки от
-// левого нижнего угла, как контур детали в Базисе.
+// Контур детали со скруглёнными углами, срезами и вырезами углов: обход
+// против часовой стрелки от левого нижнего угла, как контур детали в Базисе.
 export function roundedContour(
   length: number,
   width: number,
   milling: PartMilling | undefined,
 ): GibLabContourElement[] {
-  // Срез угла — прямая между точками на сторонах; скругление на том же
-  // углу не делается.
+  // На одном углу: вырез важнее среза, срез важнее скругления.
+  const notches = new Map(
+    validNotches(milling, length, width).map((item) => [item.corner, item]),
+  );
   const chamferLeg = new Map(
     validChamfers(milling, length, width).map((item) => [
       item.corner,
       item.leg,
     ]),
   );
-  const r = (corner: PartCorner) =>
-    chamferLeg.get(corner) ?? cornerRadius(milling, corner, length, width);
-  const isChamfer = (corner: PartCorner) => chamferLeg.has(corner);
-  const bl = r("bottomLeft");
-  const br = r("bottomRight");
-  const tr = r("topRight");
-  const tl = r("topLeft");
   const elements: GibLabContourElement[] = [];
   const line = (x1: number, y1: number, x2: number, y2: number) => {
     if (Math.abs(x1 - x2) > 1e-6 || Math.abs(y1 - y2) > 1e-6) {
       elements.push({ type: 1, x1, y1, x2, y2 });
     }
   };
-  const arc = (
-    cx: number,
-    cy: number,
-    x1: number,
-    y1: number,
-    x2: number,
-    y2: number,
-  ) => elements.push({ type: 2, cx, cy, x1, y1, x2, y2, flag: 1 });
-
-  line(bl, 0, length - br, 0);
-  if (br > 0) {
-    if (isChamfer("bottomRight")) line(length - br, 0, length, br);
-    else arc(length - br, br, length - br, 0, length, br);
-  }
-  line(length, br, length, width - tr);
-  if (tr > 0) {
-    if (isChamfer("topRight")) line(length, width - tr, length - tr, width);
-    else arc(length - tr, width - tr, length, width - tr, length - tr, width);
-  }
-  line(length - tr, width, tl, width);
-  if (tl > 0) {
-    if (isChamfer("topLeft")) line(tl, width, 0, width - tl);
-    else arc(tl, width - tl, tl, width, 0, width - tl);
-  }
-  line(0, width - tl, 0, bl);
-  if (bl > 0) {
-    if (isChamfer("bottomLeft")) line(0, bl, bl, 0);
-    else arc(bl, bl, 0, bl, bl, 0);
+  // Угол, направления внутрь детали, и приходим ли к нему по
+  // горизонтальной стороне.
+  const geometry: Record<
+    PartCorner,
+    { x: number; y: number; dx: number; dy: number; horizontalIn: boolean }
+  > = {
+    bottomRight: { x: length, y: 0, dx: -1, dy: 1, horizontalIn: true },
+    topRight: { x: length, y: width, dx: -1, dy: -1, horizontalIn: false },
+    topLeft: { x: 0, y: width, dx: 1, dy: -1, horizontalIn: true },
+    bottomLeft: { x: 0, y: 0, dx: 1, dy: 1, horizontalIn: false },
+  };
+  const order: PartCorner[] = [
+    "bottomRight",
+    "topRight",
+    "topLeft",
+    "bottomLeft",
+  ];
+  const points = (corner: PartCorner) => {
+    const g = geometry[corner];
+    const notch = notches.get(corner);
+    const leg = chamferLeg.get(corner);
+    const radius = cornerRadius(milling, corner, length, width);
+    const ox = notch ? notch.along : (leg ?? radius);
+    const oy = notch ? notch.across : (leg ?? radius);
+    const onHorizontal = { x: g.x + g.dx * ox, y: g.y };
+    const onVertical = { x: g.x, y: g.y + g.dy * oy };
+    const inner = { x: g.x + g.dx * ox, y: g.y + g.dy * oy };
+    return {
+      in: g.horizontalIn ? onHorizontal : onVertical,
+      out: g.horizontalIn ? onVertical : onHorizontal,
+      inner,
+      kind: notch
+        ? "notch"
+        : leg !== undefined
+          ? "chamfer"
+          : radius > 0
+            ? "arc"
+            : "none",
+    };
+  };
+  let previous = points("bottomLeft").out;
+  for (const corner of order) {
+    const p = points(corner);
+    line(previous.x, previous.y, p.in.x, p.in.y);
+    if (p.kind === "notch") {
+      line(p.in.x, p.in.y, p.inner.x, p.inner.y);
+      line(p.inner.x, p.inner.y, p.out.x, p.out.y);
+    } else if (p.kind === "chamfer") {
+      line(p.in.x, p.in.y, p.out.x, p.out.y);
+    } else if (p.kind === "arc") {
+      elements.push({
+        type: 2,
+        cx: p.inner.x,
+        cy: p.inner.y,
+        x1: p.in.x,
+        y1: p.in.y,
+        x2: p.out.x,
+        y2: p.out.y,
+        flag: 1,
+      });
+    }
+    previous = p.out;
   }
 
   return elements;
@@ -278,10 +421,14 @@ export function contourMillingProgram(
     !CORNERS.some(
       (corner) => cornerRadius(milling, corner, length, width) > 0,
     ) &&
-    validChamfers(milling, length, width).length === 0
+    validChamfers(milling, length, width).length === 0 &&
+    validNotches(milling, length, width).length === 0
   ) {
     return null;
   }
+  // Вырезы, которые заходят друг на друга, дают неверный контур: в станок
+  // его не отдаём, деталь помечается ошибкой в калькуляторе.
+  if (notchProblem(milling, length, width)) return null;
   const project = buildGibLabProject({
     modelName: "Artisan",
     orderName: "",
@@ -420,7 +567,11 @@ export function millingMeters(
   if (!milling || !(length > 0 && width > 0))
     return { curve: 0, bevel: 0, groove: 0, chamfer: 0, chamferEdge: 0 };
   const chamfers = validChamfers(milling, length, width);
-  const chamferCorners = new Set(chamfers.map((item) => item.corner));
+  const notches = validNotches(milling, length, width);
+  const chamferCorners = new Set([
+    ...chamfers.map((item) => item.corner),
+    ...notches.map((item) => item.corner),
+  ]);
   const curve = CORNERS.reduce(
     (sum, corner) =>
       chamferCorners.has(corner)
@@ -428,11 +579,24 @@ export function millingMeters(
         : sum + (Math.PI * cornerRadius(milling, corner, length, width)) / 2,
     0,
   );
-  const chamfer = chamfers.reduce((sum, item) => sum + chamferLength(item), 0);
-  const chamferEdge = chamfers.reduce(
-    (sum, item) => (item.edge ? sum + chamferLength(item) : sum),
-    0,
+  // Вырезы углов режутся той же фрезой по прямой, что и срезы, и
+  // считаются вместе с ними по цене «Срез угла» за метр.
+  const notchCorners = new Set(notches.map((item) => item.corner));
+  const plainChamfers = chamfers.filter(
+    (item) => !notchCorners.has(item.corner),
   );
+  const chamfer =
+    plainChamfers.reduce((sum, item) => sum + chamferLength(item), 0) +
+    notches.reduce((sum, item) => sum + notchLength(item), 0);
+  const chamferEdge =
+    plainChamfers.reduce(
+      (sum, item) => (item.edge ? sum + chamferLength(item) : sum),
+      0,
+    ) +
+    notches.reduce(
+      (sum, item) => (item.edge ? sum + notchLength(item) : sum),
+      0,
+    );
   const bevel = (Object.keys(milling.bevels) as PartSide[]).reduce(
     (sum, side) =>
       milling.bevels[side] > 0
@@ -457,12 +621,29 @@ export function millingMeters(
 // Срезы углов для цеха: «срез угла 1592×1592 мм правый верхний, кромка
 // по срезу 2251 мм».
 export function describeChamfers(milling: PartMilling | undefined) {
-  return validChamfers(milling)
-    .map(
+  const notchCorners = new Set(
+    validNotches(milling).map((item) => item.corner),
+  );
+  return [
+    ...validChamfers(milling)
+      .filter((item) => !notchCorners.has(item.corner))
+      .map(
+        (item) =>
+          `срез угла ${Math.round(item.leg)}×${Math.round(item.leg)} мм ${CORNER_LABELS[item.corner].toLowerCase()}${item.edge ? `, кромка по срезу ${Math.round(chamferLength(item))} мм` : ""}`,
+      ),
+    ...validNotches(milling).map(
       (item) =>
-        `срез угла ${Math.round(item.leg)}×${Math.round(item.leg)} мм ${CORNER_LABELS[item.corner].toLowerCase()}${item.edge ? `, кромка по срезу ${Math.round(chamferLength(item))} мм` : ""}`,
-    )
-    .join("; ");
+        `вырез угла ${fixed(item.along).replace(".", ",")}×${fixed(item.across).replace(".", ",")} мм ${CORNER_LABELS[item.corner].toLowerCase()} (по длине × по ширине)${item.edge ? `, кромка по вырезу ${Math.round(notchLength(item))} мм` : ""}`,
+    ),
+  ].join("; ");
+}
+
+// Есть ли на детали кромка по срезу или вырезу — её в GibLab не задать.
+export function hasCutEdge(milling: PartMilling | undefined) {
+  return Boolean(
+    milling?.chamfers?.some((item) => item.edge) ||
+    milling?.notches?.some((item) => item.edge),
+  );
 }
 
 // Обработка, которая не идёт программой станка (скосы торцов), и пазы со
@@ -470,9 +651,10 @@ export function describeChamfers(milling: PartMilling | undefined) {
 // описываются отдельно: describeChamfers.
 export function describeMilling(milling: PartMilling | undefined) {
   if (!milling) return "";
-  const chamferCorners = new Set(
-    validChamfers(milling).map((item) => item.corner),
-  );
+  const chamferCorners = new Set([
+    ...validChamfers(milling).map((item) => item.corner),
+    ...validNotches(milling).map((item) => item.corner),
+  ]);
   const corners = CORNERS.filter(
     (corner) => milling.corners[corner] > 0 && !chamferCorners.has(corner),
   ).map(

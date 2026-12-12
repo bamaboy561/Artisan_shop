@@ -44,8 +44,11 @@ import {
   hasMilling,
   LED_GROOVE,
   millingMeters,
+  notchProblem,
+  type PartCorner,
   type PartGroove,
   type PartMilling,
+  type PartNotch,
 } from "./part-milling";
 import { formatSitePrice } from "@/features/cutting/site-prices";
 import { HardwarePicker } from "./drilling-picker";
@@ -1869,13 +1872,15 @@ export function DrillingEditor({
     return (
       (meters.curve * prices.milling +
         meters.bevel * prices.bevel +
-        meters.groove * prices.groove) *
+        meters.groove * prices.groove +
+        meters.chamfer * prices.cornerCut) *
       quantity
     );
   }, [
     length,
     milling,
     prices.bevel,
+    prices.cornerCut,
     prices.groove,
     prices.milling,
     quantity,
@@ -1888,6 +1893,30 @@ export function DrillingEditor({
     onMillingChange(hasMilling(updated) ? updated : undefined);
   };
   const grooves = milling?.grooves ?? [];
+  const setNotches = (notches: PartNotch[]) => {
+    const base = milling ?? emptyMilling();
+    const updated: PartMilling = { ...base, notches };
+    if (notches.length === 0) delete updated.notches;
+    onMillingChange(hasMilling(updated) ? updated : undefined);
+  };
+  const notches = milling?.notches ?? [];
+  const notchError = notchProblem(milling, length, width);
+  // Блок «Фрезеровка» открыт, если она есть или её попросили с первого
+  // экрана.
+  const [millingOpen, setMillingOpen] = useState(() => hasMilling(milling));
+  const millingBox = useRef<HTMLDetailsElement>(null);
+  const openMilling = () => {
+    setRoleScreen(false);
+    setMillingOpen(true);
+    window.setTimeout(
+      () =>
+        millingBox.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        }),
+      60,
+    );
+  };
   const price = useMemo(
     () =>
       priceDrilling(
@@ -2073,6 +2102,7 @@ export function DrillingEditor({
             hasHoles={value.length > 0}
             onResult={applyStart}
             onSkip={() => setRoleScreen(false)}
+            onMilling={openMilling}
             onImport={onImport}
             roleTiles={
               <RoleTiles
@@ -2863,13 +2893,142 @@ export function DrillingEditor({
               />
 
               <details
-                open={hasMilling(milling)}
-                className="rounded-xl border border-[color:var(--line)] px-3 py-2"
+                ref={millingBox}
+                open={millingOpen}
+                onToggle={(event) => setMillingOpen(event.currentTarget.open)}
+                className="scroll-mt-2 rounded-xl border border-[color:var(--line)] px-3 py-2"
               >
                 <summary className="cursor-pointer text-[13px] font-semibold">
-                  Фрезеровка: скругления, скосы, пазы
+                  Фрезеровка: вырез угла, скругления, скосы, пазы
                 </summary>
                 <div className="mt-3 grid gap-3">
+                  <div className="grid gap-2">
+                    {notches.map((notch, index) => {
+                      const change = (patch: Partial<PartNotch>) =>
+                        setNotches(
+                          notches.map((item, itemIndex) =>
+                            itemIndex === index ? { ...item, ...patch } : item,
+                          ),
+                        );
+                      return (
+                        <div
+                          key={index}
+                          className="grid gap-2 rounded-lg bg-[var(--surface)] p-2"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[12px] font-semibold">
+                            Вырез угла {index + 1}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setNotches(
+                                  notches.filter(
+                                    (_, itemIndex) => itemIndex !== index,
+                                  ),
+                                )
+                              }
+                              className="text-[12px] font-normal text-[var(--muted)] underline underline-offset-2"
+                            >
+                              Убрать
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                            <label className="col-span-2 grid gap-1 text-[11px] text-[var(--muted)] sm:col-span-1">
+                              Угол
+                              <select
+                                className={inputClass}
+                                value={notch.corner}
+                                onChange={(event) =>
+                                  change({
+                                    corner: event.target.value as PartCorner,
+                                  })
+                                }
+                              >
+                                {CORNERS.map((corner) => (
+                                  <option
+                                    key={corner}
+                                    value={corner}
+                                    disabled={
+                                      corner !== notch.corner &&
+                                      notches.some(
+                                        (item) => item.corner === corner,
+                                      )
+                                    }
+                                  >
+                                    {CORNER_LABELS[corner]}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <NumberField
+                              label={`По длине (${length}), мм`}
+                              value={notch.along}
+                              invalid={
+                                !(notch.along > 0 && notch.along < length)
+                              }
+                              onChange={(along) => change({ along })}
+                            />
+                            <NumberField
+                              label={`По ширине (${width}), мм`}
+                              value={notch.across}
+                              invalid={
+                                !(notch.across > 0 && notch.across < width)
+                              }
+                              onChange={(across) => change({ across })}
+                            />
+                          </div>
+                          <label className="flex items-center gap-2 text-[12px]">
+                            <input
+                              type="checkbox"
+                              checked={notch.edge}
+                              onChange={(event) =>
+                                change({ edge: event.target.checked })
+                              }
+                            />
+                            Кромка по вырезу (
+                            {Math.round(notch.along + notch.across)} мм)
+                          </label>
+                        </div>
+                      );
+                    })}
+                    {notchError ? (
+                      <p
+                        role="alert"
+                        className="text-[12px] leading-5 text-[#b42318]"
+                      >
+                        {notchError}
+                      </p>
+                    ) : null}
+                    {notches.length < 4 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const corner =
+                            CORNERS.find(
+                              (item) =>
+                                !notches.some((notch) => notch.corner === item),
+                            ) ?? "topLeft";
+                          setNotches([
+                            ...notches,
+                            {
+                              corner,
+                              along: Math.round(length / 2),
+                              across: Math.round(width / 2),
+                              edge: false,
+                            },
+                          ]);
+                        }}
+                        className="justify-self-start rounded-full border border-[color:var(--line)] px-3 py-1.5 text-[13px] font-medium"
+                      >
+                        + Вырез угла (Г-образная деталь, ступенька)
+                      </button>
+                    ) : null}
+                    <p className="text-[12px] leading-5 text-[var(--muted)]">
+                      Вводите размер всей заготовки, а вырез — отдельно: сколько
+                      мм убрать по длине и по ширине от выбранного угла. Чертёж
+                      слева сразу покажет форму. Внутренний угол выреза остаётся
+                      со скруглением радиусом фрезы.
+                    </p>
+                  </div>
                   <div className="grid gap-2">
                     {grooves.map((groove, index) => {
                       const change = (patch: Partial<PartGroove>) =>
@@ -3005,12 +3164,12 @@ export function DrillingEditor({
                     ))}
                   </div>
                   <p className="text-[12px] leading-5 text-[var(--muted)]">
-                    Скругление и паз уходят в файл GibLab фрезеровкой, скос — в
-                    заявку и в название детали. Паз идёт по лицевой пласти на
-                    всю длину края.{" "}
+                    Вырез, скругление и паз уходят в файл GibLab фрезеровкой,
+                    скос — в заявку и в название детали. Паз идёт по лицевой
+                    пласти на всю длину края.{" "}
                     {millingCost > 0
-                      ? `На ${quantity} шт.: ${formatPrice(Math.round(millingCost))} по прайсу за метр (скругления ${formatSitePrice(prices.milling)} сом/м, скосы ${formatSitePrice(prices.bevel)} сом/м, пазы ${formatSitePrice(prices.groove)} сом/м).`
-                      : `Цена за метр: скругления ${formatSitePrice(prices.milling)} сом, скосы ${formatSitePrice(prices.bevel)} сом, пазы ${formatSitePrice(prices.groove)} сом.`}
+                      ? `На ${quantity} шт.: ${formatPrice(Math.round(millingCost))} по прайсу за метр (вырезы ${formatSitePrice(prices.cornerCut)} сом/м, скругления ${formatSitePrice(prices.milling)} сом/м, скосы ${formatSitePrice(prices.bevel)} сом/м, пазы ${formatSitePrice(prices.groove)} сом/м).`
+                      : `Цена за метр: вырезы ${formatSitePrice(prices.cornerCut)} сом, скругления ${formatSitePrice(prices.milling)} сом, скосы ${formatSitePrice(prices.bevel)} сом, пазы ${formatSitePrice(prices.groove)} сом.`}
                   </p>
                 </div>
               </details>
