@@ -496,18 +496,18 @@ model OrderItem {
 }
 
 model Request {
-  id                    String                  @id @default(cuid())
-  number                String?                 @unique
+  id                    String           @id @default(cuid())
+  number                String?          @unique
   type                  RequestType
-  status                RequestStatus           @default(NEW)
+  status                RequestStatus    @default(NEW)
   subject               String
   message               String?
   userId                String?
-  user                  User?                   @relation("CustomerRequests", fields: [userId], references: [id], onDelete: SetNull)
+  user                  User?            @relation("CustomerRequests", fields: [userId], references: [id], onDelete: SetNull)
   managerId             String?
-  manager               User?                   @relation("ManagerRequests", fields: [managerId], references: [id], onDelete: SetNull)
+  manager               User?            @relation("ManagerRequests", fields: [managerId], references: [id], onDelete: SetNull)
   productId             String?
-  product               Product?                @relation(fields: [productId], references: [id], onDelete: SetNull)
+  product               Product?         @relation(fields: [productId], references: [id], onDelete: SetNull)
   contactName           String
   contactPhone          String
   contactEmail          String?
@@ -517,23 +517,23 @@ model Request {
   cuttingSheetCount     Int?
   cuttingEdgeMeters     Float?
   edgeOption            String?
-  deliveryNeeded        Boolean                 @default(false)
+  deliveryNeeded        Boolean          @default(false)
   addressText           String?
   estimatedBudget       Int?
   quotedTotal           Int?
-  productionComment     String?                 @db.Text
+  productionComment     String?          @db.Text
   cuttingStage          CuttingStage?
   cuttingPickupCell     String?
   cuttingStageUpdatedAt DateTime?
   files                 RequestFile[]
   managerNotes          ManagerNote[]
-  linkedOrders          Order[]                 @relation("RequestLinkedOrders")
+  linkedOrders          Order[]          @relation("RequestLinkedOrders")
   productionPlan        ProductionPlan?
   cuttingWorkflow       CuttingWorkflow?
   materialLines         RequestMaterialLine[]
   snapshot              CuttingRequestSnapshot?
-  createdAt             DateTime                @default(now())
-  updatedAt             DateTime                @updatedAt
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
 
   @@index([userId, status, createdAt])
   @@index([managerId, status])
