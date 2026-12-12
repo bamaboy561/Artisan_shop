@@ -12,6 +12,7 @@ import {
   ArrowUp,
   DoorClosed,
   DoorOpen,
+  FileText,
   Plus,
   Scissors,
   X,
@@ -58,6 +59,7 @@ import {
 } from "./constructor-shell";
 import { ProjectSaveBox } from "./project-save";
 import styles from "./constructor.module.css";
+import { workshopPackHtml } from "./workshop-pack";
 import { RoomFields, SiteNotes, SiteQuestions } from "./room-fields";
 import { DecorStep } from "./decor-grid";
 import { formatSom } from "./estimate";
@@ -526,6 +528,58 @@ export function KitchenConstructor({
         "Браузер не дал передать детали в калькулятор. Разрешите сохранение данных сайта или откройте страницу в другом браузере.",
       );
     }
+  };
+
+  // «Комплект для цеха»: все детали с чертежами присадки, ХДФ, фурнитура
+  // и столешница с вырезами — одной страницей на печать.
+  const printWorkshop = () => {
+    const tab = window.open("", "_blank");
+    if (!tab) {
+      setError("Браузер не дал открыть вкладку. Разрешите всплывающие окна.");
+      return;
+    }
+    const bodyName = bodyDecor?.name ?? `ЛДСП ${thickness} мм`;
+    const facadeName = facadeDecor?.name ?? bodyName;
+    const facadeThickness = facadeDecor?.thickness ?? thickness;
+    const html = workshopPackHtml({
+      title: `${spec.name.trim() || "Кухня"}: ${KITCHEN_LAYOUTS[spec.layout].toLowerCase()}, ${walls
+        .map((wall) => sizeFormatter.format(wall.length))
+        .join(" + ")} мм`,
+      subtitle: [
+        `Корпуса: ${bodyName}`,
+        sameDecor ? "" : `Фасады: ${facadeName}`,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      parts: result.parts.map((part) => {
+        const facade = isFacade(part);
+        const code = moduleCode(part.title);
+        return {
+          name: `${code ? `${code} ` : ""}${partLabel(part.title)}`,
+          length: part.length,
+          width: part.width,
+          thickness: facade ? facadeThickness : thickness,
+          quantity: part.quantity,
+          edgedSides: part.edgedSides,
+          edgeText: edgeDescription(part.edgedSides),
+          material: facade ? facadeName : bodyName,
+          hardware: part.hardware,
+          milling: part.milling,
+          fixedGrain: part.fixedGrain,
+        };
+      }),
+      sheets: hdf.map((sheet) => ({
+        name: "ХДФ: задние стенки и дно ящиков",
+        size: `${sheet.size} мм`,
+        count: sheet.count,
+      })),
+      fittings,
+      steps: [],
+      notes: countertopNote ? [countertopNote] : [],
+    });
+    tab.document.open();
+    tab.document.write(html);
+    tab.document.close();
   };
 
   // Блок с полки ставится в точку макета: к стене и между соседями.
@@ -1040,6 +1094,17 @@ export function KitchenConstructor({
             <FittingsPanel lines={fittings} products={fittingProducts} />
           </More>
         ) : null}
+        <div className="border-t border-[color:var(--line)] py-3">
+          <button
+            type="button"
+            disabled={blocked}
+            onClick={printWorkshop}
+            className={secondaryButton}
+          >
+            <FileText className="size-4" />
+            Комплект для цеха: чертежи и присадка
+          </button>
+        </div>
         <More
           title={`Детали, ${plural(partCount, ["деталь", "детали", "деталей"])}`}
         >
