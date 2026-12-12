@@ -93,3 +93,15 @@ test("кухня П: ряды напротив друг друга", () => {
   };
   assert.deepEqual(kitchenNotes(wide), []);
 });
+
+test("карго выдвигается на ход механизма, а не на ширину", () => {
+  const cargo: CabinetSpec = {
+    ...base,
+    width: 200,
+    doors: 1,
+    drawers: 0,
+    pullOut: true,
+  };
+  const notes = cabinetNotes({ ...cargo, room: { front: 400 } });
+  assert.match(notes[0].text, /выдвижной фасад \(карго\) выходит на 530 мм/);
+});

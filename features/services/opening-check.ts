@@ -8,7 +8,8 @@
 //   фасад с ручкой (толщина плиты + 30 мм);
 // - посудомойка и духовка — дверь откидывается вниз: посудомойка на высоту
 //   фасада, духовка — около 550 мм (типовая, сверяйте с паспортом);
-// - холодильник — дверь на ширину места.
+// - холодильник — дверь на ширину места;
+// - выдвижной фасад (карго) — на глубину корпуса − 60 мм плюс ручка.
 // Проход, где можно стоять с открытым ящиком, — от 900 мм, вдвоём — от
 // 1200 мм (обычная рекомендация для кухонь).
 
@@ -21,6 +22,8 @@ import type {
 import type { SiteNote, SiteRoom } from "./site-measure";
 
 export const HANDLE_REACH = 30;
+// Карго выдвигается на глубину корпуса минус 60 мм (cabinet-model.ts).
+export const CARGO_REAR = 60;
 export const OVEN_DOOR = 550;
 export const PASSAGE_MIN = 900;
 export const PASSAGE_TWO = 1200;
@@ -40,12 +43,19 @@ type Swing = { what: string; reach: number };
 
 // На сколько выходит вперёд самый длинный фасад корпуса.
 function cabinetSwing(
-  spec: Pick<CabinetSpec, "kind" | "doors" | "doorStyle">,
+  spec: Pick<CabinetSpec, "kind" | "doors" | "doorStyle" | "depth" | "pullOut">,
   result: CabinetResult,
   t: number,
 ): Swing | null {
   const swings: Swing[] = [];
-  if (spec.kind !== "kupe" && spec.doors > 0 && result.doorWidth > 0) {
+  // Выдвижной фасад (карго) едет вперёд на ход механизма — как в 3D:
+  // глубина корпуса − 60 мм, плюс ручка.
+  if (spec.pullOut) {
+    swings.push({
+      what: "выдвижной фасад (карго)",
+      reach: Math.max(0, spec.depth - CARGO_REAR) + HANDLE_REACH,
+    });
+  } else if (spec.kind !== "kupe" && spec.doors > 0 && result.doorWidth > 0) {
     swings.push(
       spec.doorStyle === "folding" && result.leafWidth
         ? { what: "складная дверь", reach: result.leafWidth }
