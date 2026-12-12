@@ -1616,7 +1616,13 @@ export function buildCabinet(
     });
     if (doors === 1) {
       const side = hingeRight ? "top" : "bottom";
-      parts.push(leaf(", створка у боковины", side));
+      // Левая и правая створка — зеркальные: подпись говорит, где петли.
+      parts.push(
+        leaf(
+          `, створка у боковины (петли ${hingeRight ? "справа" : "слева"})`,
+          side,
+        ),
+      );
       parts.push(leaf(", створка средняя", null));
     } else {
       parts.push(leaf(" левая, створка у боковины", "bottom"));
@@ -1640,7 +1646,14 @@ export function buildCabinet(
       hardware: lift ? [] : [hingeItem(hingeKind, hingeSide, hingePlaces)],
     });
     if (doors === 1) {
-      parts.push(door("", hingeRight ? "top" : "bottom"));
+      // Одна дверь — зеркальная деталь: подпись говорит, с какой стороны
+      // петли, чтобы в цеху не перепутали сторону присадки.
+      parts.push(
+        door(
+          lift ? "" : ` (петли ${hingeRight ? "справа" : "слева"})`,
+          hingeRight ? "top" : "bottom",
+        ),
+      );
       if (blind) {
         parts.push({
           title: `${name}: заглушка`,

@@ -107,6 +107,11 @@ import { workshopPackHtml } from "./workshop-pack";
 import { RoomFields, SiteNotes, SiteQuestions } from "./room-fields";
 import { ProjectSaveBox } from "./project-save";
 import {
+  carryManualDrilling,
+  hardwareSignature,
+  type DrillRow,
+} from "@/features/services/drilling-manual";
+import {
   AssemblyStepCard,
   FittingsPanel,
   instructionHtml,
@@ -205,6 +210,8 @@ function partsToDraftRows(
     ),
     orientationMode: part.fixedGrain ? "fixed" : "free",
     ...(part.hardware?.length ? { hardware: part.hardware } : {}),
+    // Отпечаток присадки конструктора: по нему видно ручные правки.
+    drillSource: hardwareSignature(part.hardware),
     ...(part.milling ? { milling: part.milling } : {}),
     ...(part.group ? { group: part.group } : {}),
     ...(presetId ? { presetId } : {}),
@@ -238,6 +245,8 @@ export function sendBatchesToCalculator(batches: CalculatorBatch[]) {
       batch.parts.flatMap((part) => (part.group ? [part.group.id] : [])),
     ),
   );
+  // Прежние строки той же мебели: с них переносим ручную присадку.
+  const replaced: DrillRow[] = [];
   const kept = (Array.isArray(draft.details) ? draft.details : []).filter(
     (row: unknown) => {
       if (!row || typeof row !== "object") return false;
@@ -246,13 +255,19 @@ export function sendBatchesToCalculator(batches: CalculatorBatch[]) {
         height?: unknown;
         group?: { id?: unknown };
       };
-      if (item.group && groupIds.has(String(item.group.id))) return false;
+      if (item.group && groupIds.has(String(item.group.id))) {
+        replaced.push(row as DrillRow);
+        return false;
+      }
       // Пустая строка калькулятора — не деталь.
       return Boolean(item.group || (item.width && item.height));
     },
   );
-  const added = batches.flatMap((batch, index) =>
-    partsToDraftRows(batch.parts, batch.presetId, index + 1),
+  const added = carryManualDrilling(
+    replaced,
+    batches.flatMap((batch, index) =>
+      partsToDraftRows(batch.parts, batch.presetId, index + 1),
+    ),
   );
   window.localStorage.setItem(
     CALCULATOR_DRAFT_KEY,
