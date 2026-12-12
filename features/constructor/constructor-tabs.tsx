@@ -127,8 +127,10 @@ export function ConstructorTabs({
     pendingHandled.current = true;
     const pending = readPendingProject();
     if (!pending) return;
-    clearPendingProject();
+    // Копию в браузере стираем только после того, как кабинет её принял:
+    // не сохранилось — обновите страницу, попробуем ещё раз.
     const restore = (id: string | null) => {
+      if (id) clearPendingProject();
       setOpened({ id: id ?? "", name: pending.name, data: pending.payload });
       setProduct(pending.payload.product);
       if (pending.payload.product === "wardrobe") {
@@ -139,7 +141,11 @@ export function ConstructorTabs({
       window.history.replaceState(
         null,
         "",
-        id ? `/konstruktor?project=${id}` : "/konstruktor",
+        id
+          ? `/konstruktor?project=${id}`
+          : signedIn
+            ? "/konstruktor?save=1"
+            : "/konstruktor",
       );
     };
     if (!signedIn) {
@@ -168,7 +174,9 @@ export function ConstructorTabs({
       id: saved.product === product ? saved.id : null,
       name: saved.product === product ? saved.name : "",
       onSaved: (next) => {
-        setSaved({ ...next, product });
+        setSaved({ id: next.id, name: next.name, product });
+        // Вернутся на эту вкладку — откроется сохранённое, под тем же id.
+        setOpened({ id: next.id, name: next.name, data: next.payload });
         window.history.replaceState(
           null,
           "",

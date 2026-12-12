@@ -22,7 +22,11 @@ export type ProjectState = {
   signedIn: boolean;
   id: string | null;
   name: string;
-  onSaved: (project: { id: string; name: string }) => void;
+  onSaved: (project: {
+    id: string;
+    name: string;
+    payload: ConstructorProjectPayload;
+  }) => void;
 };
 
 const ProjectContext = createContext<ProjectState | null>(null);
@@ -118,7 +122,7 @@ export function ProjectSaveBox({
         setMessage({ tone: "error", text: result.message });
         return;
       }
-      project.onSaved({ id: result.id, name: projectName });
+      project.onSaved({ id: result.id, name: projectName, payload });
       setName(projectName);
       setMessage({
         tone: "ok",
