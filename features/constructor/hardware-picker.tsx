@@ -1,7 +1,11 @@
 "use client";
 
 import { inputClass } from "@/features/services/number-field";
+import { connectorModel } from "@/features/services/connector-models";
+import { hingeModel } from "@/features/services/hinge-models";
 import {
+  CONNECTOR_ORDER,
+  CONNECTOR_SYSTEMS,
   DRAWER_SYSTEMS,
   DRAWER_SYSTEM_ORDER,
   HINGE_SYSTEMS,
@@ -22,6 +26,9 @@ export function HardwarePicker({
   hinges,
   shelves = true,
   lift = false,
+  connector = false,
+  folding = false,
+  kupe = false,
 }: {
   value: CabinetHardware | undefined;
   onChange: (next: CabinetHardware) => void;
@@ -29,6 +36,11 @@ export function HardwarePicker({
   hinges: boolean;
   shelves?: boolean;
   lift?: boolean;
+  // Корпус на эксцентриках: выбор модели стяжки.
+  connector?: boolean;
+  // Есть складные двери или двери-купе: показать, как их сверлим.
+  folding?: boolean;
+  kupe?: boolean;
 }) {
   const current = value ?? {};
   const set = (patch: Partial<CabinetHardware>) =>
@@ -97,6 +109,29 @@ export function HardwarePicker({
           </select>
         </label>
       ) : null}
+      {connector ? (
+        <label className="grid gap-1 text-[12px] text-[var(--muted)]">
+          Стяжка корпуса
+          <select
+            className={inputClass}
+            value={current.connector ?? "cam15-34"}
+            onChange={(event) =>
+              set({
+                connector: event.target.value as CabinetHardware["connector"],
+              })
+            }
+          >
+            {CONNECTOR_ORDER.map((id) => (
+              <option key={id} value={id}>
+                {CONNECTOR_SYSTEMS[id].label}
+              </option>
+            ))}
+          </select>
+          <span className="text-[11px] leading-4">
+            {CONNECTOR_SYSTEMS[current.connector ?? "cam15-34"].hint}
+          </span>
+        </label>
+      ) : null}
       {lift ? (
         <label className="grid gap-1 text-[12px] text-[var(--muted)]">
           Подъёмный механизм
@@ -116,7 +151,102 @@ export function HardwarePicker({
           <span className="text-[11px] leading-4">{liftSystem.hint}</span>
         </label>
       ) : null}
+      <DrillingNotes
+        value={current}
+        drawers={drawers}
+        hinges={hinges}
+        shelves={shelves}
+        connector={connector}
+        folding={folding}
+        kupe={kupe}
+      />
     </>
+  );
+}
+
+// Что меняется в присадке и деталях от выбранной фурнитуры: человек видит,
+// что система — не просто товар в списке.
+const mm = (value: number | undefined) => String(value ?? "").replace(".", ",");
+
+export function drillingNotes(
+  value: CabinetHardware | undefined,
+  show: {
+    drawers?: boolean;
+    hinges?: boolean;
+    shelves?: boolean;
+    connector?: boolean;
+    folding?: boolean;
+    kupe?: boolean;
+  },
+): string[] {
+  const notes: string[] = [];
+  if (show.hinges) {
+    const hinge = HINGE_SYSTEMS[value?.hinges ?? "standard"];
+    const model = hingeModel(hinge.model);
+    notes.push(
+      model
+        ? `Петли: чашка Ø35 × ${mm(hinge.cupDepth)} и крепёж ${model.pattern.spacing} × ${mm(model.pattern.offset)} мм (Ø${mm(hinge.pilot?.diameter)}); планка на боковине — 37 мм от края, шаг 32.`
+        : `Петли: чашка Ø35 × ${mm(hinge.cupDepth)}; планка на боковине — 37 мм от края, шаг 32.`,
+    );
+  }
+  if (show.drawers) {
+    const drawer = DRAWER_SYSTEMS[value?.drawers ?? "ball"];
+    notes.push(
+      drawer.box
+        ? `Ящики: направляющие под коробом, кернения на боковинах в ${drawer.screwLine} мм над низом короба, от 37 мм по шагу 32. Короб уже проёма, дно из плиты на ${drawer.box.bottomRecess} мм выше низа, в торцах боковин Ø${drawer.box.hook.diameter} × ${drawer.box.hook.depth} под крючок.`
+        : "Ящики: направляющие сбоку, кернения на боковинах по центру короба, от 37 мм по шагу 32. Короб уже проёма на 26 мм, дно ХДФ снизу.",
+    );
+  }
+  if (show.connector) {
+    const model = connectorModel(value?.connector ?? "cam15-34");
+    if (model) {
+      notes.push(
+        `Стяжка: ${model.holes.map((hole) => `Ø${hole.diameter} × ${hole.depth}`).join(" и ")} в крыше и дне (${model.indent} мм от торца), в боковине Ø${model.partner.diameter} × ${model.partner.depth}.`,
+      );
+    }
+  }
+  if (show.shelves) {
+    const support = SHELF_SUPPORTS[value?.shelves ?? "pin"];
+    notes.push(
+      `Полкодержатели: Ø5 × ${support.pinDepth ?? 12} в боковинах.${support.shelfNote ? ` ${support.shelfNote}` : ""}`,
+    );
+  }
+  if (show.folding) {
+    notes.push(
+      "Складные двери Hettich WingLine L: створка 250–600 мм, высота до 2400, плита 16–25; петель на створку по высоте 2–5, чашка Ø35 × 13. Каретка и петли между створками — по кондуктору.",
+    );
+  }
+  if (show.kupe) {
+    notes.push(
+      "Двери-купе Hettich TopLine L: в каждой двери Ø5 × 12 под ролики сверху и снизу — ряды в 10 и 42 мм от края, в 68 и 132 мм от боков.",
+    );
+  }
+  return notes;
+}
+
+function DrillingNotes({
+  value,
+  ...show
+}: {
+  value: CabinetHardware;
+  drawers: boolean;
+  hinges: boolean;
+  shelves: boolean;
+  connector: boolean;
+  folding: boolean;
+  kupe: boolean;
+}) {
+  const notes = drillingNotes(value, show);
+  if (notes.length === 0) return null;
+  return (
+    <div className="grid gap-1 rounded-xl bg-[var(--surface)] p-3 text-[12px] leading-5">
+      <p className="font-medium">Присадка под эту фурнитуру</p>
+      {notes.map((note) => (
+        <p key={note} className="text-[var(--muted)]">
+          {note}
+        </p>
+      ))}
+    </div>
   );
 }
 
