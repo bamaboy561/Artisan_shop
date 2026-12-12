@@ -14,6 +14,10 @@ import {
   Scissors,
 } from "lucide-react";
 
+import {
+  siteQuestions,
+  wardrobeSiteNotes,
+} from "@/features/services/site-measure";
 import { guessDecorColor } from "@/features/bazis/decor-color";
 import {
   decorPattern,
@@ -97,6 +101,7 @@ import { DecorStep } from "./decor-grid";
 import { formatSom } from "./estimate";
 import { useEstimate } from "./use-estimate";
 import { HardwarePicker } from "./hardware-picker";
+import { RoomFields, SiteNotes, SiteQuestions } from "./room-fields";
 import { ProjectSaveBox } from "./project-save";
 import {
   AssemblyStepCard,
@@ -871,6 +876,8 @@ export function FurnitureConstructor({
     onKindChange?.(next);
   };
   const blocked = result.problems.length > 0;
+  // Замер: потолок и плинтус. Всё шкафу целиком, с угловой частью.
+  const siteNotes = wardrobeSiteNotes(spec);
 
   const sizeStep = (
     <>
@@ -1011,6 +1018,8 @@ export function FurnitureConstructor({
           onChange={(plinth) => set({ plinth })}
         />
       ) : null}
+      <RoomFields room={spec.room} onChange={(room) => set({ room })} />
+      <SiteNotes notes={siteNotes} />
     </>
   );
 
@@ -1590,6 +1599,7 @@ export function FurnitureConstructor({
   const summaryStep = (
     <>
       <StepHead title="Итог" hint={cabinetGroupLabel(spec)} />
+      <SiteNotes notes={siteNotes} />
       {estimate ? (
         <EstimateRows estimate={estimate} fittings={fittingsCost} />
       ) : null}
@@ -1618,6 +1628,7 @@ export function FurnitureConstructor({
           </More>
         ) : null}
         <More title={`Детали, ${partsText}`}>{partsTable}</More>
+        <SiteQuestions questions={siteQuestions("wardrobe", spec.room)} />
         <div className="border-t border-[color:var(--line)] pt-3">
           <button
             type="button"

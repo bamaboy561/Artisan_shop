@@ -14,6 +14,7 @@
 // У двери длина — высота, ширина — ширина двери, петли по нижнему или
 // верхнему краю чертежа (левая и правая дверь).
 
+import type { SiteRoom } from "./site-measure";
 import {
   doorHingePlaces,
   hingeHeights as hingeHeightsAvoiding,
@@ -403,6 +404,8 @@ export const CABINET_JOINTS: Record<
 
 export type CabinetSpec = {
   kind: CabinetKind;
+  // Замер помещения: потолок, плинтус. Детали не меняет, только подсказки.
+  room?: SiteRoom;
   name: string;
   width: number;
   height: number;

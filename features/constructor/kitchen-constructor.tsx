@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  kitchenSiteNotes,
+  siteQuestions,
+} from "@/features/services/site-measure";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
@@ -53,6 +57,7 @@ import {
 } from "./constructor-shell";
 import { ProjectSaveBox } from "./project-save";
 import styles from "./constructor.module.css";
+import { RoomFields, SiteNotes, SiteQuestions } from "./room-fields";
 import { DecorStep } from "./decor-grid";
 import { formatSom } from "./estimate";
 import { HardwarePicker } from "./hardware-picker";
@@ -612,6 +617,25 @@ export function KitchenConstructor({
   );
   const total = estimate ? estimate.total + fittingsCost : null;
   const blocked = result.problems.length > 0;
+  // Замер: потолок, вытяжка, техника и то, что есть на стенах.
+  const siteNotes = kitchenSiteNotes(
+    spec,
+    result,
+    walls.map((wall) => wall.length),
+  );
+  const baseTypes = new Set(
+    result.modules
+      .filter((item) => item.row === "base")
+      .map((item) => item.type),
+  );
+  const questions = siteQuestions("kitchen", spec.room, {
+    corners: walls.length - 1,
+    hasSink: baseTypes.has("sink"),
+    hasHob: baseTypes.has("hob"),
+    hasDishwasher: baseTypes.has("dishwasher"),
+    hasOven: baseTypes.has("oven") || baseTypes.has("tallOven"),
+    hasFridge: baseTypes.has("fridge"),
+  });
 
   // Шаги для человека: один на экране, цена всегда внизу.
   const wizard = KITCHEN_STEPS.filter((id) => id !== "decor" || decors.length);
@@ -712,11 +736,15 @@ export function KitchenConstructor({
           Рабочая поверхность на высоте {sizeFormatter.format(result.worktop)}{" "}
           мм от пола. Пеналы — от ножек до верха навесных.
         </p>
-        <p className="text-[12px] leading-5 text-[var(--muted)]">
-          Рабочая поверхность на высоте {sizeFormatter.format(result.worktop)}{" "}
-          мм от пола. Пеналы — от ножек до верха навесных.
-        </p>
       </More>
+      <RoomFields
+        room={spec.room}
+        onChange={(room) => set({ room })}
+        walls={walls.map((_, w) =>
+          walls.length > 1 ? WALL_NAMES[w] : "Стена",
+        )}
+      />
+      <SiteNotes notes={siteNotes} />
     </>
   );
 
@@ -968,6 +996,8 @@ export function KitchenConstructor({
         Точную сумму покажет калькулятор распила: там карта раскроя и заявка.
         Столешница, ХДФ и техника считаются отдельно.
       </p>
+      <SiteNotes notes={siteNotes} />
+      <SiteQuestions questions={questions} />
       <ProjectSaveBox
         payload={{
           product: "kitchen",
