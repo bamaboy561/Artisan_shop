@@ -33,7 +33,7 @@ import {
   type PartSide,
 } from "./drilling-hardware";
 import { PART_ROLE_EDGES, edgeName, type PartRole } from "./drilling-templates";
-import { cornerRadius, grooveRect, type PartMilling } from "./part-milling";
+import { grooveRect, roundedContour, type PartMilling } from "./part-milling";
 
 const SIDES: PartSide[] = ["top", "right", "bottom", "left"];
 
@@ -94,28 +94,28 @@ function hasIndentField(item: HardwareItem) {
 const fmt = (value: number) =>
   String(Math.round(value * 10) / 10).replace(".", ",");
 
-// Контур детали в координатах SVG (y вниз) со скруглёнными углами.
+// Контур детали в координатах SVG (y вниз): тот же контур, что уходит
+// фрезеровкой в GibLab — скругления, срезы и вырезы углов.
 function outlinePath(length: number, width: number, milling?: PartMilling) {
-  const r = (corner: Parameters<typeof cornerRadius>[1]) =>
-    cornerRadius(milling, corner, length, width);
-  const tl = r("topLeft");
-  const tr = r("topRight");
-  const br = r("bottomRight");
-  const bl = r("bottomLeft");
-  return [
-    `M ${tl} 0`,
-    `H ${length - tr}`,
-    tr ? `A ${tr} ${tr} 0 0 1 ${length} ${tr}` : "",
-    `V ${width - br}`,
-    br ? `A ${br} ${br} 0 0 1 ${length - br} ${width}` : "",
-    `H ${bl}`,
-    bl ? `A ${bl} ${bl} 0 0 1 0 ${width - bl}` : "",
-    `V ${tl}`,
-    tl ? `A ${tl} ${tl} 0 0 1 ${tl} 0` : "",
-    "Z",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const elements = roundedContour(length, width, milling);
+  if (elements.length === 0) return "";
+  const flip = (y: number) => width - y;
+  const first = elements[0];
+  if (first.type === 3) return "";
+  const parts = [`M ${first.x1} ${flip(first.y1)}`];
+  for (const item of elements) {
+    if (item.type === 3) continue;
+    if (item.type === 2) {
+      const r = Math.hypot(item.x1 - item.cx, item.y1 - item.cy);
+      // Обход против часовой в координатах детали — по часовой на экране
+      // с перевёрнутой осью y не совпадает: флаг дуги 0.
+      parts.push(`A ${r} ${r} 0 0 0 ${item.x2} ${flip(item.y2)}`);
+    } else {
+      parts.push(`L ${item.x2} ${flip(item.y2)}`);
+    }
+  }
+  parts.push("Z");
+  return parts.join(" ");
 }
 
 // Размер SVG на экране: сколько мм чертежа в одном пикселе.
@@ -847,12 +847,7 @@ export function PartDrawing({
       {/* Начало координат: левый нижний угол, x вправо, y вверх. */}
       <g pointerEvents="none" opacity={0.7}>
         <circle cx={0} cy={width} r={px(3)} fill={INK} />
-        <text
-          x={px(6)}
-          y={width - px(6)}
-          fontSize={smallFont * 0.9}
-          fill={INK}
-        >
+        <text x={px(6)} y={width - px(6)} fontSize={smallFont * 0.9} fill={INK}>
           0
         </text>
         {/* Оси: X вдоль длины, Y вдоль ширины — как в таблице координат. */}
@@ -1213,7 +1208,11 @@ export function PartDrawing({
               );
             })
         : null}
-      {dragHint && !dragging && !hover && selected && selected.item.kind !== "bazis"
+      {dragHint &&
+      !dragging &&
+      !hover &&
+      selected &&
+      selected.item.kind !== "bazis"
         ? (() => {
             const hole = selected.holes[0];
             if (!hole) return null;

@@ -96,6 +96,7 @@ import {
   contourMillingProgram,
   grooveMillingProgram,
   describeChamfers,
+  hasCutEdge,
   describeMilling,
   hasMilling,
   mergePrograms,
@@ -498,8 +499,10 @@ type GibLabMaterialGroup = {
 function chamferWorkshopLines(rows: CalculatedDetailRow[]) {
   return rows.flatMap((row) => {
     const note = describeChamfers(row.milling);
-    return note && row.milling?.chamfers?.some((item) => item.edge)
-      ? [`${row.title} × ${row.quantity}: ${note} (кромку по срезу — вручную)`]
+    return note && hasCutEdge(row.milling)
+      ? [
+          `${row.title} × ${row.quantity}: ${note} (кромку по срезу/вырезу — вручную)`,
+        ]
       : [];
   });
 }
@@ -1951,7 +1954,7 @@ function buildCuttingRequestMessage({
               ? `пазы ${estimate.milling.groove.toFixed(2)} м`
               : "",
             estimate.milling.chamfer > 0
-              ? `срезы углов ${estimate.milling.chamfer.toFixed(2)} м`
+              ? `срезы и вырезы углов ${estimate.milling.chamfer.toFixed(2)} м`
               : "",
           ]
             .filter(Boolean)
@@ -4585,9 +4588,9 @@ export function CutCalculator({
                     const old = previous.find((entry) => entry.id === item.id);
                     return Boolean(
                       old &&
-                        (old.count !== item.count ||
-                          old.offset !== item.offset ||
-                          !samePlaces(old.places, item.places)),
+                      (old.count !== item.count ||
+                        old.offset !== item.offset ||
+                        !samePlaces(old.places, item.places)),
                     );
                   });
                   const followHinge = (item: HardwareItem): HardwareItem => {

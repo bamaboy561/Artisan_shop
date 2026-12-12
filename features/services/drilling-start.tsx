@@ -124,6 +124,7 @@ export function DrillingStart({
   hasHoles,
   onResult,
   onSkip,
+  onMilling,
   onImport,
   roleTiles,
 }: {
@@ -134,6 +135,8 @@ export function DrillingStart({
   hasHoles: boolean;
   onResult: (result: StartResult) => void;
   onSkip: () => void;
+  /** Сразу к фрезеровке: вырез угла, скругления, пазы. */
+  onMilling?: () => void;
   onImport?: () => void;
   /** Плитки «Что это за деталь?» — типовая присадка одним нажатием. */
   roleTiles: ReactNode;
@@ -510,6 +513,15 @@ export function DrillingStart({
           ))}
         </div>
         {body}
+        {onMilling ? (
+          <button
+            type="button"
+            onClick={onMilling}
+            className="justify-self-center rounded-full border border-[color:var(--line)] px-4 py-2 text-[13px] font-semibold hover:border-[var(--accent)] hover:text-[var(--accent)]"
+          >
+            Нужна фрезеровка: вырез угла, скругление, паз →
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={onSkip}

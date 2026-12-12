@@ -3,7 +3,11 @@ import test from "node:test";
 
 import {
   contourMillingProgram,
+  describeChamfers,
   describeMilling,
+  hasCutEdge,
+  millingMeters,
+  notchProblem,
   emptyMilling,
   mergePrograms,
   rotateMilling,
@@ -122,4 +126,77 @@ test("unfinished groove (zero width) is neither milled nor billed", async () => 
   milling.grooves = [{ side: "top", indent: 20, width: 0, depth: 10 }];
   assert.equal(grooveMillingProgram(700, 400, 16, milling), null);
   assert.equal(millingMeters(700, 400, milling).groove, 0);
+});
+
+// Боковина подиума 484 × 484 с вырезом 266 × 250 в переднем верхнем углу
+// (чертёж клиента «Двухступенчатая конструкция 750 × 500 × 500»).
+const podiumSide = () => {
+  const milling = emptyMilling();
+  milling.notches = [
+    { corner: "topLeft", along: 266, across: 250, edge: true },
+  ];
+  return milling;
+};
+
+test("corner notch makes an L-shaped contour", () => {
+  const elements = roundedContour(484, 484, podiumSide());
+  const points = elements.map((item) =>
+    item.type === 3 ? [] : [item.x1, item.y1, item.x2, item.y2],
+  );
+  assert.deepEqual(points, [
+    [0, 0, 484, 0],
+    [484, 0, 484, 484],
+    [484, 484, 266, 484],
+    [266, 484, 266, 234],
+    [266, 234, 0, 234],
+    [0, 234, 0, 0],
+  ]);
+  const program = contourMillingProgram(484, 484, 16, podiumSide())!;
+  assert.match(program, /<program dx="484.00" dy="484.00" dz="16.00">/);
+  // В программе станка y считается сверху: вырез 266 по длине, 250 вниз.
+  assert.match(
+    program,
+    /<ms x="266" y="-30" dp="contMillDepth" name="Mill20" c="1"\/><ml x="266" y="250"\/><ml x="-30" y="250"\/>/,
+  );
+});
+
+test("corner notch is priced as corner cut with edge and survives rotation", () => {
+  const meters = millingMeters(484, 484, podiumSide());
+  assert.equal(meters.chamfer, 0.516);
+  assert.equal(meters.chamferEdge, 0.516);
+  assert.equal(meters.curve, 0);
+  assert.match(
+    describeChamfers(podiumSide()),
+    /вырез угла 266×250 мм левый верхний/,
+  );
+  assert.ok(hasCutEdge(podiumSide()));
+
+  const rotated = rotateMilling(podiumSide());
+  assert.deepEqual(rotated.notches, [
+    { corner: "topRight", along: 250, across: 266, edge: true },
+  ]);
+
+  const restored = sanitizeMilling(JSON.parse(JSON.stringify(podiumSide())));
+  assert.deepEqual(restored?.notches, podiumSide().notches);
+  assert.equal(
+    sanitizeMilling({ notches: [{ corner: "topLeft", along: 0, across: 5 }] }),
+    undefined,
+  );
+});
+
+test("notch problems are explained", () => {
+  assert.equal(notchProblem(podiumSide(), 484, 484), "");
+  const big = podiumSide();
+  big.notches![0].along = 500;
+  assert.match(notchProblem(big, 484, 484), /не меньше самой детали/);
+  const two = podiumSide();
+  two.notches!.push({
+    corner: "topRight",
+    along: 300,
+    across: 100,
+    edge: false,
+  });
+  assert.match(notchProblem(two, 484, 484), /заходят друг на друга/);
+  // Вырез больше детали в программу не идёт.
+  assert.equal(contourMillingProgram(484, 484, 16, big), null);
 });
