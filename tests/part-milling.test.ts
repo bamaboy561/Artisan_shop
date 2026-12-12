@@ -197,6 +197,16 @@ test("notch problems are explained", () => {
     edge: false,
   });
   assert.match(notchProblem(two, 484, 484), /заходят друг на друга/);
-  // Вырез больше детали в программу не идёт.
+  // Вырез больше детали и вырезы внахлёст в программу не идут.
   assert.equal(contourMillingProgram(484, 484, 16, big), null);
+  assert.equal(contourMillingProgram(484, 484, 16, two), null);
+  const diagonal = podiumSide();
+  diagonal.notches = [
+    { corner: "topLeft", along: 300, across: 300, edge: false },
+    { corner: "bottomRight", along: 300, across: 300, edge: false },
+  ];
+  assert.match(notchProblem(diagonal, 484, 484), /заходят друг на друга/);
+  assert.equal(contourMillingProgram(484, 484, 16, diagonal), null);
+  diagonal.notches[1].across = 150;
+  assert.equal(notchProblem(diagonal, 484, 484), "");
 });

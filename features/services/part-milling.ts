@@ -103,6 +103,20 @@ export function notchProblem(
       return "Вырезы заходят друг на друга: уменьшите размеры.";
     }
   }
+  // Вырезы в противоположных углах пересекаются внутри детали, если
+  // заходят друг на друга и по длине, и по ширине.
+  const diagonals: [PartCorner, PartCorner][] = [
+    ["topLeft", "bottomRight"],
+    ["topRight", "bottomLeft"],
+  ];
+  for (const [a, b] of diagonals) {
+    if (
+      take(a).x + take(b).x > length + 1e-6 &&
+      take(a).y + take(b).y > width + 1e-6
+    ) {
+      return "Вырезы заходят друг на друга: уменьшите размеры.";
+    }
+  }
   return "";
 }
 
@@ -412,6 +426,9 @@ export function contourMillingProgram(
   ) {
     return null;
   }
+  // Вырезы, которые заходят друг на друга, дают неверный контур: в станок
+  // его не отдаём, деталь помечается ошибкой в калькуляторе.
+  if (notchProblem(milling, length, width)) return null;
   const project = buildGibLabProject({
     modelName: "Artisan",
     orderName: "",

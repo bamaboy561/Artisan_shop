@@ -97,6 +97,7 @@ import {
   grooveMillingProgram,
   describeChamfers,
   hasCutEdge,
+  notchProblem,
   describeMilling,
   hasMilling,
   mergePrograms,
@@ -163,6 +164,12 @@ function drillingStateOf(details: DetailRow[], materialThickness: number) {
     const length = parsePositive(row.width);
     const width = parsePositive(row.height);
     const items = row.hardware ?? [];
+    const notchError =
+      length > 0 && width > 0 ? notchProblem(row.milling, length, width) : "";
+    if (notchError) {
+      status[row.id] = "error";
+      problemsById[row.id] = [`Вырез угла: ${notchError}`];
+    }
     if (items.length === 0) {
       if (row.partRole === "shelf" && !hasMilling(row.milling)) {
         status[row.id] = "none";
@@ -186,12 +193,15 @@ function drillingStateOf(details: DetailRow[], materialThickness: number) {
     ).filter(isDrillingError);
     if (problems.length > 0) {
       status[row.id] = "error";
-      problemsById[row.id] = problems.map((problem) => {
-        const item = items.find((entry) => entry.id === problem.itemId);
-        return item
-          ? `${HARDWARE[item.kind].label}: ${problem.text}`
-          : problem.text;
-      });
+      problemsById[row.id] = [
+        ...(problemsById[row.id] ?? []),
+        ...problems.map((problem) => {
+          const item = items.find((entry) => entry.id === problem.itemId);
+          return item
+            ? `${HARDWARE[item.kind].label}: ${problem.text}`
+            : problem.text;
+        }),
+      ];
     }
   }
   return { drillingStatus: status, drillingProblems: problemsById };
