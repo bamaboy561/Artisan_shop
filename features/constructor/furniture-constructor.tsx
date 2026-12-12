@@ -10,6 +10,7 @@ import {
   DoorClosed,
   Plus,
   X,
+  FileText,
   ListOrdered,
   Scissors,
 } from "lucide-react";
@@ -97,6 +98,7 @@ import { DecorStep } from "./decor-grid";
 import { formatSom } from "./estimate";
 import { useEstimate } from "./use-estimate";
 import { HardwarePicker } from "./hardware-picker";
+import { workshopPackHtml } from "./workshop-pack";
 import {
   AssemblyStepCard,
   FittingsPanel,
@@ -744,6 +746,61 @@ export function FurnitureConstructor({
   // страницу для печати. Вкладку открываем сразу по нажатию, иначе
   // браузер её заблокирует.
   const [printing, setPrinting] = useState(false);
+  // «Комплект для цеха»: детали с чертежами присадки, ХДФ, фурнитура и
+  // шаги сборки — одной страницей на печать. Без картинок 3D: быстро.
+  const printWorkshop = () => {
+    const tab = window.open("", "_blank");
+    if (!tab) {
+      setError("Браузер не дал открыть вкладку. Разрешите всплывающие окна.");
+      return;
+    }
+    const bodyName = bodyDecor?.name ?? `ЛДСП ${thickness} мм`;
+    const facadeName = facadeDecor?.name ?? bodyName;
+    const facadeThickness = facadeDecor?.thickness ?? thickness;
+    const html = workshopPackHtml({
+      title: cabinetGroupLabel(spec),
+      subtitle: [
+        `Корпус: ${bodyName}`,
+        hasFronts && !sameDecor ? `Фасады: ${facadeName}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      parts: result.parts.map((part) => {
+        const facade = isFacadePart(part);
+        return {
+          name: partLabel(part.title),
+          length: part.length,
+          width: part.width,
+          thickness: facade ? facadeThickness : thickness,
+          quantity: part.quantity,
+          edgedSides: part.edgedSides,
+          edgeText: edgeDescription(part.edgedSides),
+          material: facade ? facadeName : bodyName,
+          hardware: part.hardware,
+          milling: part.milling,
+          fixedGrain: part.fixedGrain,
+        };
+      }),
+      sheets: [
+        ...backs.map((back) => ({
+          name: "Задняя стенка (ХДФ)",
+          size: `${sizeFormatter.format(back.length)} × ${sizeFormatter.format(back.width)} мм`,
+          count: back.count,
+        })),
+        ...drawerBottoms.map((bottom) => ({
+          name: "Дно ящика (ХДФ)",
+          size: `${sizeFormatter.format(bottom.length)} × ${sizeFormatter.format(bottom.width)} мм`,
+          count: bottom.count,
+        })),
+      ],
+      fittings,
+      steps,
+    });
+    tab.document.open();
+    tab.document.write(html);
+    tab.document.close();
+  };
+
   const printInstruction = async () => {
     const tab = window.open("", "_blank");
     if (!tab) {
@@ -1591,6 +1648,15 @@ export function FurnitureConstructor({
           >
             <ListOrdered className="size-4" />
             Инструкция по сборке
+          </button>
+          <button
+            type="button"
+            disabled={blocked}
+            onClick={printWorkshop}
+            className={`${secondaryButton} mt-2`}
+          >
+            <FileText className="size-4" />
+            Комплект для цеха: чертежи и присадка
           </button>
         </div>
       </div>
