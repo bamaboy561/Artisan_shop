@@ -106,6 +106,7 @@ import { HardwarePicker } from "./hardware-picker";
 import { workshopPackHtml } from "./workshop-pack";
 import { RoomFields, SiteNotes, SiteQuestions } from "./room-fields";
 import { ProjectSaveBox } from "./project-save";
+import { OfferBox } from "./offer-box";
 import {
   AssemblyStepCard,
   FittingsPanel,
@@ -1681,6 +1682,21 @@ export function FurnitureConstructor({
         }}
         summary={projectSummary}
         fallbackName={cabinetGroupLabel(spec)}
+      />
+      <OfferBox
+        title={spec.name.trim() || cabinetGroupLabel(spec)}
+        lines={[
+          {
+            label: "Размеры",
+            value: `${spec.width} × ${spec.height} × ${spec.depth} мм (ширина × высота × глубина)`,
+          },
+          ...(bodyDecor ? [{ label: "Корпус", value: bodyDecor.name }] : []),
+          ...(!sameDecor && facadeDecor
+            ? [{ label: "Фасады", value: facadeDecor.name }]
+            : []),
+        ]}
+        basePrice={total}
+        getImage={() => sceneApi.current?.snapshot({ labels: false }) ?? null}
       />
       <div>
         {fittings.length > 0 ? (

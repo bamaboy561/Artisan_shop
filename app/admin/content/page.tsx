@@ -26,6 +26,9 @@ import { hasDatabaseUrl } from "@/lib/db";
 import { getAdminContentOverview } from "@/lib/server/content-admin";
 import { getSeasonMode } from "@/lib/server/season-settings";
 import { SeasonForm } from "@/app/admin/content/season-form";
+import { FeatureSwitchForm } from "@/components/admin/feature-switch-form";
+import { saveConstructorOffersAction } from "@/app/admin/content/offers-actions";
+import { getConstructorOffersEnabled } from "@/lib/server/constructor-offer-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -337,9 +340,10 @@ export default async function AdminContentPage() {
 
   await requireAdminSession("/login?next=/admin/content", "/admin/content");
 
-  const [{ pages, banners }, seasonMode] = await Promise.all([
+  const [{ pages, banners }, seasonMode, offersEnabled] = await Promise.all([
     getAdminContentOverview(),
     getSeasonMode(),
+    getConstructorOffersEnabled(),
   ]);
   const activeBanners = banners.filter((banner) => banner.isActive);
   const publishedPages = pages.filter(
@@ -358,6 +362,13 @@ export default async function AdminContentPage() {
       </section>
 
       <SeasonForm mode={seasonMode} />
+
+      <FeatureSwitchForm
+        title="Предложение клиенту мебельщика"
+        text="В конструкторе на шаге «Итог» мебельщик добавляет свою наценку, работу, сборку и доставку и отправляет своему заказчику ссылку: картинка, размеры, итоговая цена, «Согласовать». Выключите — блок пропадёт, ссылки перестанут открываться."
+        enabled={offersEnabled}
+        action={saveConstructorOffersAction}
+      />
 
       <section className="grid grid-cols-2 gap-2.5 sm:gap-4 md:grid-cols-3 [&>*:last-child:nth-child(odd)]:col-span-2 md:[&>*:last-child:nth-child(odd)]:col-span-1">
         <MetricCard
