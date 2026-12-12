@@ -1480,6 +1480,9 @@ export function FurnitureConstructor({
                 )
               : spec.doors > 0)
           }
+          connector={(spec.joint ?? "minifix") === "minifix"}
+          folding={spec.doorStyle === "folding" && !isKupe}
+          kupe={isKupe}
         />
       </div>
     </>

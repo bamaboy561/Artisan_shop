@@ -19,7 +19,9 @@ import {
   bodyJoints,
   buildCabinet,
   hingeCount,
+  hingeItem,
   sheetProblem,
+  shelfPinHole,
   type CabinetDrawers,
   type CabinetPart,
   type CabinetResult,
@@ -228,10 +230,15 @@ export function buildWardrobe(
       boxesAt: [
         ...new Set(withDrawers.flatMap((item) => item.result.drawers!.boxesAt)),
       ].sort((a, b) => a - b),
-      bottoms: withDrawers.map((item) => ({
-        ...item.result.drawers!.bottom,
-        count: item.result.drawers!.count,
-      })),
+      bottoms: withDrawers.flatMap(
+        (item) =>
+          item.result.drawers!.bottoms ?? [
+            {
+              ...item.result.drawers!.bottom,
+              count: item.result.drawers!.count,
+            },
+          ],
+      ),
     };
   }
   const first = modules[0]?.result;
@@ -337,6 +344,7 @@ export function buildDiagonalCorner(
     ...createHardware("shelfPins", "top"),
     count: 1,
     offset: round(shelf - PIN_BELOW_SHELF),
+    holes: [shelfPinHole(spec.hardware)],
   }));
 
   const doorBottom = round(plinth + DOOR_GAP);
@@ -440,12 +448,10 @@ export function buildDiagonalCorner(
     quantity: 1,
     edgedSides: ["top", "right", "bottom", "left"],
     fixedGrain: true,
+    // Дверь под 45° к боковине — угловая петля: сверлим только чашку,
+    // крепёж — по схеме выбранной угловой петли.
     hardware: [
-      {
-        ...createHardware("hinge", side),
-        ...hingePlaces,
-        holes: [{ diameter: 35, depth: hingeKind.cupDepth }],
-      },
+      hingeItem({ ...hingeKind, model: undefined }, side, hingePlaces),
     ],
   });
   if (doors === 1) {
