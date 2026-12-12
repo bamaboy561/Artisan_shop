@@ -211,6 +211,7 @@ model User {
   managedRequests          Request[]            @relation("ManagerRequests")
   favorites                Favorite[]
   constructorProjects      ConstructorProject[]
+  constructorOffers        ConstructorOffer[]
   loyaltyTransactions      LoyaltyTransaction[]
   notifications            Notification[]
   pushDevices              PushDevice[]
@@ -839,8 +840,45 @@ model ConstructorProject {
   data      Json
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  offers    ConstructorOffer[]
 
   @@index([userId, updatedAt])
+}
+
+// Предложение мебельщика своему клиенту по проекту конструктора: ссылка
+// со случайным токеном, сроком действия и отзывом. Клиент видит картинку,
+// размеры и итоговую цену мебельщика, может согласовать или написать
+// замечания. Каждое новое предложение по проекту — следующая версия.
+model ConstructorOffer {
+  id              String              @id @default(cuid())
+  token           String              @unique
+  userId          String
+  user            User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId       String?
+  project         ConstructorProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  version         Int                 @default(1)
+  title           String
+  lines           Json
+  imageUrl        String?
+  basePrice       Int?
+  markupPercent   Float               @default(0)
+  workPrice       Int                 @default(0)
+  assemblyPrice   Int                 @default(0)
+  deliveryPrice   Int                 @default(0)
+  total           Int
+  note            String?             @db.Text
+  makerName       String?
+  makerPhone      String?
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  decision        String?
+  decisionName    String?
+  decisionComment String?             @db.Text
+  decidedAt       DateTime?
+  createdAt       DateTime            @default(now())
+
+  @@index([userId, createdAt])
+  @@unique([projectId, version])
 }
 
 model LoyaltyTransaction {

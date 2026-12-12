@@ -20,6 +20,8 @@ import { secondaryButton } from "./constructor-shell";
 // Живёт в ConstructorTabs, чтобы не теряться между шагами.
 export type ProjectState = {
   signedIn: boolean;
+  // Блок «Предложение клиенту» (переключатель в админке).
+  offersEnabled?: boolean;
   id: string | null;
   name: string;
   onSaved: (project: {
@@ -31,6 +33,7 @@ export type ProjectState = {
 
 const ProjectContext = createContext<ProjectState | null>(null);
 export const ProjectProvider = ProjectContext.Provider;
+export const useProjectState = () => useContext(ProjectContext);
 
 // Ключ проекта для ревизий заявок: сохранённый проект — его id, иначе
 // ключ этой вкладки браузера (живёт, пока вкладка открыта). Та же мебель,

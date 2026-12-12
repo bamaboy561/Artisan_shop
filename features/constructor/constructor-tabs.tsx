@@ -75,6 +75,7 @@ export function ConstructorTabs({
   project,
   signedIn = false,
   savePending = false,
+  offersEnabled = false,
   ...props
 }: {
   title?: ReactNode;
@@ -84,6 +85,8 @@ export function ConstructorTabs({
   signedIn?: boolean;
   // Вернулись после входа: сохранить проект, отложенный в браузере.
   savePending?: boolean;
+  // Предложение клиенту мебельщика включено в админке.
+  offersEnabled?: boolean;
 }) {
   const [opened, setOpened] = useState<OpenedProject | null>(project ?? null);
   const [product, setProduct] = useState<Product>(
@@ -171,6 +174,7 @@ export function ConstructorTabs({
   const projectState = useMemo<ProjectState>(
     () => ({
       signedIn,
+      offersEnabled,
       id: saved.product === product ? saved.id : null,
       name: saved.product === product ? saved.name : "",
       onSaved: (next) => {
@@ -184,7 +188,7 @@ export function ConstructorTabs({
         );
       },
     }),
-    [signedIn, saved, product],
+    [signedIn, offersEnabled, saved, product],
   );
   // Проект открываем только в его вкладке: другая вкладка — с начала.
   const initial = opened?.data.product === product ? opened.data : null;

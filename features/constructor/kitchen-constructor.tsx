@@ -58,6 +58,7 @@ import {
   secondaryButton,
 } from "./constructor-shell";
 import { ProjectSaveBox, useProjectKey } from "./project-save";
+import { OfferBox } from "./offer-box";
 import styles from "./constructor.module.css";
 import { workshopPackHtml } from "./workshop-pack";
 import { RoomFields, SiteNotes, SiteQuestions } from "./room-fields";
@@ -1074,6 +1075,24 @@ export function KitchenConstructor({
           .filter(Boolean)
           .join(" · ")}
         fallbackName={`${KITCHEN_LAYOUTS[spec.layout]} кухня`}
+      />
+      <OfferBox
+        title={spec.name.trim() || `${KITCHEN_LAYOUTS[spec.layout]} кухня`}
+        lines={[
+          {
+            label: "Кухня",
+            value: `${KITCHEN_LAYOUTS[spec.layout]}, ${walls
+              .map((wall) => sizeFormatter.format(wall.length))
+              .join(" + ")} мм`,
+          },
+          { label: "Блоков", value: String(bodies) },
+          ...(bodyDecor ? [{ label: "Корпуса", value: bodyDecor.name }] : []),
+          ...(!sameDecor && facadeDecor
+            ? [{ label: "Фасады", value: facadeDecor.name }]
+            : []),
+        ]}
+        basePrice={total}
+        getImage={() => sceneApi.current?.snapshot({ labels: false }) ?? null}
       />
       {!sameDecor ? (
         <div className="grid gap-2 rounded-xl bg-[var(--surface)] p-3">

@@ -8,10 +8,18 @@ import { PRODUCT_LABELS } from "@/features/constructor/project-data";
 import { hasDatabaseUrl } from "@/lib/db";
 import { getAccountUser } from "@/lib/server/account-data";
 import { listConstructorProjects } from "@/lib/server/constructor-projects";
+import { getConstructorOffersEnabled } from "@/lib/server/constructor-offer-settings";
+import { listConstructorOffers } from "@/lib/server/constructor-offers";
+import {
+  OFFER_STATUS_LABELS,
+  offerStatus,
+} from "@/features/constructor/offer-data";
+import { formatPrice } from "@/lib/commerce";
 
 import {
   deleteConstructorProjectAction,
   duplicateConstructorProjectAction,
+  revokeConstructorOfferAction,
 } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -48,7 +56,76 @@ export default async function AccountProjectsPage() {
     return null;
   }
 
-  const projects = await listConstructorProjects(user.id);
+  const [projects, offersEnabled] = await Promise.all([
+    listConstructorProjects(user.id),
+    getConstructorOffersEnabled(),
+  ]);
+  const offers = offersEnabled
+    ? await listConstructorOffers(user.id).catch(() => [])
+    : [];
+  const offerTone: Record<string, string> = {
+    active: "bg-amber-50 text-amber-800",
+    approved: "bg-emerald-50 text-emerald-800",
+    changes: "bg-red-50 text-red-700",
+    expired: "bg-stone-100 text-stone-600",
+    revoked: "bg-stone-100 text-stone-600",
+  };
+  const offerRows = offers.map((offer) => {
+    const status = offerStatus(offer);
+    return {
+      offer: (
+        <div className="space-y-1">
+          <Link
+            href={`/offer/${offer.token}`}
+            target="_blank"
+            className="font-semibold text-[var(--foreground)] transition hover:text-[var(--accent)]"
+          >
+            {offer.title} · версия {offer.version}
+          </Link>
+          {offer.project ? (
+            <p className="text-xs text-[var(--muted)]">
+              Проект «{offer.project.name}»
+            </p>
+          ) : null}
+          {offer.decisionComment ? (
+            <p className="text-xs leading-4 [overflow-wrap:anywhere] text-red-700">
+              {offer.decisionName ? `${offer.decisionName}: ` : ""}«
+              {offer.decisionComment}»
+            </p>
+          ) : null}
+        </div>
+      ),
+      price: (
+        <div className="space-y-0.5 whitespace-nowrap">
+          <p className="font-semibold">{formatPrice(offer.total)}</p>
+          {offer.basePrice ? (
+            <p className="text-xs text-[var(--muted)]">
+              детали ≈ {formatPrice(offer.basePrice)}
+            </p>
+          ) : null}
+        </div>
+      ),
+      status: (
+        <span
+          className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${offerTone[status]}`}
+        >
+          {OFFER_STATUS_LABELS[status]}
+          {status === "approved" && offer.decisionName
+            ? ` (${offer.decisionName})`
+            : ""}
+        </span>
+      ),
+      actions:
+        status === "active" || status === "changes" ? (
+          <form action={revokeConstructorOfferAction}>
+            <input type="hidden" name="offerId" value={offer.id} />
+            <button type="submit" className={actionButton}>
+              Отозвать
+            </button>
+          </form>
+        ) : null,
+    };
+  });
 
   const rows = projects.map((project) => {
     const href = `/konstruktor?project=${project.id}`;
@@ -131,6 +208,20 @@ export default async function AccountProjectsPage() {
         caption="Проекты конструктора"
         emptyMessage="Пока нет сохранённых проектов. Соберите шкаф или кухню в конструкторе и на шаге «Итог» нажмите «Сохранить в мои проекты»."
       />
+
+      {offersEnabled && offerRows.length > 0 ? (
+        <DataTable
+          columns={[
+            { key: "offer", label: "Предложение клиенту" },
+            { key: "price", label: "Цена клиенту" },
+            { key: "status", label: "Ответ" },
+            { key: "actions", label: "" },
+          ]}
+          rows={offerRows}
+          caption="Предложения клиентам"
+          emptyMessage=""
+        />
+      ) : null}
 
       <div className="flex justify-start">
         <ButtonLink href="/konstruktor" variant="secondary">
