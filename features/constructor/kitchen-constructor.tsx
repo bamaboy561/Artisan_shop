@@ -1,5 +1,6 @@
 "use client";
 
+import { kitchenOpeningNotes } from "@/features/services/opening-check";
 import {
   kitchenSiteNotes,
   siteQuestions,
@@ -618,11 +619,11 @@ export function KitchenConstructor({
   const total = estimate ? estimate.total + fittingsCost : null;
   const blocked = result.problems.length > 0;
   // Замер: потолок, вытяжка, техника и то, что есть на стенах.
-  const siteNotes = kitchenSiteNotes(
-    spec,
-    result,
-    walls.map((wall) => wall.length),
-  );
+  const wallLengths = walls.map((wall) => wall.length);
+  const siteNotes = [
+    ...kitchenSiteNotes(spec, result, wallLengths),
+    ...kitchenOpeningNotes(spec, result, wallLengths, thickness),
+  ];
   const baseTypes = new Set(
     result.modules
       .filter((item) => item.row === "base")

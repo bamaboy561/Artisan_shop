@@ -39,7 +39,10 @@ export function RoomFields({
       ),
     });
   const filled =
-    (current.ceiling ? 1 : 0) + (current.skirting ? 1 : 0) + obstacles.length;
+    (current.ceiling ? 1 : 0) +
+    (current.front ? 1 : 0) +
+    (current.skirting ? 1 : 0) +
+    obstacles.length;
 
   return (
     <More
@@ -57,6 +60,28 @@ export function RoomFields({
             set({ ceiling: ceiling > 0 ? ceiling : undefined })
           }
         />
+        <Field
+          label="Свободно перед, мм"
+          value={current.front ?? 0}
+          onChange={(front) => set({ front: front > 0 ? front : undefined })}
+        />
+      </div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
+        {(["left", "right"] as const).map((side) => (
+          <label key={side} className="inline-flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={Boolean(current.walls?.[side])}
+              onChange={(event) =>
+                set({
+                  walls: { ...current.walls, [side]: event.target.checked },
+                })
+              }
+              className="size-4 accent-[var(--accent)]"
+            />
+            Стена вплотную {side === "left" ? "слева" : "справа"}
+          </label>
+        ))}
       </div>
       <div className="grid grid-cols-2 gap-2">
         <Field
