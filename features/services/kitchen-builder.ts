@@ -11,6 +11,7 @@
 // нижний модуль задней стены у угла закрыт соседним рядом: туда ставят
 // угловой модуль с глухой частью.
 
+import type { SiteRoom } from "./site-measure";
 import {
   buildCabinet,
   type CabinetKind,
@@ -154,6 +155,8 @@ export type KitchenWall = {
 
 export type KitchenSpec = {
   name: string;
+  // Замер: потолок, плинтус, трубы, розетки, окно — для подсказок.
+  room?: SiteRoom;
   layout: KitchenLayout;
   walls: KitchenWall[];
   // Ножки нижних модулей и пеналов, мм.
