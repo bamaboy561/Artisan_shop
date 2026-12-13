@@ -1,0 +1,39 @@
+name: "Проверка безопасности снаружи (временная)"
+on:
+  push:
+    branches: [security-scan-tmp]
+permissions: {}
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Инструменты
+        run: sudo apt-get update -q >/dev/null && sudo apt-get install -y -q nmap >/dev/null
+      - name: Порты
+        run: |
+          IP=178.219.159.141
+          sudo nmap -Pn -sS --top-ports 2000 -T3 --open $IP || true
+          sudo nmap -Pn -sV -p 22,80,443,5432,8501,3000,5000,8000,8080 $IP || true
+      - name: SSH способы входа
+        run: |
+          for u in probe root; do ssh -o PreferredAuthentications=none -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15 $u@178.219.159.141 2>&1 | tail -1 || true; done
+      - name: TLS
+        run: sudo nmap -Pn --script ssl-enum-ciphers -p 443 artisan.shop.kg | grep -E "TLSv|least strength|warnings" | head -30 || true
+      - name: Заголовки
+        run: |
+          for u in https://artisan.shop.kg/ https://www.artisan.shop.kg/ https://new.artisan.shop.kg/ http://artisan.shop.kg/ http://178.219.159.141/ https://178.219.159.141/; do
+            echo "=== $u"; curl -sSk -m 20 -o /dev/null -D - "$u" | grep -viE "^(set-cookie|date|etag|link|vary|content-length|x-nextjs)" | head -25 || true
+          done
+      - name: Закрытые адреса
+        run: |
+          B=https://artisan.shop.kg
+          for p in /.env /.env.local /.git/config /package.json /server.js /prisma/schema.prisma /backups/ /files/ /files/requests/ /uploads/requests/ /files/..%2f..%2f.env /files/%2e%2e/%2e%2e/.env /raskroy /api/1c /api/1c/orders /api/cron/daily-maintenance /api/production/machine-folder /api/raskroy/orders /api/admin/customers /api/admin/products/export /design-preview /ui-kit; do
+            printf "%s %s\n" "$(curl -sS -m 20 -o /dev/null -w '%{http_code} %{size_download}' "$B$p")" "$p"
+          done
+          echo "--- telegram webhook без секрета"
+          curl -sS -m 20 -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' --data 'null' $B/api/telegram/webhook
+          echo "--- .map"
+          for j in $(curl -sS -m 20 $B/ | grep -oE '/_next/static/chunks/[^"]+\.js' | head -3); do printf "%s %s\n" "$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "$B$j.map")" "$j.map"; done
+          echo "--- CORS"
+          curl -sS -m 20 -D - -o /dev/null -H 'Origin: https://evil.example' "$B/api/catalog/search?q=a" | grep -i access-control || echo "нет CORS-заголовков"
