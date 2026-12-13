@@ -225,8 +225,11 @@ const holesOf = (part: { hardware?: unknown; length: number; width: number }) =>
     part.width,
     16,
   );
+// Дверь подписана «…: дверь (петли справа)» — сторону петель не считаем.
 const partOf = (spec: CabinetSpec, title: string, t = 16) =>
-  buildCabinet(spec, t).parts.find((part) => part.title.endsWith(title))!;
+  buildCabinet(spec, t).parts.find((part) =>
+    part.title.replace(/ \(петли (справа|слева)\)$/, "").endsWith(title),
+  )!;
 
 test("hinges: each brand drills its own fixing pattern next to the cup", () => {
   const doors: CabinetSpec = { ...base, drawers: 0, doors: 1 };
