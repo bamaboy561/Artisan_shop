@@ -8,8 +8,21 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Что отвечает по IP без домена
+      - name: ArtDB openapi (только описание)
         run: |
-          curl -sS -m 20 http://178.219.159.141/ | grep -oiE "<title>[^<]*</title>|type=\"password\"|streamlit|fastapi|swagger|login|вход" | sort | uniq -c | head -20 || true
-          for p in /docs /openapi.json /redoc /api /health /admin; do printf "%s %s\n" "$(curl -sS -m 15 -o /dev/null -w '%{http_code} %{size_download}' "http://178.219.159.141$p")" "$p"; done
-          echo "--- hosts"; for h in localhost 178.219.159.141; do printf "%s %s\n" "$(curl -sS -m 15 -o /dev/null -w '%{http_code}' -H "Host: $h" http://178.219.159.141/)" "$h"; done
+          curl -sS -m 30 http://178.219.159.141/openapi.json -o o.json
+          python3 - <<'PY'
+          import json
+          d=json.load(open("o.json"))
+          print("title:", d.get("info",{}).get("title"))
+          print("securitySchemes:", list((d.get("components") or {}).get("securitySchemes",{}).keys()))
+          paths=d.get("paths",{})
+          print("paths:", len(paths))
+          nosec=[]
+          for p,ops in paths.items():
+              for m,op in ops.items():
+                  if isinstance(op,dict) and not op.get("security") and not d.get("security"):
+                      nosec.append(f"{m.upper()} {p}")
+          print("ops without declared security:", len(nosec))
+          for x in nosec[:40]: print(" ", x)
+          PY
