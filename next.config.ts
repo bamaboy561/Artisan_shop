@@ -63,9 +63,12 @@ const nextConfig: NextConfig = {
     ];
   },
   experimental: {
-    proxyClientMaxBodySize: "500mb",
+    // Самая большая загрузка — Excel товаров (до 100 МБ) и файлы заявки.
+    // Было 500 МБ: несколько таких запросов разом заняли бы всю память
+    // сервера (2,5 ГБ) и сайт бы лёг.
+    proxyClientMaxBodySize: "150mb",
     serverActions: {
-      bodySizeLimit: "500mb",
+      bodySizeLimit: "150mb",
     },
   },
   images: {

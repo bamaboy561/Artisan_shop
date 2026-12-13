@@ -20,6 +20,9 @@ const requestUploadStatuses = [
   RequestStatus.IN_PROGRESS,
 ];
 
+const maxClientFileBytes = 100 * 1024 * 1024;
+const maxClientFilesPerUpload = 10;
+
 function getString(formData: FormData, key: string) {
   const value = formData.get(key);
 
@@ -53,7 +56,11 @@ export async function uploadAccountRequestFilesAction(formData: FormData) {
   const requestId = getString(formData, "requestId");
   const files = (
     await withBazisExtensions(getFileList(formData, "files"))
-  ).filter((file) => isAllowedRequestFile(file.name));
+  )
+    .filter((file) => isAllowedRequestFile(file.name))
+    // Защита диска сервера: не больше 10 файлов до 100 МБ за раз.
+    .filter((file) => file.size <= maxClientFileBytes)
+    .slice(0, maxClientFilesPerUpload);
 
   if (!requestId || files.length === 0) {
     return;

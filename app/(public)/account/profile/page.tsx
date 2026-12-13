@@ -1,11 +1,16 @@
 import { CheckCircle2, UserRound } from "lucide-react";
 
-import { updateAccountProfileAction } from "@/app/(public)/account/profile/actions";
+import {
+  cancelEmailChangeAction,
+  confirmEmailChangeAction,
+  updateAccountProfileAction,
+} from "@/app/(public)/account/profile/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { isTechnicalClientEmail } from "@/features/admin/client-identity";
 import { getAccountUser } from "@/lib/server/account-data";
+import { getPendingEmailChange } from "@/lib/server/email-change";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +18,7 @@ type ProfilePageProps = {
   searchParams?: Promise<{
     status?: string;
     message?: string;
+    debugCode?: string;
   }>;
 };
 
@@ -20,6 +26,7 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
   const emptySearchParams: {
     status?: string;
     message?: string;
+    debugCode?: string;
   } = {};
   const [user, params] = await Promise.all([
     getAccountUser(),
@@ -29,6 +36,10 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
   if (!user) {
     return null;
   }
+
+  const pendingEmail = await getPendingEmailChange(user.id).catch(() => null);
+  const okStatus =
+    params.status === "success" || params.status === "email-changed";
 
   // Кабинет заведён по телефону: технический адрес клиенту не показываем.
   const phoneAccount = isTechnicalClientEmail(user.email);
@@ -49,23 +60,65 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
         </div>
       </section>
 
-      {params.status ? (
+      {params.status && params.status !== "email-code" ? (
         <div
           className={
-            params.status === "success"
+            okStatus
               ? "flex items-center gap-3 border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-800"
               : "border border-red-300 bg-red-50 p-4 text-sm text-red-800"
           }
         >
-          {params.status === "success" ? (
+          {okStatus ? (
             <>
               <CheckCircle2 className="size-5 shrink-0" aria-hidden />
-              Данные профиля сохранены.
+              {params.status === "email-changed"
+                ? "Почта подтверждена и сохранена."
+                : "Данные профиля сохранены."}
             </>
           ) : (
             params.message || "Не удалось сохранить профиль."
           )}
         </div>
+      ) : null}
+
+      {pendingEmail ? (
+        <form
+          action={confirmEmailChangeAction}
+          className="grid gap-4 border border-amber-300 bg-amber-50 p-5 text-sm text-amber-900 sm:p-7"
+        >
+          <p>
+            Остальные данные сохранены. Чтобы сменить почту, введите код из
+            письма, которое мы отправили на <b>{pendingEmail.email}</b>. Пока
+            код не введён, остаётся прежняя почта.
+          </p>
+          {params.debugCode ? (
+            <p>Код для проверки: {params.debugCode}</p>
+          ) : null}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <label className="grid gap-2">
+              <span className="font-medium">Код из письма</span>
+              <Input
+                name="code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                required
+              />
+            </label>
+            <Button type="submit" variant="accent" className="w-full sm:w-fit">
+              Подтвердить почту
+            </Button>
+            <Button
+              type="submit"
+              variant="secondary"
+              formAction={cancelEmailChangeAction}
+              formNoValidate
+              className="w-full sm:w-fit"
+            >
+              Не менять почту
+            </Button>
+          </div>
+        </form>
       ) : null}
 
       <form
