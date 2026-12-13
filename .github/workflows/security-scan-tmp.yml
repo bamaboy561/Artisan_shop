@@ -8,21 +8,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: ArtDB openapi (только описание)
+      - name: ArtDB без входа (только чтение, коды ответа)
         run: |
-          curl -sS -m 30 http://178.219.159.141/openapi.json -o o.json
-          python3 - <<'PY'
-          import json
-          d=json.load(open("o.json"))
-          print("title:", d.get("info",{}).get("title"))
-          print("securitySchemes:", list((d.get("components") or {}).get("securitySchemes",{}).keys()))
-          paths=d.get("paths",{})
-          print("paths:", len(paths))
-          nosec=[]
-          for p,ops in paths.items():
-              for m,op in ops.items():
-                  if isinstance(op,dict) and not op.get("security") and not d.get("security"):
-                      nosec.append(f"{m.upper()} {p}")
-          print("ops without declared security:", len(nosec))
-          for x in nosec[:40]: print(" ", x)
-          PY
+          for p in /api/auth/me /api/salons /api/admin /api/admin/journal /api/overview /api/products /api/telegram /api/data/summary /api/data/template; do printf "%s %s\n" "$(curl -sS -m 20 -o /dev/null -w '%{http_code} %{size_download}' "http://178.219.159.141$p")" "$p"; done
+          curl -sS -m 15 -o /dev/null -w 'https по IP: %{http_code}\n' -k https://178.219.159.141/ || true
