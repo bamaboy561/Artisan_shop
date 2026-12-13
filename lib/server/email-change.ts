@@ -88,8 +88,18 @@ async function writePending(userId: string, pending: PendingEmailChange) {
   });
 }
 
+// Отмена или успешная смена: код больше не действует, но счётчик писем
+// остаётся, иначе «отменить → сохранить» обходило бы паузу и лимит в час.
 export async function clearPendingEmailChange(userId: string) {
-  await getDb().siteSetting.deleteMany({ where: { key: storageKey(userId) } });
+  const pending = await readPending(userId);
+
+  if (!pending) return;
+
+  await writePending(userId, {
+    ...pending,
+    codeHash: "",
+    expiresAt: 0,
+  });
 }
 
 // Новая почта, которая ждёт подтверждения (для страницы профиля).

@@ -53,7 +53,13 @@ const requestUploadStatuses = new Set<RequestStatus>([
   RequestStatus.IN_PROGRESS,
 ]);
 
-export default async function AccountRequestsPage() {
+export default async function AccountRequestsPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ upload?: string }>;
+}) {
+  const uploadNotice = (await searchParams)?.upload;
+
   if (!hasDatabaseUrl()) {
     return (
       <SetupState
@@ -291,6 +297,12 @@ export default async function AccountRequestsPage() {
 
   return (
     <div className="space-y-4">
+      {uploadNotice === "limit" ? (
+        <div className="border border-red-300 bg-red-50 p-4 text-sm text-red-800">
+          Файлы не добавлены: за один раз можно до 10 файлов, каждый до 100 МБ.
+          Большой проект разделите на части или отправьте менеджеру.
+        </div>
+      ) : null}
       <section className="surface-glow rounded-[24px] border border-[color:var(--line)] bg-[var(--surface-strong)] p-6 sm:p-8">
         <SectionHeading
           title="Мои заявки"
