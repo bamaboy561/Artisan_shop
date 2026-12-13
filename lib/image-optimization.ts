@@ -16,6 +16,7 @@ const NEXT_IMAGE_REMOTE_HOSTS = new Set([
   "pan-invest.com",
   "princip96.ru",
   "sc04.alicdn.com",
+  "skpmspb.ru",
   "shop.hettich.com",
   "smart812.ru",
   "swisskrono.ru",
