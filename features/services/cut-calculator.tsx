@@ -87,6 +87,8 @@ import {
 } from "@/features/services/drilling-hardware";
 import {
   MAIN_MATERIAL_GROUP,
+  splitDecor,
+  withDecor,
   groupLetter,
   materialGroupLabel,
   planMaterialGroups,
@@ -2142,6 +2144,8 @@ export function CutCalculator({
   const [details, setDetails] = useState<DetailRow[]>(createInitialRows);
   // Другие материалы заказа: фасады из МДФ, ХДФ задних стенок и т. п.
   const [extraPresetIds, setExtraPresetIds] = useState<string[]>([]);
+  // Название нового декора, если его нет в списке плит сайта.
+  const [newDecorName, setNewDecorName] = useState("");
   const [requestDraft, setRequestDraft] = useState<CuttingRequestDraft>(
     initialCuttingRequestDraft,
   );
@@ -3249,6 +3253,65 @@ export function CutCalculator({
     setRestoredDraftAt(null);
   };
 
+  // Все материалы файла одной заявкой. При замене списка первый материал
+  // становится основным, остальные — материалами деталей. При добавлении
+  // к списку основной материал не меняем: у старых деталей он остаётся.
+  const importAllDetails = (
+    groups: Array<{
+      details: ImportedDetail[];
+      presetId: string;
+      decor?: string;
+    }>,
+    mode: "append" | "replace",
+  ) => {
+    const usable = groups
+      .filter(
+        (group) =>
+          group.details.length > 0 && findPresetById(presets, group.presetId),
+      )
+      .map((group) => ({
+        ...group,
+        basePresetId: group.presetId,
+        presetId: withDecor(group.presetId, group.decor),
+      }));
+    if (usable.length === 0) return;
+    const keepCurrent =
+      mode === "append" &&
+      details.some(
+        (row) => parsePositive(row.width) && parsePositive(row.height),
+      );
+    // Основным становится плита первого материала; с декором его детали
+    // всё равно идут своей группой, чтобы декор был виден в заявке.
+    const mainPresetId = keepCurrent ? null : usable[0].basePresetId;
+    if (mainPresetId) applyImportedPreset(mainPresetId);
+    const ownPresetIds = usable
+      .map((group) => group.presetId)
+      .filter((id) => id !== mainPresetId);
+    setExtraPresetIds((current) => [
+      ...(keepCurrent ? current : []),
+      ...ownPresetIds.filter((id, index, all) => all.indexOf(id) === index),
+    ]);
+    setDetails((current) => {
+      const base = keepCurrent ? current : [];
+      const rows: DetailRow[] = [];
+      for (const group of usable) {
+        for (const detail of group.details) {
+          const row = importedDetailToRow(
+            detail,
+            base.length + rows.length + 1,
+          );
+          rows.push(
+            group.presetId === mainPresetId
+              ? row
+              : { ...row, presetId: group.presetId },
+          );
+        }
+      }
+      return [...base, ...rows];
+    });
+    setRestoredDraftAt(null);
+  };
+
   // Детали, продиктованные голосом: встают в конец таблицы, пустые
   // строки заменяют.
   const addVoiceDetails = (spoken: VoiceDetail[]) => {
@@ -4300,12 +4363,12 @@ export function CutCalculator({
             <div className="mt-3 grid gap-2 border-b border-[color:var(--line-strong)]/10 pb-3">
               <div>
                 <p className="text-[12px] font-medium text-[var(--foreground)] sm:text-sm">
-                  Другие материалы в этой заявке
+                  Другие материалы и декоры в этой заявке
                 </p>
                 <p className="mt-0.5 text-[11px] leading-4 text-[var(--muted)] sm:text-xs">
-                  Фасады из МДФ, задние стенки из ХДФ и т. п. Каждый материал
-                  раскраивается на своём листе, заявка и сумма — одна. Материал
-                  детали выбирается в таблице деталей.
+                  Второй декор, фасады из МДФ, задние стенки из ХДФ и т. п.
+                  Каждый материал раскраивается на своём листе, заявка и сумма —
+                  одна. Материал детали выбирается в таблице деталей.
                 </p>
               </div>
               {extraGroups.map((group) => {
@@ -4320,9 +4383,15 @@ export function CutCalculator({
                     <Select
                       aria-label={`Материал: ${group.label}`}
                       className="h-9 text-[13px]"
-                      value={group.presetId ?? ""}
+                      value={splitDecor(group.presetId ?? "").presetId}
                       onChange={(event) =>
-                        changeExtraMaterial(group.key, event.target.value)
+                        changeExtraMaterial(
+                          group.key,
+                          withDecor(
+                            event.target.value,
+                            splitDecor(group.presetId ?? "").decor,
+                          ),
+                        )
                       }
                     >
                       {presets.map((preset) => (
@@ -4400,6 +4469,7 @@ export function CutCalculator({
           >
             <CutListImportPanel
               onImport={importDetails}
+              onImportAll={lockedPreset ? undefined : importAllDetails}
               materialMatching={
                 lockedPreset
                   ? undefined
@@ -4477,6 +4547,88 @@ export function CutCalculator({
                 </button>
               </div>
             ))}
+
+            {/* Несколько декоров в одной заявке: у каждой детали свой
+                декор, листы и раскрой считаются по каждому отдельно. */}
+            <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-[12px] leading-5 text-[var(--muted)] sm:text-[13px]">
+              <span className="font-medium text-[var(--foreground)]">
+                Декоры в заявке:
+              </span>
+              {extraGroups.length === 0 ||
+              details.some(
+                (row) =>
+                  !row.group &&
+                  keyOfPreset(row.presetId) === MAIN_MATERIAL_GROUP,
+              ) ? (
+                <span className="rounded-full border border-[color:var(--line)] bg-[var(--surface)] px-2 py-0.5 text-[var(--foreground)]">
+                  {material.label.replace(/^Материал:\s*/, "")}
+                </span>
+              ) : null}
+              {extraGroups.map((group) => (
+                <span
+                  key={group.key}
+                  className="inline-flex items-center gap-1 rounded-full border border-[color:var(--line)] bg-[var(--surface)] px-2 py-0.5 text-[var(--foreground)]"
+                >
+                  {group.label}
+                  <button
+                    type="button"
+                    aria-label={`Убрать декор ${group.label}`}
+                    onClick={() => removeExtraMaterial(group.key)}
+                    className="text-[var(--muted)] hover:text-[var(--accent)]"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </span>
+              ))}
+              <div className="grid basis-full gap-2 sm:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]">
+                <Input
+                  aria-label="Название декора"
+                  className="h-8 text-[12px]"
+                  placeholder="Декор, например «Дуб сонома»"
+                  value={newDecorName}
+                  onChange={(event) => setNewDecorName(event.target.value)}
+                />
+                <Select
+                  aria-label="Добавить декор в заявку"
+                  className="h-8 min-w-0 text-[12px]"
+                  value=""
+                  onChange={(event) => {
+                    if (!event.target.value) return;
+                    addExtraMaterial(
+                      withDecor(event.target.value, newDecorName),
+                    );
+                    setNewDecorName("");
+                  }}
+                >
+                  <option value="">
+                    {newDecorName.trim()
+                      ? `+ «${newDecorName.trim()}»: выберите плиту…`
+                      : "+ Ещё декор / цвет…"}
+                  </option>
+                  {presets
+                    .filter(
+                      (preset) =>
+                        Boolean(newDecorName.trim()) ||
+                        (preset.id !== activePreset?.id &&
+                          !extraGroups.some(
+                            (group) => group.presetId === preset.id,
+                          )),
+                    )
+                    .map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.label.replace(/^Материал:\s*/, "")}
+                      </option>
+                    ))}
+                </Select>
+              </div>
+              {extraGroups.length > 0 ? (
+                <span className="basis-full text-[11px] sm:text-xs">
+                  Декор каждой детали выберите под её названием. Каждый декор
+                  раскраивается на своих листах, заявка одна. Декора нет в
+                  списке — впишите название и выберите плиту той же толщины.
+                </span>
+              ) : null}
+            </div>
 
             <CutDetailTable
               rows={ownDetails}

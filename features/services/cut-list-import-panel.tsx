@@ -61,9 +61,34 @@ type CutListImportPanelProps = {
     mode: ImportMode,
     presetId?: string | null,
   ) => void;
+  // Все материалы файла сразу, одной заявкой: у каждой группы свой
+  // материал сайта и свой раскрой.
+  onImportAll?: (
+    groups: Array<{
+      details: ImportedDetail[];
+      presetId: string;
+      // Название декора из файла, если плита сайта его не называет.
+      decor?: string;
+    }>,
+    mode: ImportMode,
+  ) => void;
   onProjectFile?: (file: File) => void;
   materialMatching?: ImportMaterialMatching;
 };
+
+const ALL_GROUPS_KEY = "\u0000all";
+
+function pluralMaterials(count: number) {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  const word =
+    mod10 === 1 && mod100 !== 11
+      ? "материал"
+      : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)
+        ? "материала"
+        : "материалов";
+  return `${count} ${word}`;
+}
 
 function groupKey(group: BazisMaterialGroup) {
   return `${group.material}\u0000${group.thickness}`;
@@ -148,6 +173,7 @@ function formatGroupLabel(group: BazisMaterialGroup) {
 
 export function CutListImportPanel({
   onImport,
+  onImportAll,
   onProjectFile,
   materialMatching,
 }: CutListImportPanelProps) {
@@ -267,6 +293,62 @@ export function CutListImportPanel({
     ];
 
     setFeedback({ tone: "success", message: notes.filter(Boolean).join(" ") });
+  };
+
+  const applyAllGroups = (
+    groups: BazisMaterialGroup[],
+    source: "bazis" | "table",
+  ) => {
+    if (!onImportAll || !materialMatching) return;
+    const unmatched = groups.filter(
+      (group) => !groupMaterials[groupKey(group)]?.presetId,
+    );
+    if (unmatched.length > 0) {
+      setFeedback({
+        tone: "error",
+        message: `Выберите материал сайта для: ${unmatched
+          .map(formatGroupLabel)
+          .join("; ")}.`,
+      });
+      return;
+    }
+    // Два декора на одной плите сайта (или плита подобрана только по
+    // толщине) — декор из файла остаётся отдельной группой со своим листом.
+    const usage = new Map<string, number>();
+    for (const group of groups) {
+      const id = groupMaterials[groupKey(group)].presetId;
+      usage.set(id, (usage.get(id) ?? 0) + 1);
+    }
+    onImportAll(
+      groups.map((group) => {
+        const choice = groupMaterials[groupKey(group)];
+        const keepDecor =
+          (usage.get(choice.presetId) ?? 0) > 1 ||
+          choice.confidence === "thickness" ||
+          choice.confidence === "manual";
+        return {
+          details: group.details,
+          presetId: choice.presetId,
+          ...(keepDecor ? { decor: group.material } : {}),
+        };
+      }),
+      mode,
+    );
+    setActiveGroupKey(ALL_GROUPS_KEY);
+    const pieces = groups.reduce((sum, group) => sum + group.pieces, 0);
+    setFeedback({
+      tone: "success",
+      message: [
+        `${source === "bazis" ? "Из проекта Базиса" : "Из таблицы"} в одну заявку: ${pluralMaterials(groups.length)}, ${pieces} дет.`,
+        "Каждый материал раскраивается на своих листах, декор детали виден под её названием.",
+        onProjectFile && source === "bazis"
+          ? "Файл проекта приложен к заявке."
+          : "",
+        "Проверьте кромку и направление текстуры ниже.",
+      ]
+        .filter(Boolean)
+        .join(" "),
+    });
   };
 
   const handleBazisFile = async (file: File) => {
@@ -499,12 +581,29 @@ export function CutListImportPanel({
                 ? "В таблице "
                 : "В проекте "}
             {bazisChoice.groups.length > 1
-              ? "несколько материалов. Калькулятор считает один материал за раз, выберите, с какого начать."
+              ? onImportAll && materialMatching
+                ? "несколько материалов. Их можно раскроить все сразу одной заявкой или по одному."
+                : "несколько материалов. Калькулятор считает один материал за раз, выберите, с какого начать."
               : "один материал."}
             {materialMatching
               ? " Каждый материал раскраивается на свой лист: проверьте, какой материал сайта ему соответствует."
               : ""}
           </p>
+          {bazisChoice.groups.length > 1 && onImportAll && materialMatching ? (
+            <Button
+              variant={
+                activeGroupKey === ALL_GROUPS_KEY ? "secondary" : "accent"
+              }
+              onClick={() =>
+                applyAllGroups(bazisChoice.groups, bazisChoice.source)
+              }
+              className="justify-self-start"
+            >
+              {activeGroupKey === ALL_GROUPS_KEY
+                ? "Все материалы в заявке"
+                : `Раскроить все ${pluralMaterials(bazisChoice.groups.length)} одной заявкой`}
+            </Button>
+          ) : null}
           <div className="grid gap-1.5 sm:grid-cols-2">
             {bazisChoice.groups.map((group) => {
               const key = groupKey(group);
@@ -581,6 +680,11 @@ export function CutListImportPanel({
                           }));
                           if (isActive && presetId) {
                             materialMatching.onSelect(presetId);
+                          }
+                          // Материал сменили после «Раскроить все»: детали
+                          // нужно отправить в калькулятор заново.
+                          if (activeGroupKey === ALL_GROUPS_KEY) {
+                            setActiveGroupKey(null);
                           }
                         }}
                         className={cn(
