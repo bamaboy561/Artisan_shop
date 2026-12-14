@@ -21,6 +21,9 @@ export type BazisViewPanel = {
   edgedWidthSides: number;
   edgeMaterial: string;
   complexContour: boolean;
+  // Форма непрямоугольной детали (см. BazisPanel.outline).
+  outline?: number[][];
+  cutouts?: number[][][];
   textured: boolean;
   block: string;
   blockId?: string;
@@ -82,6 +85,8 @@ export function toBazisViewProject(project: BazisProject): BazisViewProject {
         ...new Set(panel.edges.map((edge) => edge.material).filter(Boolean)),
       ].join(", "),
       complexContour: panel.complexContour,
+      ...(panel.outline ? { outline: panel.outline } : {}),
+      ...(panel.cutouts ? { cutouts: panel.cutouts } : {}),
       textured: panel.textured,
       block: panel.block,
       blockId: panel.blockId,
