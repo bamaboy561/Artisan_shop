@@ -166,10 +166,11 @@ const HANDLE_FROM_EDGE = 45;
 const HANDLE_FROM_END = 90;
 
 // Фото с другого сайта WebGL не возьмёт без CORS, поэтому идём через
-// оптимизатор картинок Next на своём домене.
+// оптимизатор картинок Next на своём домене. Качество только 75: Next 16
+// без images.qualities отвечает 400 на любое другое, и фото не грузится.
 function textureUrl(url: string) {
   if (url.startsWith("/") && !url.startsWith("//")) return url;
-  return `/_next/image?url=${encodeURIComponent(url)}&w=640&q=80`;
+  return `/_next/image?url=${encodeURIComponent(url)}&w=640&q=75`;
 }
 
 // Проверенные фото: образец декора или нет (интерьер, комната). Общий

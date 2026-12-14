@@ -516,9 +516,10 @@ export function buildRenderScene(
 // Фото декора с сайта (через оптимизатор картинок Next: тот же домен, без
 // CORS). На фото волокна обычно вертикальные, а у нас ось U идёт вдоль
 // волокон, поэтому поворачиваем на 90°, если фото не шире своей высоты.
+// Качество только 75: другое Next 16 без images.qualities не пускает (400).
 export function decorPhotoUrl(url: string) {
   if (url.startsWith("/") && !url.startsWith("//")) return url;
-  return `/_next/image?url=${encodeURIComponent(url)}&w=1080&q=85`;
+  return `/_next/image?url=${encodeURIComponent(url)}&w=1080&q=75`;
 }
 
 export async function loadDecorPhoto(url: string): Promise<THREE.Texture> {

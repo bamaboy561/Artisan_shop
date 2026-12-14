@@ -90,6 +90,7 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "pan-invest.com" },
       { protocol: "https", hostname: "princip96.ru" },
       { protocol: "https", hostname: "sc04.alicdn.com" },
+      { protocol: "https", hostname: "skpmspb.ru" },
       { protocol: "https", hostname: "swisskrono.ru" },
       { protocol: "https", hostname: "www.agtwood.ru" },
       { protocol: "https", hostname: "agtwood.ru" },
