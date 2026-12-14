@@ -1,5 +1,9 @@
 import { inflateSync } from "node:zlib";
 
+import { bazisPartHoles } from "./bazis-part-holes";
+
+export { bazisPartHoles };
+
 // Чтение проекта «Базис-Мебельщик» (.b3d). Формат не документирован: разобран
 // по реальным файлам версии 11. Файл состоит из двух разделов. В каждом
 // сначала идёт словарь имён полей, затем дерево узлов:
@@ -40,6 +44,11 @@ export type BazisPanel = {
   edges: BazisEdge[];
   // Вырезы и скругления: габарит взят по внешнему прямоугольнику.
   complexContour: boolean;
+  // Настоящая форма такой детали — внешний контур точками в координатах
+  // контура (дуги разбиты на отрезки). У прямоугольных деталей поля нет.
+  outline?: number[][];
+  // Вырезы внутри детали (окно, отверстие под провод) такими же точками.
+  cutouts?: number[][][];
   // Блок проекта, в который входит деталь («Тумба», «Шкаф правый»).
   // Пусто, если деталь лежит в модели сама по себе.
   block: string;
@@ -421,6 +430,107 @@ function readContour(blob: Buffer) {
   return { total, elements };
 }
 
+// Внешний контур детали точками: элементы собираются в замкнутые петли
+// (конец одного — начало другого), дуги и окружности разбиваются на
+// отрезки не длиннее 6°. Самая большая петля — внешний контур, остальные
+// — вырезы внутри детали. Не собралось — null, деталь рисуется габаритом.
+export function contourOutline(
+  elements: GibLabContourElement[],
+): { outline: number[][]; cutouts: number[][][] } | null {
+  if (elements.length === 0) return null;
+  const near = (a: number[], b: number[]) =>
+    Math.abs(a[0] - b[0]) < 0.05 && Math.abs(a[1] - b[1]) < 0.05;
+  const start = (element: GibLabContourElement) =>
+    element.type === 3
+      ? [element.cx + element.r, element.cy]
+      : [element.x1, element.y1];
+  const end = (element: GibLabContourElement) =>
+    element.type === 3
+      ? [element.cx + element.r, element.cy]
+      : [element.x2, element.y2];
+  const reverse = (element: GibLabContourElement): GibLabContourElement =>
+    element.type === 3
+      ? element
+      : {
+          ...element,
+          x1: element.x2,
+          y1: element.y2,
+          x2: element.x1,
+          y2: element.y1,
+          ...(element.type === 2 ? { flag: element.flag === 0 ? 1 : 0 } : {}),
+        };
+  const STEP = (6 * Math.PI) / 180;
+  // Точки элемента без последней: её добавит следующий элемент.
+  const sample = (element: GibLabContourElement): number[][] => {
+    if (element.type === 1) return [[element.x1, element.y1]];
+    if (element.type === 3) {
+      const count = 60;
+      return Array.from({ length: count }, (_, index) => {
+        const angle = (index / count) * Math.PI * 2;
+        return [
+          element.cx + element.r * Math.cos(angle),
+          element.cy + element.r * Math.sin(angle),
+        ];
+      });
+    }
+    const radius = Math.hypot(element.x1 - element.cx, element.y1 - element.cy);
+    const from = Math.atan2(element.y1 - element.cy, element.x1 - element.cx);
+    const to = Math.atan2(element.y2 - element.cy, element.x2 - element.cx);
+    const full = Math.PI * 2;
+    // Флаг 1 — против часовой стрелки (см. lib/bazis-giblab.ts).
+    let sweep =
+      element.flag !== 0
+        ? (((to - from) % full) + full) % full
+        : -((((from - to) % full) + full) % full);
+    if (Math.abs(sweep) < 1e-9) sweep = element.flag !== 0 ? full : -full;
+    const steps = Math.max(1, Math.ceil(Math.abs(sweep) / STEP));
+    return Array.from({ length: steps }, (_, index) => {
+      const angle = from + (sweep * index) / steps;
+      return [
+        element.cx + radius * Math.cos(angle),
+        element.cy + radius * Math.sin(angle),
+      ];
+    });
+  };
+
+  const rest = [...elements];
+  const loops: number[][][] = [];
+  while (rest.length > 0) {
+    const chain = [rest.shift()!];
+    while (
+      rest.length > 0 &&
+      !near(end(chain[chain.length - 1]), start(chain[0]))
+    ) {
+      const tail = end(chain[chain.length - 1]);
+      let index = rest.findIndex((item) => near(start(item), tail));
+      if (index < 0) {
+        index = rest.findIndex((item) => near(end(item), tail));
+        if (index < 0) break;
+        rest[index] = reverse(rest[index]);
+      }
+      chain.push(rest.splice(index, 1)[0]);
+    }
+    loops.push(chain.flatMap(sample));
+  }
+
+  const area = (points: number[][]) =>
+    points.reduce((sum, point, index) => {
+      const next = points[(index + 1) % points.length];
+      return sum + point[0] * next[1] - next[0] * point[1];
+    }, 0) / 2;
+  const sorted = loops
+    .filter((loop) => loop.length >= 3)
+    .sort((a, b) => Math.abs(area(b)) - Math.abs(area(a)));
+  if (sorted.length === 0) return null;
+  // Все петли против часовой стрелки: так у граней одна сторона наружу.
+  const ccw = (loop: number[][]) =>
+    (area(loop) < 0 ? [...loop].reverse() : loop).map(([x, y]) => [
+      round(x),
+      round(y),
+    ]);
+  return { outline: ccw(sorted[0]), cutouts: sorted.slice(1).map(ccw) };
+}
+
 function round(value: number) {
   return Math.round(value * 10) / 10;
 }
@@ -473,6 +583,12 @@ function readPanel(
     return null;
   }
 
+  const complexContour =
+    total !== 4 || elements.length !== 4 || elements.some((item) => !item.line);
+  const shape = complexContour
+    ? contourOutline(readContourElements(contour))
+    : null;
+
   const xs = elements.flatMap((item) => item.points.map((point) => point[0]));
   const ys = elements.flatMap((item) => item.points.map((point) => point[1]));
   const sizeX = round(Math.max(...xs) - Math.min(...xs));
@@ -517,10 +633,9 @@ function readPanel(
     width,
     edges,
     block,
-    complexContour:
-      total !== 4 ||
-      elements.length !== 4 ||
-      elements.some((item) => !item.line),
+    complexContour,
+    ...(shape ? { outline: shape.outline } : {}),
+    ...(shape && shape.cutouts.length > 0 ? { cutouts: shape.cutouts } : {}),
     textured,
     holes: 0,
     drillHoles: [],
@@ -881,79 +996,6 @@ function collectDrilling(collected: Collected): {
         : [],
     ),
   };
-}
-
-const holeRound = (value: number) => Math.round(value * 10) / 10;
-
-// Отверстия детали Базиса в координатах калькулятора. Лицевая сторона —
-// та, с которой сверлит Базис (сверху детали, как «front» в выгрузке
-// GibLab); если сверху ничего нет, а снизу есть — деталь переворачивается.
-export function bazisPartHoles(panel: BazisPanel): BazisPartHole[] {
-  const { box, thickness } = panel;
-  const holes = panel.drillHoles ?? [];
-  if (holes.length === 0) return [];
-  // Точка контура → (x вдоль длины, y вдоль ширины). Если длина идёт по Y
-  // контура — поворот на 90°, чтобы вид остался с той же стороны.
-  const place = (x: number, y: number) =>
-    box.lengthAlongX
-      ? { x: x - box.x, y: y - box.y }
-      : { x: y - box.y, y: box.sizeX - (x - box.x) };
-  const length = box.lengthAlongX ? box.sizeX : box.sizeY;
-  const width = box.lengthAlongX ? box.sizeY : box.sizeX;
-  // Сверху (из z = толщина вниз) — лицевая сторона.
-  const fromTop = (hole: BazisHole) => hole.dz < 0;
-  const faceHoles = holes.filter((hole) => hole.kind === "face");
-  const flip =
-    faceHoles.length > 0 &&
-    !faceHoles.some(fromTop) &&
-    faceHoles.some((hole) => hole.depth < thickness - 0.05);
-  const result: BazisPartHole[] = [];
-
-  for (const hole of holes) {
-    const point = place(hole.x, hole.y);
-    if (flip) point.x = length - point.x;
-
-    if (hole.kind === "face") {
-      const through = hole.depth >= thickness - 0.05;
-      const back = !through && fromTop(hole) === flip;
-      result.push({
-        kind: "face",
-        x: holeRound(point.x),
-        y: holeRound(point.y),
-        diameter: hole.diameter,
-        depth: holeRound(Math.min(hole.depth, thickness)),
-        ...(back ? { back: true } : {}),
-      });
-      continue;
-    }
-
-    // В торец: какой край ближе к точке входа. Высоту считаем от лицевой
-    // пласти, как в выгрузке GibLab.
-    const height = flip ? hole.z : thickness - hole.z;
-    const distances = {
-      left: Math.abs(point.x),
-      right: Math.abs(length - point.x),
-      bottom: Math.abs(point.y),
-      top: Math.abs(width - point.y),
-    };
-    const side = (
-      Object.keys(distances) as Array<keyof typeof distances>
-    ).reduce((best, key) => (distances[key] < distances[best] ? key : best));
-    result.push({
-      kind: "edge",
-      side,
-      position: holeRound(
-        side === "top" || side === "bottom" ? point.x : point.y,
-      ),
-      diameter: hole.diameter,
-      depth: holeRound(hole.depth),
-      ...(Math.abs(height - thickness / 2) > 0.05
-        ? { z: holeRound(height) }
-        : {}),
-    });
-  }
-
-  return result;
 }
 
 function holesKey(holes: BazisPartHole[]) {

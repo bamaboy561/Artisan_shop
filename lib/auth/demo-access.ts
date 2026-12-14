@@ -2,8 +2,7 @@ import { RoleCode } from "@/generated/prisma";
 import type { SessionPayload } from "@/lib/auth/session";
 import { isDemoModeEnabled } from "@/lib/db";
 
-const fallbackDemoAdminEmail = "admin@artisan.local";
-const fallbackDemoAdminPassword = "Artisan123!";
+// Пароль демо-входа нигде в коде не хранится: только в .env.
 const fallbackDemoAdminFirstName = "Artisan";
 const fallbackDemoAdminLastName = "Admin";
 
@@ -16,14 +15,14 @@ export function getDemoAdminCredentials() {
     return null;
   }
 
-  return {
-    email:
-      process.env.ARTISAN_DEMO_ADMIN_EMAIL?.trim().toLowerCase() ??
-      fallbackDemoAdminEmail,
-    password:
-      process.env.ARTISAN_DEMO_ADMIN_PASSWORD?.trim() ??
-      fallbackDemoAdminPassword,
-  };
+  const email = process.env.ARTISAN_DEMO_ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.ARTISAN_DEMO_ADMIN_PASSWORD?.trim();
+
+  if (!email || !password || password.length < 8) {
+    return null;
+  }
+
+  return { email, password };
 }
 
 export function matchesDemoAdminCredentials(email: string, password: string) {

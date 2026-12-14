@@ -2,7 +2,17 @@
 
 import { useRef, useState } from "react";
 
-import { ClipboardPaste, FileSpreadsheet, Upload } from "lucide-react";
+import {
+  ArrowRight,
+  Box,
+  Check,
+  CircleAlert,
+  CircleCheck,
+  ClipboardPaste,
+  FileSpreadsheet,
+  RefreshCw,
+  Upload,
+} from "lucide-react";
 
 import { BazisFilePreview } from "@/components/bazis/bazis-file-preview";
 import { Button } from "@/components/ui/button";
@@ -29,6 +39,7 @@ import {
   type DesignProgram,
 } from "@/features/bazis/model-file";
 import type { MaterialMatch } from "@/features/services/bazis-material-match";
+import { decorFromLabel } from "@/features/services/sheet-board";
 import { cn } from "@/lib/utils";
 import {
   isBazisFile,
@@ -61,9 +72,34 @@ type CutListImportPanelProps = {
     mode: ImportMode,
     presetId?: string | null,
   ) => void;
+  // Все материалы файла сразу, одной заявкой: у каждой группы свой
+  // материал сайта и свой раскрой.
+  onImportAll?: (
+    groups: Array<{
+      details: ImportedDetail[];
+      presetId: string;
+      // Название декора из файла, если плита сайта его не называет.
+      decor?: string;
+    }>,
+    mode: ImportMode,
+  ) => void;
   onProjectFile?: (file: File) => void;
   materialMatching?: ImportMaterialMatching;
 };
+
+const ALL_GROUPS_KEY = "\u0000all";
+
+function pluralMaterials(count: number) {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  const word =
+    mod10 === 1 && mod100 !== 11
+      ? "материал"
+      : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)
+        ? "материала"
+        : "материалов";
+  return `${count} ${word}`;
+}
 
 function groupKey(group: BazisMaterialGroup) {
   return `${group.material}\u0000${group.thickness}`;
@@ -78,6 +114,77 @@ const matchHint: Record<GroupMaterialConfidence, string> = {
   thickness: "точно не нашли, подобрали по толщине, проверьте",
   none: "на сайте не нашли, выберите материал",
 };
+
+// Короткая метка рядом с выбором плиты: зелёная — нашли, янтарная —
+// проверьте, красная — на сайте нет.
+const matchStatus: Record<
+  GroupMaterialConfidence,
+  { label: string; ok: boolean; className: string }
+> = {
+  manual: {
+    label: "Выбрано вами",
+    ok: true,
+    className: "bg-[#eef1f5] text-[#3c4a5c]",
+  },
+  code: {
+    label: "Нашли по коду",
+    ok: true,
+    className: "bg-[#e8f3ec] text-[#2f7a55]",
+  },
+  name: {
+    label: "Нашли по названию",
+    ok: true,
+    className: "bg-[#e8f3ec] text-[#2f7a55]",
+  },
+  thickness: {
+    label: "Проверьте",
+    ok: false,
+    className: "bg-[#fbeee2] text-[#a8521c]",
+  },
+  none: {
+    label: "Нет на сайте",
+    ok: false,
+    className: "bg-[#fbe7e4] text-[#b0352a]",
+  },
+};
+
+function projectSourceLabel(
+  file: File | null,
+  source: "bazis" | "table" | undefined,
+) {
+  const extension = file?.name.split(".").pop()?.toLowerCase() ?? "";
+  if (extension === "b3d" || (file && source === "bazis")) {
+    return "Проект Базис-Мебельщик";
+  }
+  if (extension === "skp") return "Модель SketchUp";
+  if (file) return "3D-модель";
+  return "Таблица деталей";
+}
+
+function ImportFeedback({
+  feedback,
+  className,
+}: {
+  feedback: { tone: "success" | "error"; message: string };
+  className?: string;
+}) {
+  const Icon = feedback.tone === "success" ? CircleCheck : CircleAlert;
+  return (
+    <p
+      role="status"
+      className={cn(
+        "flex items-start gap-2.5 rounded-2xl border px-3.5 py-3 text-[13px] leading-5",
+        feedback.tone === "success"
+          ? "border-[#cfe3d6] bg-[#eef6f0] text-[#24553b]"
+          : "border-[#f0cdbd] bg-[#fcf0ea] text-[#8f3a17]",
+        className,
+      )}
+    >
+      <Icon className="mt-0.5 size-4 shrink-0" />
+      <span>{feedback.message}</span>
+    </p>
+  );
+}
 
 const pastePlaceholder = `Боковина\t720\t560\t2\t2Д
 Полка\t564\t540\t3\t1Д
@@ -148,6 +255,7 @@ function formatGroupLabel(group: BazisMaterialGroup) {
 
 export function CutListImportPanel({
   onImport,
+  onImportAll,
   onProjectFile,
   materialMatching,
 }: CutListImportPanelProps) {
@@ -267,6 +375,62 @@ export function CutListImportPanel({
     ];
 
     setFeedback({ tone: "success", message: notes.filter(Boolean).join(" ") });
+  };
+
+  const applyAllGroups = (
+    groups: BazisMaterialGroup[],
+    source: "bazis" | "table",
+  ) => {
+    if (!onImportAll || !materialMatching) return;
+    const unmatched = groups.filter(
+      (group) => !groupMaterials[groupKey(group)]?.presetId,
+    );
+    if (unmatched.length > 0) {
+      setFeedback({
+        tone: "error",
+        message: `Выберите материал сайта для: ${unmatched
+          .map(formatGroupLabel)
+          .join("; ")}.`,
+      });
+      return;
+    }
+    // Два декора на одной плите сайта (или плита подобрана только по
+    // толщине) — декор из файла остаётся отдельной группой со своим листом.
+    const usage = new Map<string, number>();
+    for (const group of groups) {
+      const id = groupMaterials[groupKey(group)].presetId;
+      usage.set(id, (usage.get(id) ?? 0) + 1);
+    }
+    onImportAll(
+      groups.map((group) => {
+        const choice = groupMaterials[groupKey(group)];
+        const keepDecor =
+          (usage.get(choice.presetId) ?? 0) > 1 ||
+          choice.confidence === "thickness" ||
+          choice.confidence === "manual";
+        return {
+          details: group.details,
+          presetId: choice.presetId,
+          ...(keepDecor ? { decor: group.material } : {}),
+        };
+      }),
+      mode,
+    );
+    setActiveGroupKey(ALL_GROUPS_KEY);
+    const pieces = groups.reduce((sum, group) => sum + group.pieces, 0);
+    setFeedback({
+      tone: "success",
+      message: [
+        `${source === "bazis" ? "Из проекта Базиса" : "Из таблицы"} в одну заявку: ${pluralMaterials(groups.length)}, ${pieces} дет.`,
+        "Каждый материал раскраивается на своих листах, декор детали виден под её названием.",
+        onProjectFile && source === "bazis"
+          ? "Файл проекта приложен к заявке."
+          : "",
+        "Проверьте кромку и направление текстуры ниже.",
+      ]
+        .filter(Boolean)
+        .join(" "),
+    });
   };
 
   const handleBazisFile = async (file: File) => {
@@ -427,7 +591,7 @@ export function CutListImportPanel({
                   setGuide((current) => (current === program ? null : program))
                 }
                 className={cn(
-                  "border px-2.5 py-1 font-medium transition",
+                  "rounded-full border px-3 py-1 font-medium transition",
                   guide === program
                     ? "border-[var(--accent)] bg-[var(--surface-strong)] text-[var(--foreground)]"
                     : "border-[color:var(--line)] text-[var(--foreground)] hover:border-[color:var(--line-strong)]",
@@ -469,7 +633,7 @@ export function CutListImportPanel({
       </div>
 
       {guide ? (
-        <div className="mt-3 border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2.5 text-[13px] leading-5 text-[var(--foreground)]">
+        <div className="mt-3 rounded-2xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-4 py-3 text-[13px] leading-5 text-[var(--foreground)]">
           <p className="font-semibold">
             {PROGRAM_GUIDES[guide].title}: что загружать
           </p>
@@ -484,145 +648,353 @@ export function CutListImportPanel({
         </div>
       ) : null}
 
-      {bazisPreviewFile ? (
-        <div className="mt-3">
-          <BazisFilePreview file={bazisPreviewFile} />
-        </div>
-      ) : null}
+      {bazisPreviewFile || bazisChoice ? (
+        <section
+          aria-label="Загруженный проект"
+          className="mt-4 overflow-hidden rounded-[20px] border border-[color:var(--line)] bg-white shadow-[0_18px_44px_rgba(27,28,25,0.07)]"
+        >
+          <div className="flex items-center gap-3 px-4 pt-4 pb-3 sm:px-5">
+            <span
+              aria-hidden
+              className="grid size-11 shrink-0 place-items-center rounded-xl bg-[#f4e7df] text-[var(--accent)]"
+            >
+              {bazisChoice?.source === "table" && !bazisPreviewFile ? (
+                <FileSpreadsheet className="size-5" />
+              ) : (
+                <Box className="size-5" />
+              )}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[12px] font-semibold text-[var(--accent)]">
+                {projectSourceLabel(bazisPreviewFile, bazisChoice?.source)}
+              </p>
+              <h3 className="truncate text-[17px] leading-6 font-bold text-[var(--foreground)] sm:text-lg">
+                {bazisChoice?.orderName ||
+                  (bazisPreviewFile
+                    ? bazisPreviewFile.name.replace(/\.[^.]+$/, "")
+                    : "Список деталей")}
+              </h3>
+              {bazisPreviewFile ? (
+                <p className="truncate text-[12px] text-[var(--muted)]">
+                  {bazisPreviewFile.name}
+                </p>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isReadingFile}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[color:var(--line)] px-3 text-[13px] font-semibold text-[var(--foreground)] transition hover:border-[var(--foreground)]"
+            >
+              <RefreshCw className="size-3.5" />
+              <span className="max-sm:sr-only">Другой файл</span>
+            </button>
+          </div>
 
-      {bazisChoice ? (
-        <div className="mt-3 grid gap-2">
-          <p className="text-[13px] font-medium text-[var(--foreground)]">
-            {bazisChoice.orderName
-              ? `Проект «${bazisChoice.orderName}»: `
-              : bazisChoice.source === "table"
-                ? "В таблице "
-                : "В проекте "}
-            {bazisChoice.groups.length > 1
-              ? "несколько материалов. Калькулятор считает один материал за раз, выберите, с какого начать."
-              : "один материал."}
-            {materialMatching
-              ? " Каждый материал раскраивается на свой лист: проверьте, какой материал сайта ему соответствует."
-              : ""}
-          </p>
-          <div className="grid gap-1.5 sm:grid-cols-2">
-            {bazisChoice.groups.map((group) => {
-              const key = groupKey(group);
-              const choice = groupMaterials[key];
-              const isActive = activeGroupKey === key;
-              const chosenOption = choice?.presetId
-                ? materialMatching?.all.find(
-                    (option) => option.id === choice.presetId,
-                  )
-                : undefined;
-              const ranked = materialMatching?.ranked(group) ?? [];
-              const rankedIds = new Set(ranked.map((option) => option.id));
-              const rest =
-                materialMatching?.all.filter(
-                  (option) => !rankedIds.has(option.id),
-                ) ?? [];
-              const selectId = `import-material-${key.replace(/[^\p{L}\p{N}]+/gu, "-")}`;
-
-              return (
+          {bazisChoice ? (
+            <dl className="mx-4 grid grid-cols-3 overflow-hidden rounded-2xl border border-[color:var(--line)] bg-[#faf8f4] sm:mx-5">
+              {[
+                [
+                  "Деталей",
+                  bazisChoice.groups
+                    .reduce((sum, group) => sum + group.pieces, 0)
+                    .toLocaleString("ru-RU"),
+                ],
+                [
+                  bazisChoice.groups.length > 1 ? "Материалы" : "Материал",
+                  String(bazisChoice.groups.length),
+                ],
+                [
+                  "Площадь",
+                  `${(
+                    Math.round(
+                      bazisChoice.groups.reduce(
+                        (sum, group) => sum + group.areaM2,
+                        0,
+                      ) * 10,
+                    ) / 10
+                  ).toLocaleString("ru-RU")} м²`,
+                ],
+              ].map(([label, value], index) => (
                 <div
-                  key={key}
+                  key={label}
                   className={cn(
-                    "grid gap-2 border bg-[var(--surface-strong)] px-3 py-2 text-[13px]",
-                    isActive
-                      ? "border-[var(--accent)]"
-                      : "border-[color:var(--line)]",
+                    "grid gap-0.5 px-3 py-2.5 sm:px-4",
+                    index > 0 && "border-l border-[color:var(--line)]",
                   )}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="block font-semibold text-[var(--foreground)]">
-                        {formatGroupLabel(group)}
-                      </span>
-                      <span className="block text-[12px] text-[var(--muted)]">
-                        {group.pieces} дет.,{" "}
-                        {group.areaM2.toLocaleString("ru-RU")} м²
-                      </span>
-                    </div>
-                    <Button
-                      variant={isActive ? "secondary" : "accent"}
-                      onClick={() =>
-                        applyBazisGroup(
-                          group,
-                          bazisChoice.groups,
-                          bazisChoice.source,
-                        )
-                      }
-                      className="shrink-0"
-                    >
-                      {isActive ? "Считаем" : "Раскроить"}
-                    </Button>
-                  </div>
-
-                  {materialMatching ? (
-                    <div className="grid gap-1">
-                      <label
-                        htmlFor={selectId}
-                        className="text-[11px] text-[var(--muted)]"
-                      >
-                        Материал на сайте
-                        {choice ? ` (${matchHint[choice.confidence]})` : ""}
-                      </label>
-                      <select
-                        id={selectId}
-                        value={choice?.presetId ?? ""}
-                        onChange={(event) => {
-                          const presetId = event.target.value;
-                          setGroupMaterials((current) => ({
-                            ...current,
-                            [key]: {
-                              presetId,
-                              confidence: presetId ? "manual" : "none",
-                            },
-                          }));
-                          if (isActive && presetId) {
-                            materialMatching.onSelect(presetId);
-                          }
-                        }}
-                        className={cn(
-                          "h-9 w-full min-w-0 border bg-[var(--surface)] px-2 text-[12px] text-[var(--foreground)]",
-                          choice?.confidence === "none" ||
-                            choice?.confidence === "thickness"
-                            ? "border-[var(--accent)]"
-                            : "border-[color:var(--line)]",
-                        )}
-                      >
-                        <option value="">Не выбран</option>
-                        {ranked.length > 0 ? (
-                          <optgroup label="Подходят по толщине">
-                            {ranked.map((option) => (
-                              <option key={option.id} value={option.id}>
-                                {option.label}
-                              </option>
-                            ))}
-                          </optgroup>
-                        ) : null}
-                        {rest.length > 0 ? (
-                          <optgroup label="Все материалы">
-                            {rest.map((option) => (
-                              <option key={option.id} value={option.id}>
-                                {option.label}
-                              </option>
-                            ))}
-                          </optgroup>
-                        ) : null}
-                      </select>
-                      {chosenOption?.sheetLabel ? (
-                        <span className="text-[11px] text-[var(--muted)]">
-                          Раскрой на листе {chosenOption.sheetLabel}
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : null}
+                  <dt className="text-[11.5px] text-[var(--muted)]">{label}</dt>
+                  <dd className="text-[17px] leading-6 font-extrabold text-[var(--foreground)] tabular-nums sm:text-xl">
+                    {value}
+                  </dd>
                 </div>
-              );
-            })}
-          </div>
-        </div>
+              ))}
+            </dl>
+          ) : null}
+
+          {bazisPreviewFile ? (
+            <div className="px-2 pt-3 sm:px-5">
+              <BazisFilePreview file={bazisPreviewFile} tone="studio" bare />
+            </div>
+          ) : null}
+
+          {bazisChoice ? (
+            <div className="px-4 pt-4 pb-4 sm:px-5 sm:pb-5">
+              <h4 className="text-[15px] font-bold text-[var(--foreground)]">
+                {bazisChoice.groups.length > 1
+                  ? "Материалы проекта"
+                  : "Материал проекта"}
+              </h4>
+              <p className="mt-0.5 text-[13px] leading-5 text-[var(--muted)]">
+                Каждый материал раскраивается на своём листе.
+                {materialMatching
+                  ? " Плиту сайта мы подобрали сами — проверьте отмеченные «Проверьте»."
+                  : ""}
+              </p>
+
+              <ul className="mt-3 grid gap-2">
+                {bazisChoice.groups.map((group) => {
+                  const key = groupKey(group);
+                  const choice = groupMaterials[key];
+                  const isActive =
+                    activeGroupKey === key || activeGroupKey === ALL_GROUPS_KEY;
+                  const chosenOption = choice?.presetId
+                    ? materialMatching?.all.find(
+                        (option) => option.id === choice.presetId,
+                      )
+                    : undefined;
+                  const ranked = materialMatching?.ranked(group) ?? [];
+                  const rankedIds = new Set(ranked.map((option) => option.id));
+                  const rest =
+                    materialMatching?.all.filter(
+                      (option) => !rankedIds.has(option.id),
+                    ) ?? [];
+                  const selectId = `import-material-${key.replace(/[^\p{L}\p{N}]+/gu, "-")}`;
+                  const decor = decorFromLabel(group.material);
+                  const status = choice ? matchStatus[choice.confidence] : null;
+
+                  return (
+                    <li
+                      key={key}
+                      className={cn(
+                        "grid gap-3 rounded-2xl border p-3 transition sm:grid-cols-[minmax(0,1fr)_minmax(0,320px)] sm:items-center sm:p-3.5",
+                        isActive
+                          ? "border-[var(--accent)] bg-[#fdf8f5]"
+                          : "border-[color:var(--line)] bg-white",
+                      )}
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span
+                          aria-hidden
+                          className="size-12 shrink-0 rounded-xl border shadow-[inset_0_-6px_0_rgba(0,0,0,0.06)]"
+                          style={{
+                            borderColor: decor.edge,
+                            background: `repeating-linear-gradient(100deg, transparent 0 7px, rgba(0,0,0,${(decor.grain * 0.09).toFixed(3)}) 7px 8px), linear-gradient(160deg, ${decor.base}, ${decor.edge})`,
+                          }}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-[14.5px] leading-5 font-semibold break-words text-[var(--foreground)]">
+                            {formatGroupLabel(group)}
+                          </p>
+                          <p className="mt-0.5 text-[12.5px] text-[var(--muted)] tabular-nums">
+                            {group.pieces} дет. ·{" "}
+                            {group.areaM2.toLocaleString("ru-RU")} м²
+                            {group.complexCount > 0
+                              ? ` · ${group.complexCount} с вырезами`
+                              : ""}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-1.5">
+                        {materialMatching ? (
+                          <>
+                            <div className="flex items-center justify-between gap-2">
+                              <label
+                                htmlFor={selectId}
+                                className="text-[12px] font-medium text-[var(--muted)]"
+                              >
+                                Считаем на плите сайта
+                              </label>
+                              {status ? (
+                                <span
+                                  className={cn(
+                                    "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-semibold",
+                                    status.className,
+                                  )}
+                                  title={matchHint[choice!.confidence]}
+                                >
+                                  {status.ok ? (
+                                    <Check className="size-3" strokeWidth={3} />
+                                  ) : null}
+                                  {status.label}
+                                </span>
+                              ) : null}
+                            </div>
+                            <select
+                              id={selectId}
+                              value={choice?.presetId ?? ""}
+                              onChange={(event) => {
+                                const presetId = event.target.value;
+                                setGroupMaterials((current) => ({
+                                  ...current,
+                                  [key]: {
+                                    presetId,
+                                    confidence: presetId ? "manual" : "none",
+                                  },
+                                }));
+                                if (activeGroupKey === key && presetId) {
+                                  materialMatching.onSelect(presetId);
+                                }
+                                // Материал сменили после «Раскроить все»:
+                                // детали нужно отправить в калькулятор заново.
+                                if (activeGroupKey === ALL_GROUPS_KEY) {
+                                  setActiveGroupKey(null);
+                                }
+                              }}
+                              className={cn(
+                                "h-10 w-full min-w-0 rounded-xl border bg-white px-3 text-[13px] text-[var(--foreground)]",
+                                choice?.confidence === "none" ||
+                                  choice?.confidence === "thickness"
+                                  ? "border-[#e0a37f]"
+                                  : "border-[color:var(--line)]",
+                              )}
+                            >
+                              <option value="">Не выбрана</option>
+                              {ranked.length > 0 ? (
+                                <optgroup label="Подходят по толщине">
+                                  {ranked.map((option) => (
+                                    <option key={option.id} value={option.id}>
+                                      {option.label}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ) : null}
+                              {rest.length > 0 ? (
+                                <optgroup label="Все материалы">
+                                  {rest.map((option) => (
+                                    <option key={option.id} value={option.id}>
+                                      {option.label}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ) : null}
+                            </select>
+                          </>
+                        ) : null}
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[12px] text-[var(--muted)]">
+                          <span>
+                            {chosenOption?.sheetLabel
+                              ? `Лист ${chosenOption.sheetLabel}`
+                              : ""}
+                          </span>
+                          {bazisChoice.groups.length > 1 ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                applyBazisGroup(
+                                  group,
+                                  bazisChoice.groups,
+                                  bazisChoice.source,
+                                )
+                              }
+                              className={cn(
+                                "inline-flex shrink-0 items-center gap-1 font-semibold underline-offset-2",
+                                activeGroupKey === key
+                                  ? "text-[#2f7a55]"
+                                  : "text-[var(--accent)] hover:underline",
+                              )}
+                            >
+                              {activeGroupKey === key ? (
+                                <>
+                                  <Check className="size-3.5" strokeWidth={3} />
+                                  В расчёте
+                                </>
+                              ) : (
+                                "Раскроить только его"
+                              )}
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              {bazisChoice.groups.length > 1 &&
+              onImportAll &&
+              materialMatching ? (
+                <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <Button
+                    variant={
+                      activeGroupKey === ALL_GROUPS_KEY ? "secondary" : "accent"
+                    }
+                    onClick={() =>
+                      applyAllGroups(bazisChoice.groups, bazisChoice.source)
+                    }
+                    className="h-12 w-full px-6 text-[15px] sm:w-auto"
+                  >
+                    {activeGroupKey === ALL_GROUPS_KEY ? (
+                      <>
+                        <Check className="size-4" strokeWidth={3} />
+                        Все материалы в заявке
+                      </>
+                    ) : (
+                      <>
+                        Раскроить все
+                        <span className="rounded-full bg-white/20 px-2 py-0.5 text-[13px] tabular-nums">
+                          {bazisChoice.groups.length}
+                        </span>
+                        <ArrowRight className="size-4" />
+                      </>
+                    )}
+                  </Button>
+                  <span className="text-[12.5px] leading-5 text-[var(--muted)]">
+                    Одной заявкой: детали появятся в таблице ниже, карта раскроя
+                    — на шаге «Раскрой».
+                  </span>
+                </div>
+              ) : bazisChoice.groups.length === 1 ? (
+                <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <Button
+                    variant={activeGroupKey ? "secondary" : "accent"}
+                    onClick={() =>
+                      applyBazisGroup(
+                        bazisChoice.groups[0],
+                        bazisChoice.groups,
+                        bazisChoice.source,
+                      )
+                    }
+                    className="h-12 w-full px-6 text-[15px] sm:w-auto"
+                  >
+                    {activeGroupKey ? (
+                      <>
+                        <Check className="size-4" strokeWidth={3} />
+                        Детали в расчёте
+                      </>
+                    ) : (
+                      <>
+                        Раскроить
+                        <ArrowRight className="size-4" />
+                      </>
+                    )}
+                  </Button>
+                  <span className="text-[12.5px] leading-5 text-[var(--muted)]">
+                    Детали в таблице ниже, карта раскроя — на шаге «Раскрой».
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {feedback ? (
+            <ImportFeedback
+              feedback={feedback}
+              className="mx-4 mb-4 sm:mx-5 sm:mb-5"
+            />
+          ) : null}
+        </section>
       ) : null}
 
       {isOpen ? (
@@ -692,18 +1064,8 @@ export function CutListImportPanel({
         </a>
       </div>
 
-      {feedback ? (
-        <p
-          role="status"
-          className={cn(
-            "mt-2.5 border px-3 py-2 text-[12px] leading-5",
-            feedback.tone === "success"
-              ? "border-[rgba(55,131,82,0.2)] bg-[rgba(55,131,82,0.08)] text-[#7cc49a]"
-              : "border-[rgba(185,88,45,0.18)] bg-[rgba(185,88,45,0.08)] text-[var(--accent)]",
-          )}
-        >
-          {feedback.message}
-        </p>
+      {feedback && !(bazisPreviewFile || bazisChoice) ? (
+        <ImportFeedback feedback={feedback} className="mt-2.5" />
       ) : null}
     </div>
   );

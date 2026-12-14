@@ -256,7 +256,14 @@ async function seedRoles() {
 }
 
 async function seedUsers() {
-  const defaultPasswordHash = await hash("Artisan123!", 10);
+  // Пароль тестовых пользователей не хранится в коде (репозиторий открыт).
+  const seedPassword = process.env.SEED_DEMO_PASSWORD?.trim() ?? "";
+  if (seedPassword.length < 10) {
+    throw new Error(
+      "Set SEED_DEMO_PASSWORD (10+ characters) to seed demo users.",
+    );
+  }
+  const defaultPasswordHash = await hash(seedPassword, 10);
   const superAdminRole = await prisma.role.findUniqueOrThrow({
     where: { code: RoleCode.SUPER_ADMIN },
   });
@@ -1096,7 +1103,28 @@ async function seedLoyalty() {
   });
 }
 
+// Тестовые данные (пользователи *@artisan.local) — только для своей
+// базы на компьютере. На рабочую базу сайта их заливать нельзя.
+function assertLocalDatabase() {
+  const url = process.env.DATABASE_URL ?? "";
+  let host = "";
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    host = "";
+  }
+  const local = ["localhost", "127.0.0.1", "::1", "[::1]", "postgres"].includes(
+    host,
+  );
+  if (!local && process.env.SEED_ALLOW_REMOTE !== "true") {
+    throw new Error(
+      `Refusing to seed demo data into a non-local database (${host || "unknown host"}).`,
+    );
+  }
+}
+
 async function main() {
+  assertLocalDatabase();
   await seedRoles();
   await seedUsers();
   await seedCategories();

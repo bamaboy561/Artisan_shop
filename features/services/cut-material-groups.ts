@@ -15,6 +15,28 @@ export function isHdfMaterial(material: { id: string; label: string }) {
   return /^hdf-|хдф|двп|\bhdf\b/i.test(`${material.id} ${material.label}`);
 }
 
+// Свой декор на плите калькулятора: «ЛДСП 16 мм» белая и «ЛДСП 16 мм»
+// дуб сонома — разные листы, даже если на сайте это одна позиция или
+// декора на сайте нет. Ссылка детали тогда «presetId::декор:Название».
+const DECOR_MARK = "::декор:";
+
+export function withDecor(presetId: string, decor: string | null | undefined) {
+  const name = (decor ?? "").replace(/\s+/g, " ").trim();
+  return name
+    ? `${splitDecor(presetId).presetId}${DECOR_MARK}${name}`
+    : presetId;
+}
+
+export function splitDecor(raw: string) {
+  const index = raw.indexOf(DECOR_MARK);
+  return index === -1
+    ? { presetId: raw, decor: "" }
+    : {
+        presetId: raw.slice(0, index),
+        decor: raw.slice(index + DECOR_MARK.length).trim(),
+      };
+}
+
 // Признак группы: артикул (или материал, если артикула нет), толщина и
 // формат листа. Два выбора с одинаковым признаком — одна группа.
 export function materialGroupIdentity(input: {
@@ -22,9 +44,11 @@ export function materialGroupIdentity(input: {
   thicknessMm: number | null;
   sheetWidth: number;
   sheetHeight: number;
+  decor?: string;
 }) {
   return [
-    input.article.trim().toLocaleLowerCase("ru-RU"),
+    input.article.trim().toLocaleLowerCase("ru-RU") +
+      (input.decor ? `#${input.decor.toLocaleLowerCase("ru-RU")}` : ""),
     input.thicknessMm ?? "",
     `${Math.round(input.sheetWidth)}x${Math.round(input.sheetHeight)}`,
   ].join("|");
@@ -41,6 +65,7 @@ export function resolveMaterialPresetId<
   materials: Array<{ id: string; label: string }>,
 ) {
   if (!presetId) return null;
+  presetId = splitDecor(presetId).presetId;
   if (presets.some((preset) => preset.id === presetId)) return presetId;
   if (/^manual:hdf/.test(presetId)) {
     const hdf = presets.find((preset) =>
@@ -165,27 +190,34 @@ export function planMaterialGroups<
     const sheet =
       sheets.find((item) => item.id === preset.sheetPresetId) ?? fallbackSheet;
     const own = materials.find((item) => item.id === preset.materialId);
-    const material = own ? plateFor(preset, own, sheet) : fallbackMaterial;
+    const { decor } = splitDecor(raw);
+    const plate = own ? plateFor(preset, own, sheet) : fallbackMaterial;
+    const material = decor
+      ? { ...plate, label: `${plate.label}, декор «${decor}»` }
+      : plate;
     const identity = materialGroupIdentity({
       article: preset.sku || preset.id,
       thicknessMm: material.thicknessMm,
       sheetWidth: sheet.width,
       sheetHeight: sheet.height,
+      decor,
     });
     const known = keyByIdentity.get(identity);
     if (known) {
       keyByPreset.set(raw, known);
       continue;
     }
-    const key = `preset:${preset.id}`;
+    const key = decor ? `preset:${preset.id}#${decor}` : `preset:${preset.id}`;
     keyByIdentity.set(identity, key);
     keyByPreset.set(raw, key);
     groups.push({
       key,
-      presetId: preset.id,
+      presetId: decor ? withDecor(preset.id, decor) : preset.id,
       material,
       sheet,
-      label: materialGroupLabel(preset.label, sheet.label),
+      label: decor
+        ? `${decor} · ${materialGroupLabel(preset.label, sheet.label)}`
+        : materialGroupLabel(preset.label, sheet.label),
       hdf: isHdfMaterial(material),
     });
   }

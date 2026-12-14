@@ -92,10 +92,10 @@ npm run dev
 
 ## Demo-доступ в админку
 
-Если включён `ARTISAN_DEMO_MODE="true"`, можно войти без PostgreSQL:
-
-- `Email`: `admin@artisan.local`
-- `Пароль`: `Artisan123!`
+Если включён `ARTISAN_DEMO_MODE="true"`, можно войти без PostgreSQL.
+Почту и пароль демо-входа задайте сами в `.env`:
+`ARTISAN_DEMO_ADMIN_EMAIL` и `ARTISAN_DEMO_ADMIN_PASSWORD` (без них демо-вход выключен).
+На рабочем сайте демо-режим выключен.
 
 Страница входа:
 
