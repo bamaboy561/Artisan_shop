@@ -1113,7 +1113,9 @@ function assertLocalDatabase() {
   } catch {
     host = "";
   }
-  const local = ["localhost", "127.0.0.1", "::1", "postgres"].includes(host);
+  const local = ["localhost", "127.0.0.1", "::1", "[::1]", "postgres"].includes(
+    host,
+  );
   if (!local && process.env.SEED_ALLOW_REMOTE !== "true") {
     throw new Error(
       `Refusing to seed demo data into a non-local database (${host || "unknown host"}).`,
