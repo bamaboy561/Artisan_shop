@@ -142,7 +142,47 @@ export const SHELF_PIN_MODELS: ShelfPinModel[] = [
     indent: 37,
     spacing: 32,
     shelfNote:
-      "На полке (от 16 мм): Ø15 × 15 снизу в пласть и Ø8 × 22 в торец, ось в 6 мм от низа полки.",
+      "На полке (от 16 мм): в торец Ø15 × 15 и дальше Ø8 до 37 мм, ось в 6 мм от низа полки. В калькуляторе — «KINTAI в торец полки».",
     source: "справочник Italiana Ferramenta",
   },
 ];
+
+// Фурнитура, которая целиком сверлится в торец детали по одной оси.
+// KINTAI — по установочной странице справочника Italiana Ferramenta
+// (стр. 8, заводская 1.60): в торце полки Ø15 глубиной 15 и дальше Ø8 ещё
+// на 22 (всего 37), ось в 6 мм от низа полки, полка от 16 мм; в боковине
+// Ø5 × 9.
+export type EdgeFittingModel = {
+  id: string;
+  name: string;
+  holes: HoleSpec[];
+  /** Ось отверстий от нижней пласти детали, мм. */
+  axisFromBottom: number;
+  /** Ответное отверстие в боковине. */
+  partner: HoleSpec;
+  minThickness: number;
+  source: string;
+};
+
+export const EDGE_FITTING_MODELS: EdgeFittingModel[] = [
+  {
+    id: "if-kintai",
+    name: "Italiana Ferramenta KINTAI",
+    holes: [
+      { diameter: 15, depth: 15 },
+      { diameter: 8, depth: 37 },
+    ],
+    axisFromBottom: 6,
+    partner: { diameter: 5, depth: 9 },
+    minThickness: 16,
+    source: "справочник Italiana Ferramenta, стр. 8",
+  },
+];
+
+const EDGE_FITTINGS = new Map(
+  EDGE_FITTING_MODELS.map((model) => [model.id, model]),
+);
+
+export function edgeFittingModel(id: string | undefined) {
+  return id ? EDGE_FITTINGS.get(id) : undefined;
+}

@@ -33,7 +33,12 @@ import {
   type PartSide,
 } from "./drilling-hardware";
 import { PART_ROLE_EDGES, edgeName, type PartRole } from "./drilling-templates";
-import { grooveRect, roundedContour, type PartMilling } from "./part-milling";
+import {
+  grooveRect,
+  roundedContour,
+  slotRect,
+  type PartMilling,
+} from "./part-milling";
 
 const SIDES: PartSide[] = ["top", "right", "bottom", "left"];
 
@@ -927,6 +932,24 @@ export function PartDrawing({
             stroke={INK}
             strokeWidth={stroke / 2}
             strokeDasharray={`${stroke * 3} ${stroke * 2}`}
+          />
+        );
+      })}
+      {(milling?.slots ?? []).map((slot, index) => {
+        const rect = slotRect(slot);
+        const radius = Math.min(rect.w, rect.h) / 2;
+        return (
+          <rect
+            key={`slot-${index}`}
+            x={rect.x}
+            y={flip(rect.y + rect.h)}
+            width={rect.w}
+            height={rect.h}
+            rx={radius}
+            ry={radius}
+            fill={slot.depth > 0 ? "rgba(37,43,41,0.28)" : INK}
+            stroke={INK}
+            strokeWidth={stroke / 2}
           />
         );
       })}

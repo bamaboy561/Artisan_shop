@@ -17,6 +17,20 @@ export type PartGroove = {
   depth: number;
 };
 
+// Прорезь (короткий паз со скруглёнными концами) в пласти: под навес
+// шкафа в задней стенке (Italiana Ferramenta LIBRA H1 — 12 × 54,5) и
+// т. п. x, y — центр, length — вдоль оси, vertical — ось вдоль ширины
+// детали; depth 0 — насквозь.
+export type PartSlot = {
+  x: number;
+  y: number;
+  length: number;
+  width: number;
+  depth: number;
+  vertical: boolean;
+  label?: string;
+};
+
 export type PartMilling = {
   // Радиус скругления угла, мм; 0 — угол прямой.
   corners: Record<PartCorner, number>;
@@ -30,6 +44,7 @@ export type PartMilling = {
   // деталь): along — вдоль длины детали, across — вдоль ширины, edge —
   // кромка по двум сторонам выреза.
   notches?: PartNotch[];
+  slots?: PartSlot[];
 };
 
 export type PartChamfer = { corner: PartCorner; leg: number; edge: boolean };
@@ -174,7 +189,8 @@ export function hasMilling(milling: PartMilling | undefined) {
       Object.values(milling.bevels).some((angle) => angle > 0) ||
       (milling.grooves?.length ?? 0) > 0 ||
       (milling.chamfers?.length ?? 0) > 0 ||
-      (milling.notches?.length ?? 0) > 0),
+      (milling.notches?.length ?? 0) > 0 ||
+      (milling.slots?.length ?? 0) > 0),
   );
 }
 
@@ -255,6 +271,35 @@ export function sanitizeMilling(value: unknown): PartMilling | undefined {
       })
     : [];
   if (notches.length > 0) milling.notches = notches;
+  const rawSlots = (value as { slots?: unknown }).slots;
+  const slots = Array.isArray(rawSlots)
+    ? rawSlots.slice(0, 20).flatMap((item): PartSlot[] => {
+        if (!item || typeof item !== "object") return [];
+        const raw = item as Record<string, unknown>;
+        const finite = (input: unknown) =>
+          typeof input === "number" && Number.isFinite(input) ? input : NaN;
+        const x = finite(raw.x);
+        const y = finite(raw.y);
+        const length = Math.min(number(raw.length), 2000);
+        const width = Math.min(number(raw.width), 100);
+        const depth = Math.min(number(raw.depth), 50);
+        if (!(x >= 0 && y >= 0 && length > 0 && width > 0)) return [];
+        return [
+          {
+            x: Math.min(x, 5000),
+            y: Math.min(y, 5000),
+            length: Math.max(length, width),
+            width,
+            depth,
+            vertical: raw.vertical === true,
+            ...(typeof raw.label === "string"
+              ? { label: raw.label.slice(0, 60) }
+              : {}),
+          },
+        ];
+      })
+    : [];
+  if (slots.length > 0) milling.slots = slots;
   return hasMilling(milling) ? milling : undefined;
 }
 
@@ -273,7 +318,9 @@ const ROTATED_SIDE: Record<PartSide, PartSide> = {
   left: "top",
 };
 
-export function rotateMilling(milling: PartMilling): PartMilling {
+// length — длина детали до поворота: нужна прорезям, у которых место
+// задано точкой.
+export function rotateMilling(milling: PartMilling, length = 0): PartMilling {
   const rotated = emptyMilling();
   for (const corner of CORNERS) {
     rotated.corners[ROTATED_CORNER[corner]] = milling.corners[corner];
@@ -291,6 +338,14 @@ export function rotateMilling(milling: PartMilling): PartMilling {
     rotated.chamfers = milling.chamfers.map((chamfer) => ({
       ...chamfer,
       corner: ROTATED_CORNER[chamfer.corner],
+    }));
+  }
+  if (milling.slots?.length) {
+    rotated.slots = milling.slots.map((slot) => ({
+      ...slot,
+      x: slot.y,
+      y: length - slot.x,
+      vertical: !slot.vertical,
     }));
   }
   if (milling.notches?.length) {
@@ -493,9 +548,36 @@ export function grooveRect(groove: PartGroove, length: number, width: number) {
 
 const fixed = (value: number) => String(Math.round(value * 100) / 100);
 
+// Прорезь, которую можно сделать: целиком на детали.
+export function validSlots(
+  milling: PartMilling | undefined,
+  length = Infinity,
+  width = Infinity,
+) {
+  return (milling?.slots ?? []).filter((slot) => {
+    const rect = slotRect(slot);
+    return (
+      slot.width > 0 &&
+      slot.length > 0 &&
+      rect.x >= -0.01 &&
+      rect.y >= -0.01 &&
+      rect.x + rect.w <= length + 0.01 &&
+      rect.y + rect.h <= width + 0.01
+    );
+  });
+}
+
+// Прорезь на детали: прямоугольник в координатах детали.
+export function slotRect(slot: PartSlot) {
+  const w = slot.vertical ? slot.width : slot.length;
+  const h = slot.vertical ? slot.length : slot.width;
+  return { x: slot.x - w / 2, y: slot.y - h / 2, w, h };
+}
+
 // Программа пазов для GibLab: фреза диаметром в ширину паза идёт по оси
 // паза с края до края детали, без коррекции (c="0"). Паз шире фрезы
-// Ø10 проходится несколькими проходами.
+// Ø10 проходится несколькими проходами. У GibLab y идёт сверху вниз
+// (как в программе присадки и в выгрузке Базиса), поэтому y переворачивается.
 export function grooveMillingProgram(
   length: number,
   width: number,
@@ -503,9 +585,11 @@ export function grooveMillingProgram(
   milling: PartMilling | undefined,
 ) {
   const grooves = validGrooves(milling);
-  if (grooves.length === 0) return null;
+  const slots = validSlots(milling, length, width);
+  if (grooves.length === 0 && slots.length === 0) return null;
   const tools = new Map<string, number>();
   let body = "";
+  let through = false;
   for (const groove of grooves) {
     const rect = grooveRect(groove, length, width);
     const tool = Math.min(groove.width, 10);
@@ -519,18 +603,42 @@ export function grooveMillingProgram(
       const offset =
         tool / 2 + (passes === 1 ? span / 2 : (span * pass) / (passes - 1));
       if (rect.along) {
-        const y = rect.y + offset;
+        const y = width - (rect.y + offset);
         body += `<ms x="0" y="${fixed(y)}" dp="${fixed(depth)}" name="${name}" c="0"/><ml x="${fixed(length)}" y="${fixed(y)}"/>`;
       } else {
         const x = rect.x + offset;
-        body += `<ms x="${fixed(x)}" y="0" dp="${fixed(depth)}" name="${name}" c="0"/><ml x="${fixed(x)}" y="${fixed(width)}"/>`;
+        body += `<ms x="${fixed(x)}" y="${fixed(width)}" dp="${fixed(depth)}" name="${name}" c="0"/><ml x="${fixed(x)}" y="0"/>`;
       }
+    }
+  }
+  // Прорезь: фреза идёт по оси от конца до конца, концы скругляются её
+  // радиусом. Насквозь — на толщину + 2 мм, как сквозное отверстие.
+  for (const slot of slots) {
+    const tool = Math.min(slot.width, 10);
+    const name = `Mill${fixed(tool)}`;
+    tools.set(name, tool);
+    const isThrough = !(slot.depth > 0) || slot.depth >= thickness - 0.05;
+    through ||= isThrough;
+    const depth = isThrough ? "throughBoreDepth" : fixed(slot.depth);
+    const passes = Math.max(1, Math.ceil(slot.width / tool - 1e-6));
+    const half = Math.max(0, slot.length / 2 - tool / 2);
+    for (let pass = 0; pass < passes; pass += 1) {
+      const span = slot.width - tool;
+      const across =
+        -span / 2 + (passes === 1 ? span / 2 : (span * pass) / (passes - 1));
+      const [x1, y1, x2, y2] = slot.vertical
+        ? [slot.x + across, slot.y - half, slot.x + across, slot.y + half]
+        : [slot.x - half, slot.y + across, slot.x + half, slot.y + across];
+      body += `<ms x="${fixed(x1)}" y="${fixed(width - y1)}" dp="${depth}" name="${name}" c="0"/><ml x="${fixed(x2)}" y="${fixed(width - y2)}"/>`;
     }
   }
   const toolXml = [...tools.entries()]
     .map(([name, d]) => `<tool name="${name}" d="${fixed(d)}" />`)
     .join("");
-  return `<?xml version="1.0" encoding="UTF-8"?><program dx="${length.toFixed(2)}" dy="${width.toFixed(2)}" dz="${thickness.toFixed(2)}">${toolXml}${body}</program>`;
+  const vars = through
+    ? `<var comment="Глубина сквозного отверстия" name="throughBoreDepth" type="double" expr="dz+2"/>`
+    : "";
+  return `<?xml version="1.0" encoding="UTF-8"?><program dx="${length.toFixed(2)}" dy="${width.toFixed(2)}" dz="${thickness.toFixed(2)}">${toolXml}${vars}${body}</program>`;
 }
 
 // Сводит присадку и фрезеровку в одну программу станка: инструменты,
@@ -604,11 +712,16 @@ export function millingMeters(
         : sum,
     0,
   );
-  const groove = validGrooves(milling).reduce(
-    (sum, item) =>
-      sum + (item.side === "top" || item.side === "bottom" ? length : width),
-    0,
-  );
+  const groove =
+    validGrooves(milling).reduce(
+      (sum, item) =>
+        sum + (item.side === "top" || item.side === "bottom" ? length : width),
+      0,
+    ) +
+    validSlots(milling, length, width).reduce(
+      (sum, item) => sum + item.length,
+      0,
+    );
   return {
     curve: curve / 1000,
     bevel: bevel / 1000,
@@ -677,5 +790,9 @@ export function describeMilling(milling: PartMilling | undefined) {
     (groove) =>
       `паз ${fixed(groove.width).replace(".", ",")}×${fixed(groove.depth).replace(".", ",")} в ${fixed(groove.indent).replace(".", ",")} мм от ${GROOVE_EDGE[groove.side]} края`,
   );
-  return [...corners, ...bevels, ...grooves].join(", ");
+  const slots = (milling.slots ?? []).map(
+    (slot) =>
+      `${slot.label ? `${slot.label}: ` : ""}прорезь ${fixed(slot.width).replace(".", ",")}×${fixed(slot.length).replace(".", ",")}${slot.depth > 0 ? ` глубиной ${fixed(slot.depth).replace(".", ",")}` : " насквозь"}`,
+  );
+  return [...corners, ...bevels, ...grooves, ...slots].join(", ");
 }

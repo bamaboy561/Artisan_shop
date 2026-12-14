@@ -13,6 +13,8 @@ import {
   minifixPlaces,
   type PartRole,
 } from "./drilling-templates";
+import { connectorModel } from "./connector-models";
+import type { PartMilling } from "./part-milling";
 
 // Выбор фурнитуры карточками: что это и для чего, по группам. Крепёж
 // («Эксцентрик», «Конфирмат», «Шкант») сам встаёт как надо: на боковине —
@@ -21,21 +23,75 @@ import {
 
 type Variant = "side" | "roof";
 
+/** Фрезеровка из карточки: что добавить и что сказать мебельщику. */
+export type MillingPick = {
+  update: (milling: PartMilling) => PartMilling;
+  notice: string;
+};
+
 type Pick = {
   key: string;
   title: string;
   hint: string;
   icon: ReactNode;
   /** edge — длина выбранного края, мм: от неё зависит, сколько мест крепежа. */
-  make: (
+  make?: (
     side: PartSide,
     thickness: number,
     variant: Variant,
     edge: number,
   ) => HardwareItem;
+  /** Не отверстия, а фрезеровка: паз, прорезь. */
+  mill?: (
+    side: PartSide,
+    thickness: number,
+    variant: Variant | null,
+    length: number,
+    width: number,
+  ) => MillingPick;
   /** Крепёж: на боковине и на крыше сверлится по-разному. */
   joint?: boolean;
 };
+
+const mm = (value: number) =>
+  String(Math.round(value * 10) / 10).replace(".", ",");
+
+// Навес LIBRA H1 (справочник Italiana Ferramenta, стр. 19): прорезь
+// 12 × 54,5 в задней стенке, 18,5 мм от внутренней стороны боковины и
+// 25 мм под крышей. Корпус считаем 16 мм.
+const LIBRA = { width: 12, length: 54.5, fromSide: 18.5, belowTop: 25 };
+const CASE_T = 16;
+
+function libraSlots(side: PartSide, length: number, width: number) {
+  const across = CASE_T + LIBRA.belowTop + LIBRA.length / 2;
+  const along = CASE_T + LIBRA.fromSide;
+  const slot = { width: LIBRA.width, length: LIBRA.length, depth: 0 };
+  const label = "навес LIBRA H1";
+  switch (side) {
+    case "top":
+    case "bottom": {
+      const y = side === "top" ? width - across : across;
+      return [along, length - along].map((x) => ({
+        ...slot,
+        x,
+        y,
+        vertical: true,
+        label,
+      }));
+    }
+    case "left":
+    case "right": {
+      const x = side === "right" ? length - across : across;
+      return [along, width - along].map((y) => ({
+        ...slot,
+        x,
+        y,
+        vertical: false,
+        label,
+      }));
+    }
+  }
+}
 
 const round = (value: number) => Math.round(value * 10) / 10;
 
@@ -201,6 +257,134 @@ const GROUPS: { title: string; picks: Pick[] }[] = [
     ],
   },
   {
+    title: "Паз и задняя стенка",
+    picks: [
+      {
+        key: "hdfGroove",
+        title: "Паз под ХДФ 4 мм",
+        hint: "задняя стенка в паз",
+        icon: icon(
+          <>
+            <rect x="4" y="6" width="22" height="18" rx="2" fill="#e9e2d6" />
+            <path d="M4 19h22" stroke={ACCENT} strokeWidth="3" />
+          </>,
+        ),
+        // На боковине и крыше паз идёт вдоль заднего края.
+        mill: (side, t, variant) => {
+          const edge = variant ? "bottom" : side;
+          const depth = Math.max(6, Math.min(10, Math.round(t / 2)));
+          const indent = 16;
+          return {
+            update: (milling) => ({
+              ...milling,
+              grooves: [
+                ...(milling.grooves ?? []),
+                { side: edge, indent, width: 4, depth },
+              ],
+            }),
+            notice: `Паз 4 × ${depth} мм в ${indent} мм от ${variant ? "заднего" : "выбранного"} края. ХДФ заходит в паз: режьте её на ${(depth - 1) * 2} мм больше проёма по ширине и высоте (по ${depth - 1} мм в каждый паз).`,
+          };
+        },
+      },
+    ],
+  },
+  {
+    title: "Italiana Ferramenta",
+    picks: [
+      {
+        key: "kintai",
+        title: "KINTAI",
+        hint: "скрытый полкодержатель",
+        joint: true,
+        icon: icon(
+          <>
+            <path d="M4 12h22v7H4z" fill="#e9e2d6" />
+            <path d="M4 16.5h9" stroke={ACCENT} strokeWidth="3.5" />
+            <path d="M13 16.5h7" stroke={ACCENT} strokeWidth="2" />
+          </>,
+        ),
+        // В полке — две выборки в торец, в боковине — Ø5 × 9.
+        make: (side, _t, variant, edge) =>
+          variant === "side"
+            ? {
+                ...createHardware("shelfPins", side),
+                holes: [{ diameter: 5, depth: 9 }],
+              }
+            : {
+                ...createHardware("edgeFitting", side),
+                ...minifixPlaces(edge),
+              },
+      },
+      {
+        key: "target",
+        title: "TARGET J10",
+        hint: "стяжка Ø10, плита 15–25",
+        joint: true,
+        icon: icon(
+          <>
+            <circle
+              cx="11"
+              cy="15"
+              r="5"
+              fill="none"
+              stroke={ACCENT}
+              strokeWidth="2.5"
+            />
+            <path d="M11 15h14" stroke={ACCENT} strokeWidth="3" />
+          </>,
+        ),
+        make: (side, t, variant, edge) => {
+          const model = connectorModel("if-target-j10")!;
+          return variant === "side"
+            ? {
+                ...createHardware("faceRow", side),
+                ...minifixPlaces(edge),
+                indent: round(t / 2),
+                mirror: true,
+                holes: [{ ...model.partner }],
+              }
+            : {
+                ...createHardware("minifix", side),
+                ...minifixPlaces(edge),
+                mirror: true,
+                model: model.id,
+                indent: model.indent,
+                holes: model.holes.map((hole) => ({ ...hole })),
+              };
+        },
+      },
+      {
+        key: "libra",
+        title: "Навес LIBRA H1",
+        hint: "прорези в задней стенке",
+        icon: icon(
+          <>
+            <rect x="4" y="5" width="22" height="20" rx="2" fill="#e9e2d6" />
+            <rect x="8" y="9" width="3.5" height="8" rx="1.75" fill={ACCENT} />
+            <rect
+              x="18.5"
+              y="9"
+              width="3.5"
+              height="8"
+              rx="1.75"
+              fill={ACCENT}
+            />
+          </>,
+        ),
+        mill: (side, _t, _variant, length, width) => ({
+          update: (milling) => ({
+            ...milling,
+            slots: [
+              ...(milling.slots ?? []),
+              ...libraSlots(side, length, width),
+            ],
+          }),
+          notice: `Две прорези ${mm(LIBRA.width)} × ${mm(LIBRA.length)} насквозь под навесы LIBRA H1 у выбранного края (это верх шкафа): ${mm(LIBRA.fromSide)} мм от боковины и ${mm(LIBRA.belowTop)} мм под крышей, корпус ${CASE_T} мм. Другой корпус — поправьте места в «Фрезеровка».`,
+        }),
+      },
+    ],
+  },
+  {
     title: "Другое",
     picks: [
       {
@@ -271,6 +455,7 @@ export function HardwarePicker({
   length,
   width,
   onPick,
+  onMilling,
   className,
 }: {
   role?: PartRole;
@@ -280,6 +465,7 @@ export function HardwarePicker({
   length: number;
   width: number;
   onPick: (item: HardwareItem) => void;
+  onMilling?: (pick: MillingPick) => void;
   className?: string;
 }) {
   const variant = roleVariant(role);
@@ -296,6 +482,7 @@ export function HardwarePicker({
           </p>
           <div className="grid grid-cols-2 gap-1.5">
             {group.picks.map((pick) => {
+              if (pick.mill && !onMilling) return null;
               const text = (
                 <span className="min-w-0">
                   <span className="block text-[13px] leading-tight font-semibold text-[var(--foreground)]">
@@ -323,6 +510,7 @@ export function HardwarePicker({
                           key={value}
                           type="button"
                           onClick={() =>
+                            pick.make &&
                             onPick(pick.make(side, thickness, value, edge))
                           }
                           className="rounded-full border border-[color:var(--line)] px-2 py-1 text-left text-[11.5px] whitespace-nowrap hover:border-[var(--accent)] hover:text-[var(--accent)]"
@@ -338,9 +526,19 @@ export function HardwarePicker({
                 <button
                   key={pick.key}
                   type="button"
-                  onClick={() =>
-                    onPick(pick.make(side, thickness, variant ?? "roof", edge))
-                  }
+                  onClick={() => {
+                    if (pick.mill) {
+                      onMilling?.(
+                        pick.mill(side, thickness, variant, length, width),
+                      );
+                      return;
+                    }
+                    if (pick.make) {
+                      onPick(
+                        pick.make(side, thickness, variant ?? "roof", edge),
+                      );
+                    }
+                  }}
                   className={cn(
                     cardClass,
                     "transition hover:border-[var(--accent)]",
