@@ -1223,13 +1223,13 @@ export function FurnitureScene({
       state.contact.position.set(middle.x, bounds.min.y + 0.0012, middle.z);
       state.contact.scale.set(size.x + 0.5, size.z + 0.5, 1);
       // Стена под мебель: считаем, насколько светлая плита.
-      let light = 0;
+      let luminance = 0;
       let area = 0;
       boxes.forEach((box) => {
         const tone = tones[box.tone];
         if (!tone || tone.metal || tone.glow) return;
         const weight = box.sizeX * box.sizeY;
-        light +=
+        luminance +=
           ((tone.color[0] * 0.299 +
             tone.color[1] * 0.587 +
             tone.color[2] * 0.114) /
@@ -1237,7 +1237,7 @@ export function FurnitureScene({
           weight;
         area += weight;
       });
-      const brightness = area > 0 ? light / area : 0.6;
+      const brightness = area > 0 ? luminance / area : 0.6;
       (state.wall.material as THREE.MeshStandardMaterial).color
         .setHex(WALL_LIGHT)
         .lerp(
