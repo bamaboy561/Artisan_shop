@@ -50,6 +50,8 @@ const numberFormatter = new Intl.NumberFormat("ru-RU", {
 const STORAGE_PREFIX = "artisan:sborka:v1:";
 // Янтарь сайта для выбранной детали на макете.
 const AMBER = [232, 176, 75];
+// Терракота витрины: выделение детали на светлом фоне «студии».
+const TERRACOTTA = [196, 83, 43];
 const NO_BLOCK = "Без блока";
 
 export function isFrontPanel(panel: Pick<BazisViewPanel, "name">) {
@@ -208,6 +210,7 @@ export function AssemblyView({
   storageKey,
   whatsapp,
   embedded = false,
+  tone = "walnut",
 }: {
   project: BazisViewProject;
   initialPanel: number | null;
@@ -216,7 +219,11 @@ export function AssemblyView({
   // Встроено в страницу (калькулятор, форма заявки): без своей шапки и
   // без закрепления на весь экран, высота по содержимому.
   embedded?: boolean;
+  // walnut — тёмный цех (страница сборки по QR); studio — светлый вид
+  // витрины для калькулятора распила.
+  tone?: "walnut" | "studio";
 }) {
+  const studio = tone === "studio";
   const panels = project.panels;
   const [selected, setSelected] = useState<number | null>(initialPanel);
   const [tab, setTab] = useState<"parts" | "hardware">("parts");
@@ -575,8 +582,8 @@ export function AssemblyView({
     <div
       className={
         embedded
-          ? "theme-walnut overflow-clip rounded-2xl"
-          : "theme-walnut min-h-svh"
+          ? `${studio ? "theme-studio" : "theme-walnut"} overflow-clip rounded-2xl`
+          : `${studio ? "theme-studio" : "theme-walnut"} min-h-svh`
       }
     >
       {photo ? (
@@ -635,7 +642,8 @@ export function AssemblyView({
       >
         <main className="min-w-0">
           <div
-            className={embedded ? "px-4 pt-3 sm:px-6" : "px-4 pt-3 lg:hidden"}
+            // Встроенный вид: название и счётчик уже в карточке проекта.
+            className={embedded ? "hidden" : "px-4 pt-3 lg:hidden"}
           >
             <h1 className="text-xl leading-tight font-bold">
               {project.orderName || "Заказ"}
@@ -728,7 +736,7 @@ export function AssemblyView({
                       current
                         ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
                         : complete
-                          ? "border-[#3d5a42] text-[#7fbf8a]"
+                          ? "border-[color:var(--done-line,#3d5a42)] text-[var(--done,#7fbf8a)]"
                           : "border-[color:var(--line-strong)] text-[var(--muted)]"
                     }`}
                   >
@@ -766,8 +774,12 @@ export function AssemblyView({
               hiddenBoxes={hiddenBoxes}
               doneBoxes={stepIndex === null ? doneList : undefined}
               exploded={exploded}
-              selectColor={AMBER}
-              canvasClassName="bg-[#1b1713] border-transparent"
+              selectColor={studio ? TERRACOTTA : AMBER}
+              canvasClassName={
+                studio
+                  ? "bg-[#eee8de] bg-[radial-gradient(120%_90%_at_50%_15%,#faf7f2_0%,#eee8de_55%,#e3dbcd_100%)] border-transparent"
+                  : "bg-[#1b1713] border-transparent"
+              }
               heightClassName={
                 stepIndex !== null
                   ? embedded
@@ -829,7 +841,7 @@ export function AssemblyView({
                     Подходит в любое из выделенных мест.
                   </>
                 ) : selectedDone ? (
-                  <b className="font-semibold text-[#7fbf8a]">
+                  <b className="font-semibold text-[var(--done,#7fbf8a)]">
                     Деталь отмечена как поставленная.
                   </b>
                 ) : (
@@ -880,8 +892,9 @@ export function AssemblyView({
           ) : (
             <p className="flex items-center gap-2 px-4 pt-3 pb-4 text-[13.5px] text-[var(--muted)] sm:px-6">
               <ScanLine className="size-4 shrink-0" />
-              Нажмите на деталь на макете или в списке, чтобы увидеть её место и
-              размеры. Отсканируйте QR на детали, чтобы сразу открыть её.
+              {embedded
+                ? "Нажмите на деталь на макете или в списке — покажем её место и размеры."
+                : "Нажмите на деталь на макете или в списке, чтобы увидеть её место и размеры. Отсканируйте QR на детали, чтобы сразу открыть её."}
             </p>
           )}
         </main>
@@ -889,7 +902,7 @@ export function AssemblyView({
         <aside
           className={`border-t border-[color:var(--line)] bg-[var(--surface)] lg:overflow-y-auto lg:border-t-0 lg:border-l ${
             embedded
-              ? "max-h-[70vh] overflow-y-auto lg:h-[calc(56vh+120px)] lg:max-h-none"
+              ? "max-h-[52vh] overflow-y-auto lg:h-[calc(56vh+120px)] lg:max-h-none"
               : "lg:sticky lg:top-[65px] lg:h-[calc(100svh-65px)]"
           }`}
         >
@@ -939,7 +952,7 @@ export function AssemblyView({
                     <h3 className="mb-1.5 flex justify-between gap-3 text-[12.5px] font-semibold text-[var(--muted)]">
                       <span className="min-w-0 truncate">{group.label}</span>
                       <span
-                        className={`tabular-nums ${groupDone === group.total ? "text-[#7fbf8a]" : ""}`}
+                        className={`tabular-nums ${groupDone === group.total ? "text-[var(--done,#7fbf8a)]" : ""}`}
                       >
                         {groupDone} / {group.total}
                       </span>
@@ -974,7 +987,7 @@ export function AssemblyView({
                                 aria-hidden
                                 className={`grid size-5 place-items-center rounded-md border-[1.5px] ${
                                   complete
-                                    ? "border-[#7fbf8a] bg-[#7fbf8a] text-[#10140f]"
+                                    ? "border-[var(--done,#7fbf8a)] bg-[var(--done,#7fbf8a)] text-[var(--done-ink,#10140f)]"
                                     : "border-[color:var(--line-strong)]"
                                 }`}
                               >

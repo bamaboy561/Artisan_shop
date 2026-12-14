@@ -108,3 +108,39 @@
   --font-display-family: var(--font-onest);
   font-family: var(--font-onest), Arial, sans-serif;
 }
+
+/* Отметки «собрано» в виде сборки: на тёмном — светло-зелёные. */
+.theme-walnut {
+  --done: #7fbf8a;
+  --done-line: #3d5a42;
+  --done-ink: #10140f;
+}
+
+/* «Студия»: вид сборки внутри страниц сайта (калькулятор распила) —
+   светлый, как витрина: кремовый фон, терракотовый акцент, Manrope. */
+.theme-studio {
+  --background: #fbf9f5;
+  --foreground: #1b1c19;
+  --surface: #ffffff;
+  --surface-strong: #f4f1eb;
+  --muted: #6e6b63;
+  --line: #e3ddd2;
+  --line-strong: #d3cabb;
+  --accent: #c4532b;
+  --accent-strong: #a8431f;
+  --accent-ink: #ffffff;
+  --ink: #1b1c19;
+  --hero: #1f2b25;
+  --hero-secondary: #2c3b33;
+  --shadow-soft: 0 10px 28px rgba(27, 28, 25, 0.06);
+  --shadow-strong: 0 26px 64px rgba(27, 28, 25, 0.12);
+  --done: #2f7a55;
+  --done-line: #b9d4c4;
+  --done-ink: #ffffff;
+  --font-body-family: var(--font-manrope);
+  --font-display-family: var(--font-manrope);
+  color-scheme: light;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-manrope), Arial, sans-serif;
+}
