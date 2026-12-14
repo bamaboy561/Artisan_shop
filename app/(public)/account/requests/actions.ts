@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 
 import { RequestFileKind, RequestStatus } from "@/generated/prisma";
 import { verifySession } from "@/lib/auth/dal";
@@ -19,6 +20,9 @@ const requestUploadStatuses = [
   RequestStatus.WAITING_FOR_CLIENT,
   RequestStatus.IN_PROGRESS,
 ];
+
+const maxClientFileBytes = 100 * 1024 * 1024;
+const maxClientFilesPerUpload = 10;
 
 function getString(formData: FormData, key: string) {
   const value = formData.get(key);
@@ -54,6 +58,15 @@ export async function uploadAccountRequestFilesAction(formData: FormData) {
   const files = (
     await withBazisExtensions(getFileList(formData, "files"))
   ).filter((file) => isAllowedRequestFile(file.name));
+
+  // Защита диска сервера: не больше 10 файлов до 100 МБ за раз. Ничего не
+  // отбрасываем молча — клиент видит, почему файлы не добавлены.
+  if (
+    files.length > maxClientFilesPerUpload ||
+    files.some((file) => file.size > maxClientFileBytes)
+  ) {
+    redirect("/account/requests?upload=limit");
+  }
 
   if (!requestId || files.length === 0) {
     return;

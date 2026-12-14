@@ -17,7 +17,10 @@ export async function GET() {
 export async function POST(request: Request) {
   const secret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
 
-  if (!secret && process.env.VERCEL_ENV === "production") {
+  // Без секрета кто угодно мог бы прислать «ответ из Telegram» от имени
+  // любого чата (в том числе подтверждение входа в админку). На рабочем
+  // сайте (Vercel или свой сервер) без секрета запросы не принимаем.
+  if (!secret && process.env.NODE_ENV === "production") {
     console.error("[telegram:webhook:secret-missing]");
     return Response.json({ ok: false }, { status: 503 });
   }
