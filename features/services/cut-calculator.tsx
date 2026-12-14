@@ -56,7 +56,7 @@ import {
 import { optimizeCutting } from "@/features/services/cut-optimizer";
 import type { DetailGroup } from "@/features/services/cut-list-import";
 import { DrillingEditor } from "@/features/services/drilling-editor";
-import { copyOnto } from "@/features/services/drilling-pro";
+import { cloneItems, copyOnto } from "@/features/services/drilling-pro";
 import { OrderReview } from "@/features/services/order-review";
 import {
   drillingWarnings,
@@ -139,6 +139,28 @@ type BasisFirstCutDirection = "auto" | "vertical" | "horizontal";
 type CutStageDirection = Exclude<BasisFirstCutDirection, "auto">;
 type OrientationMode = "free" | "fixed" | "rotated";
 type RequestMessengerType = "" | "WHATSAPP" | "TELEGRAM";
+
+// Ответные ряды на боковинах встают за крепежом соседних деталей.
+function syncRowLinks<
+  Row extends { hardware?: HardwareItem[]; width: string; height: string },
+>(rows: Row[]): Row[] {
+  const sources = linkSources(
+    rows.map((row) => ({
+      hardware: row.hardware,
+      length: parsePositive(row.width),
+      width: parsePositive(row.height),
+    })),
+  );
+  if (!sources.size) return rows;
+  let changed = false;
+  const next = rows.map((row) => {
+    const synced = syncLinkedRows(row.hardware, sources);
+    if (synced === row.hardware) return row;
+    changed = true;
+    return { ...row, hardware: synced };
+  });
+  return changed ? next : rows;
+}
 
 type DetailRow = {
   id: string;
@@ -3682,10 +3704,15 @@ export function CutCalculator({
       }
 
       const targetRow = current[targetIndex];
+      // У копии своя фурнитура (новые id): поменяли крепёж на копии —
+      // ответные отверстия оригинала на боковине не трогаются.
       const duplicate: DetailRow = {
         ...targetRow,
         id: createDetailId(`${targetIndex + 1}-copy`),
         title: `${targetRow.title} копия`,
+        ...(targetRow.hardware
+          ? { hardware: cloneItems(targetRow.hardware) }
+          : {}),
       };
 
       return [
@@ -3697,9 +3724,14 @@ export function CutCalculator({
   };
 
   const updateRow = (id: string, patch: Partial<DetailRow>) => {
-    setDetails((current) =>
-      current.map((row) => (row.id === id ? { ...row, ...patch } : row)),
-    );
+    setDetails((current) => {
+      const next = current.map((row) =>
+        row.id === id ? { ...row, ...patch } : row,
+      );
+      // Поменяли размер детали — её крепёж мог встать на другие места,
+      // ответные ряды на боковинах встают за ним.
+      return "width" in patch || "height" in patch ? syncRowLinks(next) : next;
+    });
   };
 
   const updateRequestDraft = <Key extends keyof CuttingRequestDraft>(
