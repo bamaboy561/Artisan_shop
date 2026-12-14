@@ -10,6 +10,9 @@ import {
   HDF_PRESET_ID,
   MAIN_MATERIAL_GROUP,
   planMaterialGroups,
+  resolveMaterialPresetId,
+  splitDecor,
+  withDecor,
 } from "../features/services/cut-material-groups";
 import { fitsSheet } from "../features/services/sheet-fit";
 import {
@@ -109,6 +112,39 @@ test("шкаф: корпус ЛДСП 16, фасады МДФ 18, ХДФ 3 — �
       [3, 2800, true],
     ],
   );
+});
+
+test("два декора на одной плите сайта — две группы со своими листами", () => {
+  const white = withDecor(presets[0].id, "Белый  снежный");
+  const oak = withDecor(presets[0].id, "Дуб сонома");
+  assert.deepEqual(splitDecor(white), {
+    presetId: presets[0].id,
+    decor: "Белый снежный",
+  });
+  assert.equal(resolveMaterialPresetId(oak, presets, materials), presets[0].id);
+  const plan = planMaterialGroups({
+    main: {
+      material: materials[0],
+      sheet: sheets[0],
+      article: presets[0].sku,
+      label: presets[0].label,
+      presetId: presets[0].id,
+    },
+    wanted: [white, oak, oak, presets[0].id],
+    presets,
+    materials,
+    sheets,
+    fallbackMaterial: materials[0],
+    fallbackSheet: sheets[0],
+  });
+  // Основной + белый + дуб: декоры не сливаются с основным и друг с другом.
+  assert.equal(plan.groups.length, 3);
+  assert.equal(plan.keyByPreset.get(presets[0].id), MAIN_MATERIAL_GROUP);
+  assert.notEqual(plan.keyByPreset.get(white), plan.keyByPreset.get(oak));
+  assert.match(plan.groups[2].label, /Дуб сонома/);
+  assert.match(plan.groups[2].material.label, /Дуб сонома/);
+  assert.equal(plan.groups[2].presetId, oak);
+  assert.deepEqual(plan.missing, []);
 });
 
 test("ХДФ из конструктора находит любой ХДФ калькулятора, неизвестная плита — основной материал", () => {
