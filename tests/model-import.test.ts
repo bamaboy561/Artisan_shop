@@ -4,6 +4,7 @@ import test from "node:test";
 import { create as createSkp } from "openskp";
 
 import {
+  originalOf,
   modelProjectDetails,
   readModelProject,
 } from "../features/bazis/model-import";
@@ -210,4 +211,22 @@ test("рабочий файл SketchUp .skp: детали, размеры в м�
     [1168, 540, 3],
   );
   assert.equal(row("Крышка")?.quantity, 1);
+});
+
+test("original geometry stays out of the cutting list and project JSON", async () => {
+  const file = new File([
+    cabinet(1), "\no Handle\n", box(100, 100, 560, 8, 8, 120, 40),
+  ], "with-handle.obj");
+  const [project, preview] = await Promise.all([
+    readModelProject(file), readModelProject(file),
+  ]);
+  assert.equal(project, preview);
+  const source = originalOf(project);
+  assert.ok(source);
+  assert.equal(source.scale.x, 0.001);
+  assert.ok(source.getObjectByName("Handle"));
+  assert.equal(project.panels.length, 5);
+  assert.equal(JSON.stringify(project).includes("Handle"), false);
+  const plain = await readModelProject(new File([cabinet(1)], "cabinet.obj"));
+  assert.deepEqual(modelProjectDetails(project), modelProjectDetails(plain));
 });

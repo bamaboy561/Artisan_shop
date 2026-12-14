@@ -107,8 +107,9 @@ function isManualPreset(preset: MatchablePreset) {
   return preset.id.startsWith("manual:");
 }
 
-function sameThickness(preset: MatchablePreset, thickness: number) {
-  if (!(thickness > 0) || !preset.thicknessMm) return true;
+export function sameThickness(preset: { thicknessMm: number | null }, thickness: number) {
+  if (!(thickness > 0)) return true;
+  if (!preset.thicknessMm) return false;
   return Math.abs(preset.thicknessMm - thickness) < 0.6;
 }
 
@@ -125,7 +126,7 @@ function kindFits(preset: MatchablePreset, kind: MaterialKind | null): boolean {
 }
 
 // В таблицах толщины нет отдельной колонкой: берём её из названия.
-function thicknessFromName(material: string) {
+export function thicknessFromName(material: string) {
   const match = normalize(material).match(
     /(?<![\p{L}\p{N}.])(\d{1,2}(?:\.\d)?)\s*(?:мм|mm)(?![\p{L}\p{N}])/u,
   );

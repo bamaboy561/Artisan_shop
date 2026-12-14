@@ -127,9 +127,11 @@ export function groupDetailsByMaterial(
 
   for (const detail of details) {
     const material = detail.material?.trim() || "Материал не указан";
-    const group = groups.get(material) ?? {
+    const thickness = detail.thicknessMm ?? 0;
+    const key = `${material}\u0000${thickness}`;
+    const group = groups.get(key) ?? {
       material,
-      thickness: 0,
+      thickness,
       pieces: 0,
       areaM2: 0,
       complexCount: 0,
@@ -140,7 +142,7 @@ export function groupDetailsByMaterial(
     group.areaM2 +=
       (detail.length * detail.width * detail.quantity) / 1_000_000;
     group.details.push(detail);
-    groups.set(material, group);
+    groups.set(key, group);
   }
 
   return [...groups.values()]

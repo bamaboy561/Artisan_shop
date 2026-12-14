@@ -1,5 +1,6 @@
 "use client";
 
+import type { Object3D } from "three";
 import { useEffect, useState } from "react";
 
 import { AssemblyView } from "@/features/bazis/assembly/assembly-view";
@@ -25,6 +26,7 @@ export function BazisFilePreview({
   // Без своей рамки и заголовка: их рисует карточка проекта вокруг.
   bare?: boolean;
 }) {
+  const [original, setOriginal] = useState<Object3D>();
   const [project, setProject] = useState<BazisViewProject | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "error">("idle");
   const [error, setError] = useState("");
@@ -42,12 +44,17 @@ export function BazisFilePreview({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setState("loading");
     setProject(null);
+    setOriginal(undefined);
 
     // Модель из SketchUp/Pro100 читаем прямо в браузере, проект Базиса —
     // на сервере.
     const load: Promise<BazisViewResponse> = isModelFile(file)
       ? import("@/features/bazis/model-import")
-          .then(({ readModelProject }) => readModelProject(file))
+          .then(async ({ readModelProject, originalOf }) => {
+            const project = await readModelProject(file);
+            if (!controller.signal.aborted) setOriginal(originalOf(project));
+            return project;
+          })
           .then(
             (project) => ({ ok: true, project }) as const,
             (reason: unknown) => ({
@@ -119,6 +126,7 @@ export function BazisFilePreview({
           // Новый файл — новый просмотр с чистыми отметками.
           key={`${file.name}:${file.size}:${file.lastModified}`}
           project={project}
+          original={original}
           initialPanel={null}
           storageKey={`file:${file.name}:${file.size}`}
           whatsapp={companyContacts.whatsapp}

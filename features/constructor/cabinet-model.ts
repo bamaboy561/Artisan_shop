@@ -6,7 +6,8 @@
 // Z — глубина от задней стенки (0) к фасаду (D). Каждая деталь — брусок
 // без поворота, кроме открытых дверей: они повёрнуты на петлях.
 
-import type { BazisViewerBox } from "@/components/bazis/bazis-viewer";
+import type { InspectionBox } from "./inspection";
+import { mapDrilling } from "./cabinet-drilling";
 import {
   KUPE_PLINTH_SETBACK,
   KUPE_TRAY_BOX,
@@ -16,8 +17,7 @@ import {
   type CabinetSpec,
   type WardrobeSet,
 } from "@/features/services/cabinet-builder";
-import { hardwareHoles } from "../services/drilling-hardware";
-import { drawerSystem } from "../services/hardware-systems";
+import { drawerSystem, hingeSystem } from "../services/hardware-systems";
 
 // Номера материалов для цвета на макете.
 export const TONE_BODY = 0;
@@ -42,6 +42,8 @@ const OPEN_DOOR_ANGLE = 100;
 export type CabinetModelOptions = {
   // Насколько открыты двери: 0 — закрыты, 1 — открыты полностью.
   doorOpen: number;
+  frontOpen?: Record<string, number>;
+  moduleKey?: string;
   // Шкаф-купе: насколько сдвинута каждая дверь, мм (минус — влево).
   // Без него при doorOpen передние двери уезжают влево.
   kupeShift?: number[];
@@ -69,6 +71,13 @@ export function edgeDescription(sides: CabinetPart["edgedSides"]) {
     .join(", ");
 }
 
+function frontPose(options: CabinetModelOptions, type: string, index: number) {
+  const motionKey = `${options.moduleKey ?? "0"}/${type}/${index}`;
+  const value = options.frontOpen?.[motionKey] ?? options.doorOpen;
+  const open = Math.max(0, Math.min(1, value));
+  return { motionKey, open, angle: open * OPEN_DOOR_ANGLE * Math.PI / 180 };
+}
+
 function translate(x: number, y: number, z: number) {
   return [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z];
 }
@@ -82,8 +91,8 @@ function brick(
   sy: number,
   sz: number,
   tone: number,
-  info: BazisViewerBox["info"],
-): BazisViewerBox {
+  info: InspectionBox["info"],
+): InspectionBox {
   return {
     x: 0,
     y: 0,
@@ -101,7 +110,7 @@ export function buildCabinetModel(
   thickness: number,
   result: CabinetResult,
   options: CabinetModelOptions,
-): BazisViewerBox[] {
+): InspectionBox[] {
   const t = thickness > 0 ? thickness : 16;
   if (result.set) return wardrobeSetModel(result.set, t, options);
   if (spec.diagonal) return diagonalModel(spec, t, result, options);
@@ -109,7 +118,7 @@ export function buildCabinetModel(
   const H = spec.height;
   const D = spec.depth;
   const plinth = Math.max(0, spec.plinth);
-  const boxes: BazisViewerBox[] = [];
+  const boxes: InspectionBox[] = [];
   const byTitle = (suffix: string) =>
     result.parts.find((part) => part.title.endsWith(`: ${suffix}`));
   const kupe = result.kupe;
@@ -118,7 +127,7 @@ export function buildCabinetModel(
     part: CabinetPart | undefined,
     fallbackName: string,
     material: string,
-  ): BazisViewerBox["info"] => {
+  ): InspectionBox["info"] => {
     if (!part) {
       return { name: fallbackName, length: 0, width: 0, thickness: t };
     }
@@ -130,9 +139,6 @@ export function buildCabinetModel(
       thickness: t,
       edges: edgeDescription(part.edgedSides),
       textured: part.fixedGrain,
-      holes:
-        hardwareHoles(part.hardware, part.length, part.width, t).length ||
-        undefined,
     };
   };
 
@@ -262,11 +268,13 @@ export function buildCabinetModel(
     const front = byTitle("фасад ящика");
     const boxSide = byTitle("ящик боковина");
     const boxWall = byTitle("ящик стенка");
-    const out =
-      Math.max(0, Math.min(1, options.doorOpen)) * drawers.slide * 0.75;
+    const system = drawerSystem(drawers.system);
     const left = t + (W - 2 * t - drawers.boxWidth) / 2;
     drawers.frontsAt.forEach((at, index) => {
+      const { motionKey, open } = frontPose(options, "drawer", index);
+      const out = open * drawers.slide * 0.75;
       const z = D + out;
+      const first = boxes.length;
       if (front) {
         boxes.push(
           brick(
@@ -281,7 +289,9 @@ export function buildCabinetModel(
           ),
         );
       }
+      if (front) boxes[first].motionKey = motionKey;
       if (!boxSide || !boxWall) return;
+      const sideStart = boxes.length;
       const y = drawers.boxesAt[index];
       const h = drawers.boxHeight;
       const back = z - drawers.boxLength;
@@ -327,6 +337,12 @@ export function buildCabinetModel(
           info(boxWall, "Ящик", body),
         ),
       );
+      for (const right of [false, true]) {
+        boxes[sideStart + Number(right)].runner = {
+          right, out, length: drawers.slide, name: system.label,
+          recess: system.box?.bottomRecess, line: system.screwLine ?? h / 2,
+        };
+      }
       // Под скрытые направляющие дно из плиты, поднято внутри короба;
       // иначе ХДФ прибит снизу.
       const undermount = drawerSystem(drawers.system).box;
@@ -360,6 +376,7 @@ export function buildCabinetModel(
               },
             ),
       );
+      for (let i = first; i < boxes.length; i++) boxes[i].motionKey = motionKey;
     });
   }
 
@@ -368,7 +385,7 @@ export function buildCabinetModel(
   }
 
   // Подсветка: светящаяся полоса в пазу под LED-профиль.
-  const ledInfo = (length: number): BazisViewerBox["info"] => ({
+  const ledInfo = (length: number): InspectionBox["info"] => ({
     name: `${spec.name || "Корпус"}: подсветка`,
     material: "Профиль и лента — фурнитура",
     length: Math.round(length),
@@ -471,13 +488,12 @@ export function buildCabinetModel(
       ? []
       : result.parts.filter((part) => /: дверь/.test(part.title));
   const doorBottom = round(H - result.doorHeight);
-  const angle =
-    (Math.max(0, Math.min(1, options.doorOpen)) * OPEN_DOOR_ANGLE * Math.PI) /
-    180;
+
   const singleRight =
     (leaves.length ? leaves.length === 2 : doors.length === 1) &&
     (spec.blind ? spec.blind.side === "left" : spec.hinge === "right");
   doors.forEach((door, index) => {
+    const { motionKey, open, angle } = frontPose(options, "door", index);
     const left =
       (result.doorLeft ?? DOOR_GAP) + index * (result.doorWidth + DOOR_GAP);
     const hingeOnRight = (doors.length === 2 && index === 1) || singleRight;
@@ -505,9 +521,10 @@ export function buildCabinetModel(
           0,
           0,
           1,
-          D + Math.max(0, Math.min(1, options.doorOpen)) * (D - 60),
+          D + open * (D - 60),
         ],
         tone: TONE_FACADE,
+        motionKey,
         info: info(door, "Дверь", facade),
       });
       return;
@@ -523,6 +540,7 @@ export function buildCabinetModel(
         sizeX: result.doorWidth,
         sizeY: result.doorHeight,
         thickness: t,
+        motionKey,
         matrix: [1, 0, 0, left, 0, c, s, H, 0, -s, c, D],
         tone: TONE_FACADE,
         info: info(door, "Дверь", facade),
@@ -530,6 +548,8 @@ export function buildCabinetModel(
       return;
     }
     boxes.push({
+      motionKey,
+      hinge: { name: hingeSystem(spec.hardware?.hinges).label, angle: a, right: hingeOnRight },
       x: hingeOnRight ? -result.doorWidth : 0,
       y: 0,
       sizeX: result.doorWidth,
@@ -545,11 +565,12 @@ export function buildCabinetModel(
   if (leaves.length && result.leafWidth) {
     const count = leaves.length / 2;
     const w = result.leafWidth;
-    const fold = Math.min(angle, (85 * Math.PI) / 180);
-    const cos = Math.cos(fold);
-    const sin = Math.sin(fold);
     const y = doorBottom;
     for (let index = 0; index < count; index += 1) {
+      const { motionKey, angle } = frontPose(options, "fold", index);
+      const fold = Math.min(angle, (85 * Math.PI) / 180);
+      const cos = Math.cos(fold);
+      const sin = Math.sin(fold);
       const left =
         (result.doorLeft ?? DOOR_GAP) + index * (result.doorWidth + DOOR_GAP);
       const onRight = (count === 2 && index === 1) || singleRight;
@@ -564,7 +585,8 @@ export function buildCabinetModel(
         s: number,
         part: CabinetPart,
         from: number,
-      ): BazisViewerBox => ({
+      ): InspectionBox => ({
+        motionKey,
         x: from,
         y: 0,
         sizeX: w,
@@ -611,6 +633,15 @@ export function buildCabinetModel(
     );
   }
 
+  const byName = new Map(result.parts.map((part) => [part.title, part]));
+  for (const box of boxes) {
+    if (!box.info) continue;
+    const part = byName.get(box.info.name);
+    if (!part?.hardware?.length) continue;
+    const holes = mapDrilling(box, part, t);
+    box.info.drillHoles = holes;
+    box.info.holes = holes.length || undefined;
+  }
   return boxes;
 }
 
@@ -618,7 +649,7 @@ type PartInfo = (
   part: CabinetPart | undefined,
   fallbackName: string,
   material: string,
-) => BazisViewerBox["info"];
+) => InspectionBox["info"];
 
 // Начинка шкафа-купе: перегородки, полки, штанги, брючницы, ящики с
 // вкладными фасадами между проставками и двери-купе на двух дорожках.
@@ -631,14 +662,14 @@ function kupeInterior(
   options: CabinetModelOptions,
   info: PartInfo,
   byTitle: (suffix: string) => CabinetPart | undefined,
-): BazisViewerBox[] {
+): InspectionBox[] {
   const kupe = result.kupe!;
   const D = spec.depth;
   const plinth = Math.max(0, spec.plinth);
   const body = options.bodyMaterial;
   const facade = options.facadeMaterial;
   const open = Math.max(0, Math.min(1, options.doorOpen));
-  const boxes: BazisViewerBox[] = [];
+  const boxes: InspectionBox[] = [];
   const bottomTop = plinth + t;
   const name = spec.name || "Шкаф-купе";
   const { doors } = kupe;
@@ -940,10 +971,10 @@ function wardrobeSetModel(
   set: WardrobeSet,
   t: number,
   options: CabinetModelOptions,
-): BazisViewerBox[] {
-  return set.modules.flatMap((item) => {
+): InspectionBox[] {
+  return set.modules.flatMap((item, index) => {
     const outer = wallMatrix(item.wall, item.at, item.spec.width, set.length);
-    return buildCabinetModel(item.spec, t, item.result, options).map((box) => ({
+    return buildCabinetModel(item.spec, t, item.result, { ...options, moduleKey: String(index) }).map((box) => ({
       ...box,
       matrix: composeMatrix(outer, box.matrix),
     }));
@@ -959,14 +990,14 @@ function diagonalModel(
   t: number,
   result: CabinetResult,
   options: CabinetModelOptions,
-): BazisViewerBox[] {
+): InspectionBox[] {
   const S = spec.width;
   const H = spec.height;
   const D = spec.depth;
   const plinth = Math.max(0, spec.plinth);
   const right = spec.diagonal?.side === "right";
   const mx = (x: number) => (right ? S - x : x);
-  const boxes: BazisViewerBox[] = [];
+  const boxes: InspectionBox[] = [];
   const body = options.bodyMaterial;
   const facade = options.facadeMaterial;
   const find = (kind: string) =>
@@ -977,7 +1008,7 @@ function diagonalModel(
     part: CabinetPart | undefined,
     fallback: string,
     material: string,
-  ): BazisViewerBox["info"] => ({
+  ): InspectionBox["info"] => ({
     name: part?.title ?? fallback,
     material,
     length: part?.length ?? 0,
@@ -996,7 +1027,7 @@ function diagonalModel(
     depth: number,
     toward: [number, number],
     tone: number,
-    boxInfo: BazisViewerBox["info"],
+    boxInfo: InspectionBox["info"],
   ) => {
     let p0: [number, number] = [mx(a[0]), a[1]];
     let p1: [number, number] = [mx(b[0]), b[1]];
@@ -1134,11 +1165,11 @@ function diagonalModel(
     (q2[1] - q1[1]) / span,
   ];
   const out: [number, number] = [Math.SQRT1_2, Math.SQRT1_2];
-  const angle =
-    (Math.max(0, Math.min(1, options.doorOpen)) * 100 * Math.PI) / 180;
+
   const width = result.doorWidth;
   const bottom = Math.round((H - result.doorHeight) * 10) / 10;
   doors.forEach((door, index) => {
+    const { motionKey, angle } = frontPose(options, "diagonal", index);
     // Петли у q1 (первая дверь) или у q2 (вторая из двух).
     const fromEnd = doors.length === 2 && index === 1;
     const hinge: [number, number] = fromEnd
@@ -1165,6 +1196,7 @@ function diagonalModel(
       TONE_FACADE,
       info(door, "Дверь", facade),
     );
+    boxes[boxes.length - 1].motionKey = motionKey;
   });
   return boxes;
 }

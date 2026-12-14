@@ -1,0 +1,23 @@
+name: Artisan 3D checks
+on:
+  push:
+    branches: [codex/artisan-3d-integrated]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+        env:
+          DATABASE_URL: postgresql://localhost/unused
+      - if: ${{ !cancelled() }}
+        run: node --import tsx --test tests/{cabinet-inspection,cut-material-groups,bazis-material-match,model-import,surface}.test.ts

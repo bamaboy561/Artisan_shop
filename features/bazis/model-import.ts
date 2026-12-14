@@ -406,7 +406,27 @@ function nameByPlace(panels: BazisViewPanel[]) {
 
 const round = (value: number) => Math.round(value * 10) / 10;
 
-export async function readModelProject(file: File): Promise<BazisViewProject> {
+// В калькуляторе файл читают и импорт, и превью. Разбираем его один раз.
+// Геометрия остаётся только в браузере, вне JSON заказа и данных GibLab.
+const imports = new WeakMap<File, Promise<BazisViewProject>>();
+const originals = new WeakMap<BazisViewProject, THREE.Object3D>();
+
+export function originalOf(project: BazisViewProject) {
+  return originals.get(project);
+}
+
+export function readModelProject(file: File): Promise<BazisViewProject> {
+  const cached = imports.get(file);
+  if (cached) return cached;
+  const pending = parseModel(file).catch((error: unknown) => {
+    imports.delete(file);
+    throw error;
+  });
+  imports.set(file, pending);
+  return pending;
+}
+
+async function parseModel(file: File): Promise<BazisViewProject> {
   const root = await loadObject(file);
   const pieces = collectPieces(root);
 
@@ -494,12 +514,19 @@ export async function readModelProject(file: File): Promise<BazisViewProject> {
     );
   }
 
-  return {
+  const project: BazisViewProject = {
     orderName: file.name.replace(MODEL_FILE, ""),
     materials,
     panels,
     hardware: [],
   };
+  // Сохраняем исходную иерархию, включая ножки, ручки и встроенные текстуры.
+  // Единицы сцены конструктора — метры. Не меняем матрицы деталей.
+  const group = new THREE.Group();
+  group.scale.setScalar(scale / 1000);
+  group.add(root);
+  originals.set(project, group);
+  return project;
 }
 
 // Список деталей для калькулятора: одинаковые детали одной строкой.
@@ -510,7 +537,7 @@ export function modelProjectDetails(
 
   for (const panel of project.panels) {
     const material = project.materials[panel.material];
-    const key = `${panel.name}|${panel.length}|${panel.width}|${material}`;
+    const key = `${panel.name}|${panel.length}|${panel.width}|${panel.thickness}|${material}`;
     const row = rows.get(key);
 
     if (row) {
@@ -522,6 +549,7 @@ export function modelProjectDetails(
         width: Math.round(panel.width),
         quantity: 1,
         edgedSides: [],
+        thicknessMm: panel.thickness,
         material,
       });
     }

@@ -82,6 +82,7 @@ import type {
   ConstructorFittingProduct,
 } from "@/lib/server/constructor-decors";
 
+import { useFrontMotion } from "./use-front-motion";
 import { cabinetAssembly, cabinetFittings, partKind } from "./assembly";
 import {
   EstimateRows,
@@ -168,6 +169,7 @@ export function decorColor(decor: ConstructorDecor | undefined) {
 // рисунок с цветом на случай, если образца среди фото нет.
 export function decorTone(decor: ConstructorDecor | undefined): SceneTone {
   return {
+    name: decor?.name,
     color: decorColor(decor),
     imageUrls: decor
       ? decor.imageUrls?.length
@@ -448,25 +450,8 @@ export function FurnitureConstructor({
   const [facadeId, setFacadeId] = useState(
     knownDecor(initial?.facadeId) ?? defaultDecor?.id ?? "",
   );
-  const [doorsOpen, setDoorsOpen] = useState(false);
-  // Насколько открыты двери сейчас: плавно идёт к doorsOpen.
-  const [doorOpen, setDoorOpen] = useState(0);
-  const doorFrame = useRef(0);
-  const doorOpenNow = useRef(0);
-  useEffect(() => {
-    const target = doorsOpen ? 1 : 0;
-    const startedAt = performance.now();
-    const from = doorOpenNow.current;
-    const tick = (now: number) => {
-      const progress = Math.min(1, (now - startedAt) / DOOR_ANIMATION_MS);
-      const eased = 1 - (1 - progress) ** 3;
-      doorOpenNow.current = from + (target - from) * eased;
-      setDoorOpen(doorOpenNow.current);
-      if (progress < 1) doorFrame.current = requestAnimationFrame(tick);
-    };
-    doorFrame.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(doorFrame.current);
-  }, [doorsOpen]);
+  const { pose, target: frontTarget, setDoorsOpen, toggleFront } =
+    useFrontMotion(DOOR_ANIMATION_MS);
   const [error, setError] = useState("");
 
   const bodyDecor = decors.find((decor) => decor.id === bodyId);
@@ -601,7 +586,8 @@ export function FurnitureConstructor({
   const boxes = useMemo(
     () =>
       buildCabinetModel(spec, thickness, result, {
-        doorOpen,
+        doorOpen: pose.all,
+        frontOpen: pose.parts,
         // В шагах сборки двери-купе открываются кнопкой шага.
         kupeShift:
           isKupe && step === null && kupeShown.length === kupeDoors?.count
@@ -614,7 +600,7 @@ export function FurnitureConstructor({
       spec,
       thickness,
       result,
-      doorOpen,
+      pose,
       isKupe,
       step,
       kupeShown,
@@ -657,11 +643,17 @@ export function FurnitureConstructor({
       ),
     };
   }, [boxes, currentStep]);
-  const shownOpen = isKupe && step === null ? kupeOpen : doorsOpen;
+  const shownOpen = isKupe && step === null ? kupeOpen : boxes.some((box) =>
+    box.motionKey && (frontTarget.parts[box.motionKey] ?? frontTarget.all) > 0,
+  ) || (isKupe && Boolean(frontTarget.all));
   // Нажатие на дверь-купе в макете сдвигает её. Двери-купе — детали
   // TONE_SLIDING, по порядку слева направо.
   const clickBox = (index: number) => {
     const box = stepView.boxes[index];
+    if (box?.motionKey) {
+      toggleFront(box.motionKey);
+      return;
+    }
     if (box?.tone !== TONE_SLIDING) return;
     const door = stepView.boxes
       .slice(0, index)
@@ -1728,7 +1720,8 @@ export function FurnitureConstructor({
         <EstimateRows estimate={estimate} fittings={fittingsCost} />
       ) : null}
       <p className="text-[12px] leading-5 text-[var(--muted)]">
-        Точную сумму покажет калькулятор распила: там карта раскроя и заявка.
+        Здесь показана предварительная смета с фурнитурой. Калькулятор
+        распила считает плиты и обработку без стоимости фурнитуры.
         {sameDecor
           ? ""
           : " Корпус и фасады раскроятся каждый на своём листе."}{" "}
@@ -1851,13 +1844,17 @@ export function FurnitureConstructor({
               : null
           }
           apiRef={sceneApi}
-          onBoxClick={step === null && isKupe ? clickBox : undefined}
+          onBoxClick={step === null ? clickBox : undefined}
+          inspection={step === null && !printing}
+          framingKey={`${spec.width}/${spec.height}/${spec.depth}`}
           hint={
             printing
               ? "Готовим картинки шагов…"
               : isKupe && step === null
                 ? "Нажмите на дверь, чтобы сдвинуть"
-                : "Крутите пальцем или мышью"
+                : hasFronts && step === null
+                   ? "Нажмите на фасад или ящик, чтобы открыть или закрыть"
+                   : "Крутите пальцем или мышью"
           }
           tones={tones}
           handleTone={TONE_FACADE}
@@ -1876,7 +1873,7 @@ export function FurnitureConstructor({
             onClick={() =>
               isKupe && step === null
                 ? toggleKupeDoors()
-                : setDoorsOpen((current) => !current)
+                : setDoorsOpen(!shownOpen)
             }
             className="absolute top-3 right-14 inline-flex h-9 items-center gap-1.5 rounded-full bg-white/90 px-3 text-[13px] font-medium shadow-sm"
           >
@@ -1886,7 +1883,7 @@ export function FurnitureConstructor({
               <DoorOpen className="size-4" />
             )}
             <span className="max-sm:sr-only">
-              {shownOpen ? "Закрыть" : "Открыть"}
+              {shownOpen ? "Закрыть всё" : "Открыть всё"}
             </span>
           </button>
         ) : null}

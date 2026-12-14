@@ -24,6 +24,8 @@ export type ImportedDetail = {
   fixedGrain?: boolean;
   /** Материал из таблицы (например, выгрузка OpenCutList из SketchUp). */
   material?: string;
+  /** Измеренная толщина плиты в 3D-файле, мм. */
+  thicknessMm?: number;
   /** Присадка одной детали из проекта Базиса: диаметр → отверстий. */
   drill?: Record<string, number>;
   /** Фурнитура с чертежа (конструктор шкафа). */

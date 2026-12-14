@@ -1,5 +1,6 @@
 import * as THREE from "three";
 
+import { surface, SWATCH_MM } from "@/features/constructor/surface";
 import { guessDecorColor } from "@/features/bazis/decor-color";
 import type { BazisViewPanel } from "@/features/bazis/project-view";
 
@@ -9,21 +10,17 @@ import type { BazisViewPanel } from "@/features/bazis/project-view";
 // здесь — обычные материалы three.js без своих шейдеров.
 
 const MM = 0.001;
-// Фото декора в каталоге — не меньше 700 мм плиты.
-const DECOR_PHOTO_M = 0.7;
 const FRONT = /фасад|двер|фронт/i;
 
 type Look = {
   color: THREE.Color;
   wood: boolean;
   stone: boolean;
-  roughness: number;
 };
 
 const WOOD =
   /дуб|орех|ясень|бук|кл[её]н|сосна|берез|вяз|ольх|венге|тик|акаци|сонома|вишн|груш|яблон|махагон|зебрано|oak|walnut|ash|wood|древес|шпон/;
 const STONE = /бетон|цемент|камень|мрамор|гранит|сланец|stone|marble|лофт/;
-const GLOSS = /глян|gloss|акрил|acryl|high ?gloss|лак/;
 
 function lookOf(name: string, thickness: number): Look {
   const text = name.toLowerCase();
@@ -41,7 +38,6 @@ function lookOf(name: string, thickness: number): Look {
     color,
     wood,
     stone,
-    roughness: GLOSS.test(text) ? 0.12 : wood ? 0.62 : stone ? 0.8 : 0.5,
   };
 }
 
@@ -286,15 +282,11 @@ function panelGeometry(panel: BazisViewPanel, uvScale = 1) {
   const positions: number[] = [];
   const uvs: number[] = [];
   const indexes: number[] = [];
-  // Своя текстура по названию повторяется: сдвигаем её по месту детали,
-  // чтобы соседние двери не были одинаковыми. Фото декора ложится от угла
-  // детали, без сдвига и без шва.
-  const photo = uvScale !== 1;
-  const offset = photo
-    ? 0
-    : (panel.box.matrix[3] + panel.box.matrix[7] * 1.7) * MM;
-  const startU = photo ? [x0, y0][along] : 0;
-  const startV = photo ? [x0, y0][1 - along] : 0;
+  // Все фасады берут образец в одном масштабе. Смещение зависит от
+  // положения детали и не меняется при скрытии соседних деталей.
+  const offset = (panel.box.matrix[3] + panel.box.matrix[7] * 1.7) * MM;
+  const startU = [x0, y0][along];
+  const startV = [x0, y0][1 - along];
 
   for (const face of faces) {
     const start = positions.length / 3;
@@ -362,11 +354,7 @@ export function buildRenderScene(
     const look = lookOf(name, panel.thickness);
     const material = new THREE.MeshPhysicalMaterial({
       color: look.wood || look.stone ? 0xffffff : look.color,
-      roughness: look.roughness,
-      metalness: 0,
-      // Ламинат: тонкий лаковый слой даёт мягкий блик, как у настоящей плиты.
-      clearcoat: look.roughness < 0.2 ? 0.8 : 0.15,
-      clearcoatRoughness: look.roughness < 0.2 ? 0.05 : 0.45,
+      ...surface(name),
       side: THREE.DoubleSide,
     });
 
@@ -392,15 +380,7 @@ export function buildRenderScene(
     if (hidden.has(index)) return;
     const geometry = panelGeometry(
       panel,
-      // Фото декора ложится на деталь целиком, без повторов: так дверь
-      // выглядит одной плитой. Мелкие детали берут кусок фото ~700 мм.
-      photos.has(panel.material)
-        ? 1 /
-            Math.max(
-              Math.max(panel.box.sizeX, panel.box.sizeY) * MM,
-              DECOR_PHOTO_M,
-            )
-        : 1,
+      photos.has(panel.material) ? 1000 / SWATCH_MM : 1,
     );
     disposables.push(geometry);
     const mesh = new THREE.Mesh(geometry, materialFor(panel));

@@ -131,7 +131,6 @@ export function planMaterialGroups<
   presets,
   materials,
   sheets,
-  fallbackMaterial,
   fallbackSheet,
   plateFor = (_preset, material) => material,
 }: {
@@ -191,7 +190,12 @@ export function planMaterialGroups<
       sheets.find((item) => item.id === preset.sheetPresetId) ?? fallbackSheet;
     const own = materials.find((item) => item.id === preset.materialId);
     const { decor } = splitDecor(raw);
-    const plate = own ? plateFor(preset, own, sheet) : fallbackMaterial;
+    if (!own) {
+      missing.push(raw);
+      keyByPreset.set(raw, MAIN_MATERIAL_GROUP);
+      continue;
+    }
+    const plate = plateFor(preset, own, sheet);
     const material = decor
       ? { ...plate, label: `${plate.label}, декор «${decor}»` }
       : plate;

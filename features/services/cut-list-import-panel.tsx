@@ -38,7 +38,7 @@ import {
   nativeProgram,
   type DesignProgram,
 } from "@/features/bazis/model-file";
-import type { MaterialMatch } from "@/features/services/bazis-material-match";
+import { sameThickness, thicknessFromName, type MaterialMatch } from "@/features/services/bazis-material-match";
 import { decorFromLabel } from "@/features/services/sheet-board";
 import { cn } from "@/lib/utils";
 import {
@@ -53,7 +53,13 @@ export type ImportMaterialOption = {
   id: string;
   label: string;
   sheetLabel: string;
+  thicknessMm: number | null;
 };
+
+function fitsGroup(group: BazisMaterialGroup, option?: ImportMaterialOption) {
+  const thickness = group.thickness > 0 ? group.thickness : thicknessFromName(group.material);
+  return Boolean(option && sameThickness(option, thickness));
+}
 
 // Сопоставление материалов файла с материалами сайта. Без него детали
 // уходили в калькулятор с материалом и форматом листа по умолчанию.
@@ -312,7 +318,8 @@ export function CutListImportPanel({
 
     const groups = groupDetailsByMaterial(result.details);
 
-    if (groups.length > 1) {
+    if (groups.length > 1 || (materialMatching && groups.length === 1 &&
+        (groups[0].thickness > 0 || thicknessFromName(groups[0].material)))) {
       prepareGroups(groups);
       setBazisChoice({ orderName: "", groups, source: "table" });
       setFeedback(null);
@@ -344,9 +351,12 @@ export function CutListImportPanel({
   ) => {
     const choice = materials[groupKey(group)];
     const presetId = materialMatching ? choice?.presetId || null : undefined;
-    const presetLabel = presetId
-      ? materialMatching?.all.find((option) => option.id === presetId)?.label
-      : null;
+    const option = materialMatching?.all.find((entry) => entry.id === presetId);
+    if (materialMatching && !fitsGroup(group, option)) {
+      setFeedback({ tone: "error", message: `Выберите плиту подходящей толщины для «${formatGroupLabel(group)}».` });
+      return;
+    }
+    const presetLabel = option?.label;
 
     onImport(group.details, mode, presetId);
     setActiveGroupKey(groupKey(group));
@@ -383,7 +393,9 @@ export function CutListImportPanel({
   ) => {
     if (!onImportAll || !materialMatching) return;
     const unmatched = groups.filter(
-      (group) => !groupMaterials[groupKey(group)]?.presetId,
+      (group) => !fitsGroup(group, materialMatching.all.find(
+        (entry) => entry.id === groupMaterials[groupKey(group)]?.presetId,
+      )),
     );
     if (unmatched.length > 0) {
       setFeedback({
@@ -767,7 +779,7 @@ export function CutListImportPanel({
                   const rankedIds = new Set(ranked.map((option) => option.id));
                   const rest =
                     materialMatching?.all.filter(
-                      (option) => !rankedIds.has(option.id),
+                      (option) => fitsGroup(group, option) && !rankedIds.has(option.id),
                     ) ?? [];
                   const selectId = `import-material-${key.replace(/[^\p{L}\p{N}]+/gu, "-")}`;
                   const decor = decorFromLabel(group.material);
@@ -843,12 +855,12 @@ export function CutListImportPanel({
                                     confidence: presetId ? "manual" : "none",
                                   },
                                 }));
-                                if (activeGroupKey === key && presetId) {
+                                if (activeGroupKey === key && presetId && mode === "replace") {
                                   materialMatching.onSelect(presetId);
                                 }
                                 // Материал сменили после «Раскроить все»:
                                 // детали нужно отправить в калькулятор заново.
-                                if (activeGroupKey === ALL_GROUPS_KEY) {
+                                if (activeGroupKey === ALL_GROUPS_KEY || (activeGroupKey === key && (mode === "append" || !presetId))) {
                                   setActiveGroupKey(null);
                                 }
                               }}
@@ -860,7 +872,7 @@ export function CutListImportPanel({
                                   : "border-[color:var(--line)]",
                               )}
                             >
-                              <option value="">Не выбрана</option>
+                              <option value="">{ranked.length || rest.length ? "Не выбрана" : "Нет плиты нужной толщины"}</option>
                               {ranked.length > 0 ? (
                                 <optgroup label="Подходят по толщине">
                                   {ranked.map((option) => (
@@ -871,7 +883,7 @@ export function CutListImportPanel({
                                 </optgroup>
                               ) : null}
                               {rest.length > 0 ? (
-                                <optgroup label="Все материалы">
+                                <optgroup label="Другие подходящие плиты">
                                   {rest.map((option) => (
                                     <option key={option.id} value={option.id}>
                                       {option.label}

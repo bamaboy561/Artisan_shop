@@ -2300,7 +2300,9 @@ export function CutCalculator({
   >(() => {
     const materialById = new Map(materials.map((item) => [item.id, item]));
     const sheetById = new Map(sheets.map((item) => [item.id, item]));
-    const matchable = presets.map((preset) => ({
+    const matchable = presets
+      .filter((preset) => materialById.has(preset.materialId))
+      .map((preset) => ({
       ...preset,
       thicknessMm: materialById.get(preset.materialId)?.thicknessMm ?? null,
     }));
@@ -2317,6 +2319,7 @@ export function CutCalculator({
       }),
     );
     const toOption = (preset: CalculatorPreset) => ({
+      thicknessMm: materialById.get(preset.materialId)?.thicknessMm ?? null,
       id: preset.id,
       label: labelById.get(preset.id) ?? preset.label,
       sheetLabel: sheetById.get(preset.sheetPresetId)?.label ?? "",
@@ -2324,7 +2327,7 @@ export function CutCalculator({
 
     return {
       matchable,
-      all: presets.map(toOption),
+      all: matchable.map(toOption),
       ranked: (group) =>
         rankPresetsForMaterial(group.material, group.thickness, matchable).map(
           (item) => toOption(item.preset),
@@ -3262,7 +3265,9 @@ export function CutCalculator({
     mode: "append" | "replace",
     presetId?: string | null,
   ) => {
-    if (presetId) applyImportedPreset(presetId);
+    const separate = presetId && mode === "append" &&
+      details.some((row) => parsePositive(row.width) && parsePositive(row.height));
+    if (presetId && !separate) applyImportedPreset(presetId);
 
     setDetails((current) => {
       const keepCurrent =
@@ -3275,7 +3280,9 @@ export function CutCalculator({
       return [
         ...base,
         ...imported.map((detail, index) =>
-          importedDetailToRow(detail, base.length + index + 1),
+          separate
+            ? { ...importedDetailToRow(detail, base.length + index + 1), presetId: presetId! }
+            : importedDetailToRow(detail, base.length + index + 1),
         ),
       ];
     });
@@ -4604,7 +4611,6 @@ export function CutCalculator({
               {extraGroups.length === 0 ||
               details.some(
                 (row) =>
-                  !row.group &&
                   keyOfPreset(row.presetId) === MAIN_MATERIAL_GROUP,
               ) ? (
                 <span className="rounded-full border border-[color:var(--line)] bg-[var(--surface)] px-2 py-0.5 text-[var(--foreground)]">
