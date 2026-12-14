@@ -40,6 +40,11 @@ export type BazisViewerBox = {
   matrix: number[];
   tone: number;
   info?: BazisPartInfo;
+  // Форма непрямоугольной детали точками контура (против часовой
+  // стрелки): с ней видны овалы, скругления и вырезы.
+  outline?: number[][];
+  // Вырезы внутри детали, тоже против часовой стрелки.
+  cutouts?: number[][][];
 };
 
 type Face = {
@@ -49,6 +54,8 @@ type Face = {
   box: number;
   // Середина детали: при показе деталь «дышит», увеличиваясь от неё.
   pivot: number[];
+  // Вырезы в грани (пласть детали с окном): рисуются пустыми.
+  holes?: number[][][];
 };
 
 // Показ детали после сканирования QR-кода: камера облетает изделие,
@@ -296,6 +303,74 @@ function buildScene(boxes: BazisViewerBox[], joints: number[][] | undefined) {
       (axis) =>
         corners.reduce((sum, corner) => sum + corner[axis], 0) / corners.length,
     );
+
+    if (box.outline && box.outline.length >= 3) {
+      const unit = (vector: number[]) => {
+        const size = Math.hypot(vector[0], vector[1], vector[2]) || 1;
+        return vector.map((value) => value / size);
+      };
+      const outline = box.outline;
+      const layer = (z: number) =>
+        outline.map(([x, y]) => toWorld(box.matrix, x, y, z));
+      const bottom = layer(0);
+      const top = layer(box.thickness);
+      const up = unit(toWorldDirection(box.matrix, 0, 0, 1));
+      const cutouts = (box.cutouts ?? []).filter((loop) => loop.length >= 3);
+      const face = (
+        points: number[][],
+        normal: number[],
+        holes?: number[][][],
+      ) =>
+        faces.push({
+          points,
+          normal,
+          tone: box.tone,
+          box: boxIndex,
+          pivot: boxCenter,
+          ...(holes && holes.length > 0 ? { holes } : {}),
+        });
+      const holesAt = (z: number) =>
+        cutouts.map((loop) =>
+          loop.map(([x, y]) => toWorld(box.matrix, x, y, z)),
+        );
+
+      face(
+        [...bottom].reverse(),
+        up.map((value) => -value),
+        holesAt(0).map((loop) => [...loop].reverse()),
+      );
+      face(top, up, holesAt(box.thickness));
+      // Стенки вырезов смотрят внутрь выреза: влево от обхода.
+      for (const loop of cutouts) {
+        const low = loop.map(([x, y]) => toWorld(box.matrix, x, y, 0));
+        const high = loop.map(([x, y]) =>
+          toWorld(box.matrix, x, y, box.thickness),
+        );
+        for (let index = 0; index < loop.length; index += 1) {
+          const next = (index + 1) % loop.length;
+          const dx = loop[next][0] - loop[index][0];
+          const dy = loop[next][1] - loop[index][1];
+          if (Math.hypot(dx, dy) < 0.01) continue;
+          face(
+            [low[index], low[next], high[next], high[index]],
+            unit(toWorldDirection(box.matrix, -dy, dx, 0)),
+          );
+        }
+      }
+      // Боковые грани: контур против часовой стрелки, наружу — вправо от
+      // направления обхода.
+      for (let index = 0; index < outline.length; index += 1) {
+        const next = (index + 1) % outline.length;
+        const dx = outline[next][0] - outline[index][0];
+        const dy = outline[next][1] - outline[index][1];
+        if (Math.hypot(dx, dy) < 0.01) continue;
+        face(
+          [bottom[index], bottom[next], top[next], top[index]],
+          unit(toWorldDirection(box.matrix, dy, -dx, 0)),
+        );
+      }
+      continue;
+    }
 
     for (const indexes of cornerIndexes) {
       const points = indexes.map((index) => corners[index]);
@@ -1670,6 +1745,19 @@ export function BazisViewer({
           ),
         );
         const points = placed.map(rotate);
+        const holes = face.holes?.map((loop) =>
+          loop
+            .map((point) =>
+              point.map(
+                (value, axis) =>
+                  face.pivot[axis] +
+                  (value - face.pivot[axis]) * factor +
+                  offset[axis] -
+                  center[axis],
+              ),
+            )
+            .map(rotate),
+        );
         const depth =
           points.reduce((sum, point) => sum + point[2], 0) / points.length;
         // Разница между освещённой и боковой гранью заметная: изделие
@@ -1686,6 +1774,7 @@ export function BazisViewer({
 
         return {
           points,
+          holes,
           placed,
           depth,
           shade,
@@ -1897,6 +1986,16 @@ export function BazisViewer({
         }
       });
       context.closePath();
+      for (const loop of face.holes ?? []) {
+        loop.map(toScreen).forEach(([x, y], index) => {
+          if (index === 0) {
+            context.moveTo(x, y);
+          } else {
+            context.lineTo(x, y);
+          }
+        });
+        context.closePath();
+      }
       // Грань чуть светлее с одного угла и темнее с другого: плоскости
       // читаются как объём, а не как заливка.
       const tint = (amount: number) =>
@@ -1920,7 +2019,7 @@ export function BazisViewer({
       } else {
         context.fillStyle = tint(1);
       }
-      context.fill();
+      context.fill(face.holes ? "evenodd" : "nonzero");
 
       // Рисунок дерева на детали в своём цвете: вдоль длинной стороны.
       const natural =
@@ -1946,7 +2045,7 @@ export function BazisViewer({
           const alpha = context.globalAlpha;
 
           context.save();
-          context.clip();
+          context.clip(face.holes ? "evenodd" : "nonzero");
           // Дальше координаты — миллиметры детали от угла грани.
           context.transform(
             (screen[1][0] - screen[0][0]) / lengthU,

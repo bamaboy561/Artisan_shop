@@ -29,6 +29,7 @@ import {
   getPartGroupKey,
 } from "@/features/bazis/part-groups";
 import { planAssemblySteps } from "@/features/bazis/assembly/steps";
+import { PartSheet, PartThumb, edgeShort } from "@/features/bazis/part-sheet";
 import {
   type BazisViewPanel,
   type BazisViewProject,
@@ -246,6 +247,8 @@ export function AssemblyView({
         ...panel.box,
         thickness: panel.thickness,
         tone: panel.material,
+        ...(panel.outline ? { outline: panel.outline } : {}),
+        ...(panel.cutouts ? { cutouts: panel.cutouts } : {}),
         info: toBazisPartInfo(panel, project.materials),
       })),
     [panels, project.materials],
@@ -453,14 +456,142 @@ export function AssemblyView({
         ["Материал", project.materials[panel.material] || "не указан"],
         [
           "Кромка",
-          describeEdgedSides(panel.edgedLengthSides, panel.edgedWidthSides),
+          `${describeEdgedSides(panel.edgedLengthSides, panel.edgedWidthSides)}${
+            panel.edgeMaterial &&
+            (panel.edgedLengthSides > 0 || panel.edgedWidthSides > 0)
+              ? ` · ${panel.edgeMaterial}`
+              : ""
+          }`,
         ],
         [
           "Присадка",
           panel.drillHoles?.length ? `${panel.drillHoles.length} отв.` : "нет",
         ],
+        [
+          "Текстура",
+          panel.textured
+            ? "вдоль длины, не поворачивать"
+            : "можно поворачивать",
+        ],
       ]
     : [];
+
+  const renderPartCard = (extra: string) =>
+    panel && selected !== null ? (
+      <section
+        key={selected}
+        aria-live="polite"
+        className={`${extra} sborka-fade mx-2 mt-2 rounded-t-[22px] border border-b-0 border-[color:var(--line-strong)] bg-[var(--surface)] px-4 pt-4 pb-5 sm:mx-6 sm:rounded-[22px] sm:border-b lg:mb-6`}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-[22px] leading-tight font-bold break-words">
+              {panel.name}
+            </h2>
+            {panel.block ? (
+              <p className="mt-1 text-[13px] text-[var(--muted)]">
+                {panel.block}
+              </p>
+            ) : null}
+          </div>
+          {panel.position ? (
+            <div className="grid h-[52px] min-w-[52px] place-items-center rounded-xl bg-[var(--accent)] px-2 text-xl font-extrabold text-[var(--accent-ink)] tabular-nums">
+              {panel.position}
+            </div>
+          ) : null}
+        </div>
+        <div
+          className={
+            embedded
+              ? "lg:grid lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] lg:items-start lg:gap-4"
+              : ""
+          }
+        >
+          <PartSheet
+            panel={panel}
+            materialName={project.materials[panel.material] || ""}
+            className="mt-3 rounded-2xl border border-[color:var(--line)] bg-[#fbf9f5] p-3 text-[#1b1c19] sm:p-4"
+          />
+          <div>
+            <dl
+              className={`mt-2.5 grid gap-2 ${embedded ? "sm:grid-cols-2 lg:mt-3" : "grid-cols-2 lg:grid-cols-3"}`}
+            >
+              {facts.map(([label, value], index) => (
+                <div
+                  key={label}
+                  className={`${index === 0 && !embedded ? "col-span-2 lg:col-span-1" : ""} rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2`}
+                >
+                  <dt className="text-[11.5px] text-[var(--muted)]">{label}</dt>
+                  <dd className="mt-0.5 text-[14.5px] font-semibold break-words tabular-nums">
+                    {value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-2.5 text-[13.5px] leading-snug text-[var(--muted)]">
+              {sameCount > 1 ? (
+                <>
+                  <b className="font-semibold text-[var(--foreground)]">
+                    {embedded
+                      ? `Таких деталей в проекте ${sameCount}.`
+                      : `Таких деталей ${sameCount}, поставлено ${sameDone}.`}
+                  </b>{" "}
+                  {embedded
+                    ? "Все они выделены на макете."
+                    : "Подходит в любое из выделенных мест."}
+                </>
+              ) : selectedDone ? (
+                <b className="font-semibold text-[var(--done,#7fbf8a)]">
+                  Деталь отмечена как поставленная.
+                </b>
+              ) : (
+                `Место детали в изделии выделено ${studio ? "на макете" : "янтарным"}.`
+              )}
+            </p>
+          </div>
+        </div>
+        {embedded ? null : (
+          <div className="mt-3.5 grid grid-cols-[1fr_auto] gap-2">
+            {nextToMark !== null ? (
+              <button
+                type="button"
+                onClick={markPlaced}
+                className="inline-flex h-[50px] items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-[15.5px] font-bold text-[var(--accent-ink)]"
+              >
+                <Check className="size-5" />
+                {selectedDone ? "Поставил ещё одну такую" : "Поставил на место"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={unmark}
+                className="inline-flex h-[50px] items-center justify-center gap-2 rounded-2xl border border-[color:var(--line-strong)] text-[15px] font-semibold"
+              >
+                Снять отметку
+              </button>
+            )}
+            <a
+              href={askHref}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Вопрос в цех по этой детали"
+              className="grid h-[50px] w-[54px] place-items-center rounded-2xl border border-[color:var(--line-strong)]"
+            >
+              <MessageCircle className="size-5" />
+            </a>
+          </div>
+        )}
+        {!embedded && nextToMark !== null && sameDone > 0 ? (
+          <button
+            type="button"
+            onClick={unmark}
+            className="mt-2 text-[13px] text-[var(--muted)] underline underline-offset-4"
+          >
+            Снять последнюю отметку
+          </button>
+        ) : null}
+      </section>
+    ) : null;
 
   // Карточка шага: на телефоне под макетом, на компьютере справа, чтобы
   // макет и инструкция были видны одновременно.
@@ -795,100 +926,7 @@ export function AssemblyView({
           {step && stepIndex !== null ? (
             <div className="lg:hidden">{renderStepCard(step, stepIndex)}</div>
           ) : panel && selected !== null ? (
-            <section
-              key={selected}
-              aria-live="polite"
-              className="sborka-fade mx-2 mt-2 rounded-t-[22px] border border-b-0 border-[color:var(--line-strong)] bg-[var(--surface)] px-4 pt-4 pb-5 sm:mx-6 sm:rounded-[22px] sm:border-b lg:mb-6"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h2 className="text-[22px] leading-tight font-bold break-words">
-                    {panel.name}
-                  </h2>
-                  {panel.block ? (
-                    <p className="mt-1 text-[13px] text-[var(--muted)]">
-                      {panel.block}
-                    </p>
-                  ) : null}
-                </div>
-                {panel.position ? (
-                  <div className="grid h-[52px] min-w-[52px] place-items-center rounded-xl bg-[var(--accent)] px-2 text-xl font-extrabold text-[var(--accent-ink)] tabular-nums">
-                    {panel.position}
-                  </div>
-                ) : null}
-              </div>
-              <dl className="mt-3.5 grid grid-cols-2 gap-2 lg:grid-cols-4">
-                {facts.map(([label, value]) => (
-                  <div
-                    key={label}
-                    className="rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2"
-                  >
-                    <dt className="text-[11.5px] text-[var(--muted)]">
-                      {label}
-                    </dt>
-                    <dd className="mt-0.5 text-[14.5px] font-semibold break-words tabular-nums">
-                      {value}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-              <p className="mt-2.5 text-[13.5px] leading-snug text-[var(--muted)]">
-                {sameCount > 1 ? (
-                  <>
-                    <b className="font-semibold text-[var(--foreground)]">
-                      Таких деталей {sameCount}, поставлено {sameDone}.
-                    </b>{" "}
-                    Подходит в любое из выделенных мест.
-                  </>
-                ) : selectedDone ? (
-                  <b className="font-semibold text-[var(--done,#7fbf8a)]">
-                    Деталь отмечена как поставленная.
-                  </b>
-                ) : (
-                  "Место детали в изделии выделено янтарным."
-                )}
-              </p>
-              <div className="mt-3.5 grid grid-cols-[1fr_auto] gap-2">
-                {nextToMark !== null ? (
-                  <button
-                    type="button"
-                    onClick={markPlaced}
-                    className="inline-flex h-[50px] items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-[15.5px] font-bold text-[var(--accent-ink)]"
-                  >
-                    <Check className="size-5" />
-                    {selectedDone
-                      ? "Поставил ещё одну такую"
-                      : "Поставил на место"}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={unmark}
-                    className="inline-flex h-[50px] items-center justify-center gap-2 rounded-2xl border border-[color:var(--line-strong)] text-[15px] font-semibold"
-                  >
-                    Снять отметку
-                  </button>
-                )}
-                <a
-                  href={askHref}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label="Вопрос в цех по этой детали"
-                  className="grid h-[50px] w-[54px] place-items-center rounded-2xl border border-[color:var(--line-strong)]"
-                >
-                  <MessageCircle className="size-5" />
-                </a>
-              </div>
-              {nextToMark !== null && sameDone > 0 ? (
-                <button
-                  type="button"
-                  onClick={unmark}
-                  className="mt-2 text-[13px] text-[var(--muted)] underline underline-offset-4"
-                >
-                  Снять последнюю отметку
-                </button>
-              ) : null}
-            </section>
+            renderPartCard(embedded ? "lg:hidden" : "")
           ) : (
             <p className="flex items-center gap-2 px-4 pt-3 pb-4 text-[13.5px] text-[var(--muted)] sm:px-6">
               <ScanLine className="size-4 shrink-0" />
@@ -977,34 +1015,64 @@ export function AssemblyView({
                                   ) ?? row.indexes[0],
                                 )
                               }
-                              className={`grid w-full grid-cols-[22px_minmax(0,1fr)_auto] items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left text-sm transition ${
+                              className={`grid w-full ${embedded ? "grid-cols-[34px_minmax(0,1fr)_auto]" : "grid-cols-[22px_minmax(0,1fr)_auto]"} items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left text-sm transition ${
                                 isSelected
                                   ? "border-[var(--accent)] bg-[var(--surface-strong)]"
                                   : "border-transparent hover:bg-[var(--surface-strong)]"
                               }`}
                             >
-                              <span
-                                aria-hidden
-                                className={`grid size-5 place-items-center rounded-md border-[1.5px] ${
-                                  complete
-                                    ? "border-[var(--done,#7fbf8a)] bg-[var(--done,#7fbf8a)] text-[var(--done-ink,#10140f)]"
-                                    : "border-[color:var(--line-strong)]"
-                                }`}
-                              >
-                                {complete ? (
-                                  <Check className="size-3.5" strokeWidth={3} />
-                                ) : null}
-                              </span>
-                              <span className="min-w-0">
-                                <span className="break-words">
-                                  {row.panel.name}
-                                </span>{" "}
-                                <span className="text-[12.5px] whitespace-nowrap text-[var(--muted)] tabular-nums">
-                                  {size(row.panel)}
-                                  {row.indexes.length > 1
-                                    ? ` · ${rowDone}/${row.indexes.length} шт`
-                                    : ""}
+                              {embedded ? (
+                                <PartThumb panel={row.panel} />
+                              ) : (
+                                <span
+                                  aria-hidden
+                                  className={`grid size-5 place-items-center rounded-md border-[1.5px] ${
+                                    complete
+                                      ? "border-[var(--done,#7fbf8a)] bg-[var(--done,#7fbf8a)] text-[var(--done-ink,#10140f)]"
+                                      : "border-[color:var(--line-strong)]"
+                                  }`}
+                                >
+                                  {complete ? (
+                                    <Check
+                                      className="size-3.5"
+                                      strokeWidth={3}
+                                    />
+                                  ) : null}
                                 </span>
+                              )}
+                              <span className="min-w-0">
+                                <span className="font-medium break-words">
+                                  {row.panel.name}
+                                </span>
+                                {embedded ? (
+                                  <span className="block text-[12.5px] text-[var(--muted)] tabular-nums">
+                                    {size(row.panel)} ×{" "}
+                                    {numberFormatter.format(
+                                      row.panel.thickness,
+                                    )}
+                                    {row.indexes.length > 1
+                                      ? ` · ${row.indexes.length} шт`
+                                      : ""}
+                                    {row.panel.edgedLengthSides +
+                                      row.panel.edgedWidthSides >
+                                    0
+                                      ? ` · кромка ${edgeShort(row.panel)}`
+                                      : ""}
+                                    {row.panel.drillHoles?.length
+                                      ? ` · ${row.panel.drillHoles.length} отв.`
+                                      : ""}
+                                  </span>
+                                ) : (
+                                  <>
+                                    {" "}
+                                    <span className="text-[12.5px] whitespace-nowrap text-[var(--muted)] tabular-nums">
+                                      {size(row.panel)}
+                                      {row.indexes.length > 1
+                                        ? ` · ${rowDone}/${row.indexes.length} шт`
+                                        : ""}
+                                    </span>
+                                  </>
+                                )}
                               </span>
                               <span className="text-xs font-bold whitespace-nowrap text-[var(--muted)] tabular-nums">
                                 {positionsLabel(panels, row.indexes)}
@@ -1052,6 +1120,11 @@ export function AssemblyView({
           </a>
         </aside>
       </div>
+      {embedded && stepIndex === null ? (
+        <div className="hidden lg:block [&>section]:mx-6 [&>section]:mt-4">
+          {renderPartCard("")}
+        </div>
+      ) : null}
     </div>
   );
 }
