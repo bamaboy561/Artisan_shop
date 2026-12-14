@@ -1966,7 +1966,10 @@ function getCuttingRequestMaterialLabel({
   }
 
   if (activePreset && usesPresetValues) {
-    return `${activePreset.label} · ${sheet.label}`;
+    // Подпись готового материала уже «Материал: ЛДСП 16 мм · 2800 × 2070 мм»:
+    // без приставки и без второго размера листа.
+    const label = activePreset.label.replace(/^Материал:\s*/, "");
+    return label.includes(sheet.label) ? label : `${label} · ${sheet.label}`;
   }
 
   return `${material.label} · ${sheet.label}`;
