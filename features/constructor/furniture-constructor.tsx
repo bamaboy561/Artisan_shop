@@ -168,6 +168,7 @@ export function decorColor(decor: ConstructorDecor | undefined) {
 // рисунок с цветом на случай, если образца среди фото нет.
 export function decorTone(decor: ConstructorDecor | undefined): SceneTone {
   return {
+    name: decor?.name,
     color: decorColor(decor),
     imageUrls: decor
       ? decor.imageUrls?.length

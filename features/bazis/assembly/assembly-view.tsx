@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import type { Object3D } from "three";
 import {
   type PointerEvent as ReactPointerEvent,
   useMemo,
@@ -36,6 +37,11 @@ import {
 } from "@/features/bazis/project-view";
 
 // Фото «как в рендере» тяжёлое (трассировка лучей): грузим только по кнопке.
+const Studio = dynamic(() => import("./studio"), {
+  ssr: false,
+  loading: () => <p className="p-6 text-sm">Загружаем 3D…</p>,
+});
+
 const PhotoRender = dynamic(
   () => import("./photo-render").then((module) => module.PhotoRender),
   { ssr: false },
@@ -203,12 +209,14 @@ type BlockGroup = {
 };
 
 export function AssemblyView({
+  original,
   project,
   initialPanel,
   storageKey,
   whatsapp,
   embedded = false,
 }: {
+  original?: Object3D;
   project: BazisViewProject;
   initialPanel: number | null;
   storageKey: string;
@@ -228,6 +236,13 @@ export function AssemblyView({
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const [hideFronts, setHideFronts] = useState(false);
   const [exploded, setExploded] = useState(false);
+  const [mode, setMode] = useState<"original" | "parts" | "assembly">(
+    original && panels.length <= 350
+      ? "original"
+      : embedded && panels.length <= 350
+        ? "parts"
+        : "assembly",
+  );
   const [photo, setPhoto] = useState(false);
   // Каждый выбор детали запускает показ её места заново.
   const [replay, setReplay] = useState(0);
@@ -377,6 +392,7 @@ export function AssemblyView({
       return;
     }
 
+    if (mode === "original" && index !== null) setMode("parts");
     setSelected(index);
 
     if (index !== null) {
@@ -654,6 +670,41 @@ export function AssemblyView({
           </div>
 
           <div className="flex [scrollbar-width:none] gap-2 overflow-x-auto px-4 pt-3 sm:px-6">
+            {stepIndex === null ? (
+              <>
+                {original ? (
+                  <button
+                    type="button"
+                    className={chip(mode === "original")}
+                    aria-pressed={mode === "original"}
+                    onClick={() => {
+                      setMode("original");
+                      setExploded(false);
+                      setHideFronts(false);
+                      setSelected(null);
+                    }}
+                  >
+                    Оригинал
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={chip(mode === "parts")}
+                  aria-pressed={mode === "parts"}
+                  onClick={() => { setMode("parts"); setExploded(false); }}
+                >
+                  Детали 3D
+                </button>
+                <button
+                  type="button"
+                  className={chip(mode === "assembly")}
+                  aria-pressed={mode === "assembly"}
+                  onClick={() => setMode("assembly")}
+                >
+                  Схема
+                </button>
+              </>
+            ) : null}
             {plan.steps.length > 0 ? (
               <button
                 type="button"
@@ -671,7 +722,7 @@ export function AssemblyView({
                 {stepIndex === null ? "Сборка по шагам" : "Выйти из шагов"}
               </button>
             ) : null}
-            {stepIndex === null ? (
+            {stepIndex === null && mode !== "original" ? (
               <>
                 <button
                   type="button"
@@ -694,7 +745,10 @@ export function AssemblyView({
                   type="button"
                   aria-pressed={exploded}
                   className={chip(exploded)}
-                  onClick={() => setExploded((current) => !current)}
+                  onClick={() => {
+                    setMode("assembly");
+                    setExploded((current) => !current);
+                  }}
                 >
                   Разнести
                 </button>
@@ -750,34 +804,45 @@ export function AssemblyView({
                 : ""
             }`}
           >
-            <BazisViewer
-              smooth
-              ghostBoxes={ghostBoxes}
-              bare
-              boxes={boxes}
-              joints={project.joints}
-              toneColors={toneColors}
-              highlightBoxes={step ? [step.panel] : sameParts}
-              animationKey={
-                step ? (stepIndex ?? 0) : sameParts ? replay : undefined
-              }
-              selectedIndex={selected}
-              onSelectChange={select}
-              hiddenBoxes={hiddenBoxes}
-              doneBoxes={stepIndex === null ? doneList : undefined}
-              exploded={exploded}
-              selectColor={AMBER}
-              canvasClassName="bg-[#1b1713] border-transparent"
-              heightClassName={
-                stepIndex !== null
-                  ? embedded
-                    ? "h-[38svh] min-h-60 lg:h-[56vh]"
-                    : "h-[38svh] min-h-60 lg:h-[calc(100svh-330px)]"
-                  : embedded
-                    ? "h-[46svh] min-h-72 lg:h-[56vh]"
-                    : "h-[46svh] min-h-72 lg:h-[calc(100svh-330px)]"
-              }
-            />
+            {mode !== "assembly" && stepIndex === null ? (
+              <Studio
+                project={project}
+                original={mode === "original" ? original : undefined}
+                selected={selected}
+                onSelect={select}
+                hidden={hiddenBoxes}
+                onUnavailable={() => setMode("assembly")}
+              />
+            ) : (
+              <BazisViewer
+                smooth
+                ghostBoxes={ghostBoxes}
+                bare
+                boxes={boxes}
+                joints={project.joints}
+                toneColors={toneColors}
+                highlightBoxes={step ? [step.panel] : sameParts}
+                animationKey={
+                  step ? (stepIndex ?? 0) : sameParts ? replay : undefined
+                }
+                selectedIndex={selected}
+                onSelectChange={select}
+                hiddenBoxes={hiddenBoxes}
+                doneBoxes={stepIndex === null ? doneList : undefined}
+                exploded={exploded}
+                selectColor={AMBER}
+                canvasClassName="bg-[#1b1713] border-transparent"
+                heightClassName={
+                  stepIndex !== null
+                    ? embedded
+                      ? "h-[38svh] min-h-60 lg:h-[56vh]"
+                      : "h-[38svh] min-h-60 lg:h-[calc(100svh-330px)]"
+                    : embedded
+                      ? "h-[46svh] min-h-72 lg:h-[56vh]"
+                      : "h-[46svh] min-h-72 lg:h-[calc(100svh-330px)]"
+                }
+              />
+            )}
           </div>
 
           {step && stepIndex !== null ? (
