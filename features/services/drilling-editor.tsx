@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
+  Box as BoxIcon,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy as CopyIcon,
+  Link2,
   Maximize2,
   Minimize2,
   Plus,
@@ -27,6 +30,9 @@ import {
   hardwareWorkHoles,
   hasOwnPlaces,
   holesToDrillCounts,
+  isLinkable,
+  partnerHole,
+  type ConnectorLink,
   movePlace,
   outsideHoles,
   placesAlong,
@@ -49,6 +55,7 @@ import {
   type PartGroove,
   type PartMilling,
   type PartNotch,
+  type PartSlot,
 } from "./part-milling";
 import { formatSitePrice } from "@/features/cutting/site-prices";
 import { HardwarePicker } from "./drilling-picker";
@@ -78,6 +85,17 @@ import {
   connectorModel,
 } from "./connector-models";
 import { HINGE_MODELS, HINGE_MOUNT_LABELS, hingeModel } from "./hinge-models";
+import { decorFromLabel } from "./sheet-board";
+
+// three.js грузится, только когда открыли 3D.
+const Part3D = dynamic(() => import("./part-3d"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-full items-center justify-center rounded-xl bg-[#f3f0ea] text-[13px] text-[var(--muted)]">
+      Строим 3D…
+    </div>
+  ),
+});
 import {
   PART_ROLES,
   PART_ROLE_HINTS,
@@ -304,6 +322,183 @@ function LinkPlates({
           className="rounded-lg bg-[var(--foreground)] px-3 py-1.5 font-semibold text-[var(--background)] disabled:opacity-40"
         >
           Поставить
+        </button>
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          className="px-2 text-[var(--muted)]"
+        >
+          Отмена
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const LINK_WORDS: Partial<Record<HardwareKind, string>> = {
+  confirmatEdge: "конфирматы",
+  dowelEdge: "шканты",
+  minifix: "эксцентрики",
+  edgeFitting: "полкодержатели",
+};
+
+const fmtHole = (hole: { diameter: number; depth: number }) =>
+  `Ø${String(hole.diameter).replace(".", ",")}${hole.depth > 0 ? ` × ${String(hole.depth).replace(".", ",")}` : " насквозь"}`;
+
+// Крепёж в торец (конфирмат, шкант, эксцентрик, KINTAI) → выбрать
+// боковину: ответные отверстия встают на неё сами и потом идут за
+// крепежом.
+function LinkConnector({
+  item,
+  targets,
+  partWidth,
+  role,
+  onApply,
+}: {
+  item: HardwareItem;
+  targets: DrillingCopyTarget[];
+  /** Глубина этой детали («Ширина»), мм. */
+  partWidth: number;
+  role?: PartRole;
+  onApply: (ids: string[], link: ConnectorLink) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const sorted = [...targets].sort(
+    (a, b) => Number(b.role === "side") - Number(a.role === "side"),
+  );
+  const [ids, setIds] = useState<Set<string>>(
+    () =>
+      new Set(
+        targets
+          .filter((target) => target.role === "side")
+          .map((target) => target.id),
+      ),
+  );
+  const [at, setAt] = useState<ConnectorLink["at"] | null>(
+    role === "shelf" || item.kind === "edgeFitting" ? "height" : null,
+  );
+  const [height, setHeight] = useState(300);
+  const firstTarget = sorted.find((target) => ids.has(target.id));
+  // Обычно деталь стоит вровень с передним краем боковины: если она
+  // уже, отступ от заднего края — разница.
+  const defaultShift = Math.max(
+    0,
+    Math.round(((firstTarget?.width ?? partWidth) - partWidth) * 10) / 10,
+  );
+  const [shift, setShift] = useState<number | null>(null);
+  const shiftValue = shift ?? defaultShift;
+  const partner = partnerHole(item);
+  const words = LINK_WORDS[item.kind] ?? "крепёж";
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="inline-flex items-center gap-1.5 justify-self-start rounded-lg border border-dashed border-[var(--accent)]/60 px-2.5 py-1.5 text-[12px] font-semibold text-[var(--accent)] hover:border-[var(--accent)]"
+      >
+        <Link2 className="size-3.5" />
+        Куда прикручивается? Поставить ответ на боковину…
+      </button>
+    );
+  }
+  const chip = (value: ConnectorLink["at"], label: string) => (
+    <button
+      type="button"
+      onClick={() => setAt(value)}
+      aria-pressed={at === value}
+      className={cn(
+        "rounded-full border px-2.5 py-1 text-[12px] transition",
+        at === value
+          ? "border-[var(--accent)] bg-[var(--accent)] font-semibold text-white"
+          : "border-[color:var(--line)] hover:border-[var(--accent)]",
+      )}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div className="drill-rise grid gap-2 rounded-xl border border-[var(--accent)]/40 bg-[var(--surface)] px-3 py-2.5 text-[12px]">
+      <p className="text-[13px] font-semibold">
+        1. К какой боковине прикручиваются {words}?
+      </p>
+      {sorted.length ? (
+        <div className="grid max-h-36 gap-0.5 overflow-y-auto">
+          {sorted.map((target) => (
+            <label
+              key={target.id}
+              className="flex items-center gap-2 rounded px-1 py-1 hover:bg-[var(--surface-strong)]"
+            >
+              <input
+                type="checkbox"
+                checked={ids.has(target.id)}
+                onChange={() =>
+                  setIds((current) => {
+                    const next = new Set(current);
+                    if (next.has(target.id)) next.delete(target.id);
+                    else next.add(target.id);
+                    return next;
+                  })
+                }
+              />
+              <span className="min-w-0 flex-1 truncate">
+                {target.title || "Деталь"}{" "}
+                <span className="text-[var(--muted)]">
+                  {target.size}
+                  {target.role === "side" ? " · боковина" : ""}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+      ) : null}
+      <p className="text-[13px] font-semibold">
+        2. Где эта деталь на боковине?
+      </p>
+      <div className="flex flex-wrap gap-1.5">
+        {chip("bottom", "Внизу — это дно")}
+        {chip("top", "Вверху — это крыша")}
+        {chip("height", "На высоте — полка")}
+      </div>
+      {at === "height" ? (
+        <div className="grid max-w-[16rem]">
+          <NumberField
+            label="От низа боковины до низа полки, мм"
+            value={height}
+            onChange={setHeight}
+          />
+        </div>
+      ) : null}
+      <div className="grid max-w-[16rem]">
+        <NumberField
+          label="От заднего края боковины, мм"
+          value={shiftValue}
+          onChange={setShift}
+        />
+      </div>
+      <p className="leading-5 text-[var(--muted)]">
+        {shiftValue > 0
+          ? `Деталь уже боковины и стоит вровень с передним краем — отверстия сдвинутся на ${String(shiftValue).replace(".", ",")} мм от заднего края. `
+          : "Деталь стоит вровень с задним краем боковины. "}
+        На боковину встанет {fmtHole(partner)} в пласть внутри шкафа — на тех же
+        местах, что {words} здесь.
+        {item.kind === "edgeFitting"
+          ? " Ось — в 6 мм от низа полки, как у KINTAI."
+          : ""}{" "}
+        Меняете {words} здесь — на боковине они переставляются сами.
+      </p>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={ids.size === 0 || !at}
+          onClick={() => {
+            if (!at) return;
+            onApply([...ids], { at, height, shift: shiftValue });
+            setOpen(false);
+          }}
+          className="rounded-lg bg-[var(--foreground)] px-3 py-1.5 font-semibold text-[var(--background)] disabled:opacity-40"
+        >
+          Поставить на боковину
         </button>
         <button
           type="button"
@@ -801,7 +996,12 @@ const PAIRED_KINDS = new Set<HardwareKind>(["handle", "hingePlate"]);
 
 // Отверстие в торец: глубина 0 его убирает, «насквозь» бывает только в пласть.
 function isEdgeHole(item: HardwareItem, index: number) {
-  if (item.kind === "confirmatEdge" || item.kind === "dowelEdge") return true;
+  if (
+    item.kind === "confirmatEdge" ||
+    item.kind === "dowelEdge" ||
+    item.kind === "edgeFitting"
+  )
+    return true;
   if (item.kind === "minifix") return index === 1;
   return item.kind === "hole" && item.edge;
 }
@@ -847,6 +1047,7 @@ const SHORT_KIND_LABELS: Partial<Record<HardwareKind, string>> = {
   faceRow: "Отверстия в пласть",
   confirmatEdge: "Конфирмат в торец",
   dowelEdge: "Шкант в торец",
+  edgeFitting: "KINTAI в торец полки",
   hingePlate: "Планка петли",
   slide: "Направляющие ящика",
   bazis: "Из проекта Базиса",
@@ -855,6 +1056,14 @@ const SHORT_KIND_LABELS: Partial<Record<HardwareKind, string>> = {
 // Название фурнитуры в списке. Ряд в пласть по диаметру понятнее:
 // Ø5 — под шток эксцентрика, Ø7 — конфирмат, Ø8 — шкант.
 function itemLabel(item: HardwareItem) {
+  // Ответ под крепёж соседней детали: по тому, что в него войдёт.
+  if (item.kind === "faceRow" && item.linkedFrom) {
+    const hole = item.holes[0];
+    if (hole?.diameter === 7) return "Под конфирмат полки или крыши";
+    if (hole?.diameter === 5 && hole.depth === 9) return "Под KINTAI полки";
+    if (hole?.diameter === 8) return "Под шкант полки или крыши";
+    return "Под эксцентрик полки или крыши";
+  }
   if (item.kind === "faceRow") {
     const diameter = item.holes[0]?.diameter;
     if (diameter === 5) return "Под шток эксцентрика";
@@ -925,6 +1134,84 @@ function BazisHolesCard({
 }
 
 const DRAG_HINT_KEY = "artisan:drilling-drag-hint:v1";
+const TOUR_KEY = "artisan:drilling-tour:v2";
+
+// Первое открытие окна: четыре вещи, которые надо знать, — коротко и с
+// кнопкой «Посмотреть в 3D». Скрывается навсегда кнопкой «Понятно».
+function DrillingTour({
+  onShow3d,
+  onHide,
+}: {
+  onShow3d: () => void;
+  onHide: () => void;
+}) {
+  const tips: { mark: string; title: string; text: string }[] = [
+    {
+      mark: "3D",
+      title: "Деталь в 3D",
+      text: "Вверху «Чертёж | 3D»: крутите деталь пальцем, «Насквозь» покажет глубину каждого отверстия.",
+    },
+    {
+      mark: "⇄",
+      title: "Крепёж сам встаёт на боковину",
+      text: "У конфирмата, шканта, эксцентрика — «Куда прикручивается?». Выберите боковину — отверстия на ней появятся сами.",
+    },
+    {
+      mark: "IF",
+      title: "Italiana Ferramenta",
+      text: "В «Добавить»: KINTAI, TARGET J10 и навес LIBRA H1 — с присадкой по справочнику производителя.",
+    },
+    {
+      mark: "▭",
+      title: "Паз под ХДФ 4 мм",
+      text: "В «Добавить» → «Паз и задняя стенка». Подскажем, на сколько больше резать ХДФ.",
+    },
+  ];
+  return (
+    <div className="drill-rise grid gap-2.5 rounded-xl border border-[var(--accent)]/35 bg-[linear-gradient(180deg,#fff8f2,var(--surface-strong))] p-3">
+      <p className="text-[13px] font-semibold text-[var(--foreground)]">
+        Что умеет присадка — за 20 секунд
+      </p>
+      <ul className="grid gap-2 sm:grid-cols-2">
+        {tips.map((tip) => (
+          <li key={tip.title} className="flex gap-2.5">
+            <span
+              aria-hidden
+              className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[11px] font-bold text-white"
+            >
+              {tip.mark}
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[13px] leading-5 font-semibold text-[var(--foreground)]">
+                {tip.title}
+              </span>
+              <span className="block text-[12px] leading-5 text-[var(--muted)]">
+                {tip.text}
+              </span>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={onShow3d}
+          className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--foreground)] px-4 text-[13px] font-semibold text-[var(--background)]"
+        >
+          <BoxIcon className="size-4" />
+          Посмотреть в 3D
+        </button>
+        <button
+          type="button"
+          onClick={onHide}
+          className="inline-flex h-9 items-center rounded-full border border-[color:var(--line)] px-4 text-[13px]"
+        >
+          Понятно
+        </button>
+      </div>
+    </div>
+  );
+}
 
 // Подсказка «Как сделать присадку»: три шага, выполненные отмечаются
 // галочкой. Скрывается кнопкой и не мешает, пока её не позовут «?».
@@ -1284,6 +1571,9 @@ export type DrillingCopyTarget = {
   sameSize: boolean;
   holes: number;
   role?: PartRole;
+  /** Размеры детали, мм: «Длина» и «Ширина». */
+  length?: number;
+  width?: number;
 };
 
 // Для тех, кто делает присадку каждый день: таблица координат с
@@ -1557,6 +1847,7 @@ export function DrillingEditor({
   copyTargets = [],
   onCopyTo,
   onLinkPlates,
+  onLinkConnectors,
   edgedSides,
   grain,
   role,
@@ -1566,7 +1857,10 @@ export function DrillingEditor({
   parts = [],
   onOpenPart,
   partNotice,
+  materialLabel,
 }: {
+  /** Название материала детали: цвет плиты в 3D. */
+  materialLabel?: string;
   // Предупреждение по детали целиком: ручная присадка после пересчёта.
   partNotice?: string;
   title: string;
@@ -1587,6 +1881,12 @@ export function DrillingEditor({
   onCopyTo?: (ids: string[], options: CopyOptions) => void;
   /** Поставить на эти детали планки под петлю — они пойдут за петлёй. */
   onLinkPlates?: (ids: string[], hinge: HardwareItem) => void;
+  /** Поставить на боковины ответные отверстия под крепёж в торец. */
+  onLinkConnectors?: (
+    ids: string[],
+    item: HardwareItem,
+    link: ConnectorLink,
+  ) => void;
   /** Края с кромкой: на чертеже пунктиром снаружи. */
   edgedSides?: PartSide[];
   /** Текстура вдоль длины («Как введено»): стрелка на чертеже. */
@@ -1636,6 +1936,12 @@ export function DrillingEditor({
   );
   // На телефоне чертёж можно развернуть крупнее.
   const [bigDrawing, setBigDrawing] = useState(false);
+  // Чертёж или деталь в 3D.
+  const [view, setView] = useState<"drawing" | "3d">("drawing");
+  const decor = useMemo(() => {
+    const found = decorFromLabel(materialLabel);
+    return { base: found.base, edge: found.edge, grain: found.grain };
+  }, [materialLabel]);
   // Первый экран «Что это за деталь?» — пока ничего не выбрано и нет
   // отверстий; потом открывается кнопкой «изменить».
   const [roleScreen, setRoleScreen] = useState(
@@ -1690,6 +1996,23 @@ export function DrillingEditor({
     }
   };
   const toggleGuide = (open: boolean) => setGuideOpen(open);
+  // Подсказка «Что умеет присадка» — один раз, пока не нажали «Понятно».
+  const [tourSeen, setTourSeen] = useState(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      return window.localStorage.getItem(TOUR_KEY) === "seen";
+    } catch {
+      return true;
+    }
+  });
+  const hideTour = () => {
+    setTourSeen(true);
+    try {
+      window.localStorage.setItem(TOUR_KEY, "seen");
+    } catch {
+      // Приватный режим: просто скрываем.
+    }
+  };
   const undoRef = useRef(undo);
   useEffect(() => {
     undoRef.current = undo;
@@ -1909,6 +2232,13 @@ export function DrillingEditor({
     onMillingChange(hasMilling(updated) ? updated : undefined);
   };
   const notches = milling?.notches ?? [];
+  const setSlots = (slots: PartSlot[]) => {
+    const base = milling ?? emptyMilling();
+    const updated: PartMilling = { ...base, slots };
+    if (slots.length === 0) delete updated.slots;
+    onMillingChange(hasMilling(updated) ? updated : undefined);
+  };
+  const slots = milling?.slots ?? [];
   const notchError = notchProblem(milling, length, width);
   // Блок «Фрезеровка» открыт, если она есть или её попросили с первого
   // экрана.
@@ -2188,7 +2518,59 @@ export function DrillingEditor({
               ref={drawingPanel}
               className="sticky top-0 z-10 grid content-start gap-2 border-b border-[color:var(--line)] bg-[var(--surface-strong)] px-3 pt-2 pb-2.5 sm:px-4 lg:static lg:overflow-y-auto lg:border-r lg:border-b-0 lg:py-4"
             >
-              <div className="relative flex justify-center">
+              <div
+                role="tablist"
+                aria-label="Вид детали"
+                className="flex justify-center"
+              >
+                <div className="inline-flex rounded-full border border-[color:var(--line)] bg-[var(--surface)] p-0.5 text-[12.5px] font-semibold">
+                  {(
+                    [
+                      ["drawing", "Чертёж"],
+                      ["3d", "3D"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={view === key}
+                      onClick={() => setView(key)}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-full px-3.5 py-1 transition",
+                        view === key
+                          ? "bg-[var(--foreground)] text-[var(--background)] shadow-sm"
+                          : "text-[var(--muted)] hover:text-[var(--foreground)]",
+                      )}
+                    >
+                      {key === "3d" ? <BoxIcon className="size-3.5" /> : null}
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {view === "3d" ? (
+                <Part3D
+                  length={length}
+                  width={width}
+                  thickness={thickness}
+                  holes={holes}
+                  milling={milling}
+                  edgedSides={edgedSides}
+                  decor={decor}
+                  className={cn(
+                    "w-full transition-[height] duration-300",
+                    bigDrawing ? "h-[56dvh]" : "h-[40dvh]",
+                    "lg:h-[64vh]",
+                  )}
+                />
+              ) : null}
+              <div
+                className={cn(
+                  "relative flex justify-center",
+                  view === "3d" && "hidden",
+                )}
+              >
                 <PartDrawing
                   length={length}
                   width={width}
@@ -2233,7 +2615,12 @@ export function DrillingEditor({
                 </button>
               </div>
               {/* Условные знаки: как читать чертёж. */}
-              <p className="mt-1 flex flex-wrap justify-center gap-x-3 gap-y-0.5 text-[10.5px] leading-4 text-[var(--muted)]">
+              <p
+                className={cn(
+                  "mt-1 flex flex-wrap justify-center gap-x-3 gap-y-0.5 text-[10.5px] leading-4 text-[var(--muted)]",
+                  view === "3d" && "hidden",
+                )}
+              >
                 <span>○ глухое</span>
                 <span>● насквозь</span>
                 <span>◌ с обратной (B)</span>
@@ -2360,6 +2747,15 @@ export function DrillingEditor({
                 </div>
               ) : null}
 
+              {!tourSeen ? (
+                <DrillingTour
+                  onShow3d={() => {
+                    setView("3d");
+                    hideTour();
+                  }}
+                  onHide={hideTour}
+                />
+              ) : null}
               {guideOpen ? (
                 <DrillingGuide
                   withRole={Boolean(onRoleChange)}
@@ -2630,6 +3026,28 @@ export function DrillingEditor({
                               Убрать
                             </button>
                           </div>
+                          {item.kind === "faceRow" && item.linkedFrom ? (
+                            <p className="rounded-lg bg-[#e8f3ec] px-2.5 py-1.5 text-[12px] leading-5 text-[#1f5a37]">
+                              Эти отверстия — ответ под крепёж соседней детали.
+                              Меняете крепёж там — здесь они встают сами.
+                            </p>
+                          ) : null}
+                          {isLinkable(item) &&
+                          onLinkConnectors &&
+                          copyTargets.length > 0 ? (
+                            <LinkConnector
+                              item={item}
+                              targets={copyTargets}
+                              partWidth={width}
+                              role={role}
+                              onApply={(ids, link) => {
+                                onLinkConnectors(ids, item, link);
+                                setNotice(
+                                  `Ответные отверстия поставлены на ${ids.length} ${ids.length === 1 ? "деталь" : ids.length < 5 ? "детали" : "деталей"}. Двигаете крепёж здесь — на боковине он двигается сам.`,
+                                );
+                              }}
+                            />
+                          ) : null}
                           {item.kind === "hingePlate" && item.linkedFrom ? (
                             <p className="rounded-lg bg-[#e8f3ec] px-2.5 py-1.5 text-[12px] leading-5 text-[#1f5a37]">
                               Планки связаны с петлями двери: меняете петли на
@@ -2795,6 +3213,7 @@ export function DrillingEditor({
                             </label>
                             {item.kind !== "confirmatEdge" &&
                             item.kind !== "dowelEdge" &&
+                            item.kind !== "edgeFitting" &&
                             !(item.kind === "hole" && item.edge) ? (
                               <label
                                 className="flex items-center gap-1.5"
@@ -3081,7 +3500,7 @@ export function DrillingEditor({
                               >
                                 {SIDES.map((item) => (
                                   <option key={item} value={item}>
-                                    {SIDE_LABELS[item]}
+                                    {edgeName(item, role, SIDE_LABELS)}
                                   </option>
                                 ))}
                               </select>
@@ -3105,18 +3524,90 @@ export function DrillingEditor({
                         </div>
                       );
                     })}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setGrooves([
-                          ...grooves,
-                          { side, indent: 20, ...LED_GROOVE },
-                        ])
-                      }
-                      className="justify-self-start rounded-full border border-[color:var(--line)] px-3 py-1.5 text-[13px] font-medium"
-                    >
-                      + Паз под LED-профиль 10×10
-                    </button>
+                    {slots.map((slot, index) => {
+                      const change = (patch: Partial<PartSlot>) =>
+                        setSlots(
+                          slots.map((item, itemIndex) =>
+                            itemIndex === index ? { ...item, ...patch } : item,
+                          ),
+                        );
+                      return (
+                        <div
+                          key={`slot-${index}`}
+                          className="grid gap-2 rounded-lg bg-[var(--surface)] p-2"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[12px] font-semibold">
+                            Прорезь {fmtMm(slot.width)} × {fmtMm(slot.length)}
+                            {slot.depth > 0
+                              ? ` глубиной ${fmtMm(slot.depth)}`
+                              : " насквозь"}
+                            {slot.label ? ` · ${slot.label}` : ""}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSlots(
+                                  slots.filter(
+                                    (_, itemIndex) => itemIndex !== index,
+                                  ),
+                                )
+                              }
+                              className="text-[12px] font-normal text-[var(--muted)] underline underline-offset-2"
+                            >
+                              Убрать
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <NumberField
+                              label="Центр от левого края, мм"
+                              value={slot.x}
+                              onChange={(x) => change({ x })}
+                            />
+                            <NumberField
+                              label="Центр от нижнего края, мм"
+                              value={slot.y}
+                              onChange={(y) => change({ y })}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setGrooves([
+                            ...grooves,
+                            {
+                              side:
+                                role === "side" || role === "roof"
+                                  ? "bottom"
+                                  : side,
+                              indent: 16,
+                              width: 4,
+                              depth: Math.max(
+                                6,
+                                Math.min(10, Math.round(thickness / 2)),
+                              ),
+                            },
+                          ])
+                        }
+                        className="justify-self-start rounded-full border border-[color:var(--line)] px-3 py-1.5 text-[13px] font-medium"
+                      >
+                        + Паз под ХДФ 4 мм
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setGrooves([
+                            ...grooves,
+                            { side, indent: 20, ...LED_GROOVE },
+                          ])
+                        }
+                        className="justify-self-start rounded-full border border-[color:var(--line)] px-3 py-1.5 text-[13px] font-medium"
+                      >
+                        + Паз под LED-профиль 10×10
+                      </button>
+                    </div>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     {CORNERS.map((corner) => (
@@ -3248,6 +3739,12 @@ export function DrillingEditor({
                   length={length}
                   width={width}
                   onPick={add}
+                  onMilling={(pick) => {
+                    onMillingChange(pick.update(milling ?? emptyMilling()));
+                    setNotice(pick.notice);
+                    setPickerOpen(false);
+                    setMillingOpen(true);
+                  }}
                 />
               </div>
             </div>

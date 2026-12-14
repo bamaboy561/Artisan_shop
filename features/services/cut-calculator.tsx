@@ -78,7 +78,12 @@ import {
   hardwareWorkHoles,
   holesToDrillCounts,
   mergeDrillCounts,
+  linkSources,
+  partnerRow,
+  placesAlong,
   plateForHinge,
+  syncLinkedRows,
+  withPartnerRow,
   samePlaces,
   syncLinkedPlates,
   rotateHoles,
@@ -665,7 +670,9 @@ function buildGibLabProjectXml({
       );
       const rotated = row.orientationMode === "rotated";
       const milling =
-        row.milling && rotated ? rotateMilling(row.milling) : row.milling;
+        row.milling && rotated
+          ? rotateMilling(row.milling, row.width)
+          : row.milling;
       const placedHoles = rotated ? rotateHoles(holes, row.width) : holes;
       // Отверстия с обратной стороны (из Базиса) — своя программа side="2".
       const backProgram = buildBackDrillingProgram(
@@ -3544,6 +3551,14 @@ export function CutCalculator({
   const drillingIndex = drillingRow
     ? drillableRows.findIndex((row) => row.id === drillingRow.id)
     : -1;
+  // Материал открытой в присадке детали: у неё может быть свой (ХДФ,
+  // другой декор) — толщина и цвет в 3D по нему.
+  const drillingGroupKey = drillingRow
+    ? calculation.rows.find((row) => row.id === drillingRow.id)?.groupKey
+    : undefined;
+  const drillingMaterial =
+    materialGroups.groups.find((group) => group.key === drillingGroupKey)
+      ?.material ?? material;
   // Подпись на кнопке присадки: все отверстия на все штуки и цена по прайсу,
   // как в итоге окна присадки («28 отв.» и ниже «212 сом»).
   const drillingLabels = Object.fromEntries(
@@ -4649,6 +4664,8 @@ export function CutCalculator({
                     title: row.title,
                     size: `${row.width} × ${row.height}`,
                     role: row.partRole,
+                    length: parsePositive(row.width),
+                    width: parsePositive(row.height),
                     // Только точное совпадение: у повёрнутой детали те же
                     // стороны оказались бы на других краях.
                     sameSize:
@@ -4688,7 +4705,7 @@ export function CutCalculator({
                 title={drillingRow.title}
                 length={parsePositive(drillingRow.width)}
                 width={parsePositive(drillingRow.height)}
-                thickness={material.thicknessMm ?? 16}
+                thickness={drillingMaterial.thicknessMm ?? 16}
                 edgedSides={drillingRow.edgedSides}
                 edgeThickness={edgeThicknessValue}
                 grain={drillingRow.orientationMode === "fixed"}
@@ -4742,9 +4759,22 @@ export function CutCalculator({
                         (item) => item.kind === "hinge",
                       ),
                     );
-                    if (!hinges.length) return withHinges;
+                    // Крепёж в торец на полках и крышах — ответные ряды
+                    // на боковинах встают так же.
+                    const sources = linkSources(
+                      withHinges.map((row) => ({
+                        hardware: row.hardware,
+                        length: parsePositive(row.width),
+                        width: parsePositive(row.height),
+                      })),
+                    );
                     return withHinges.map((row) => {
-                      const synced = syncLinkedPlates(row.hardware, hinges);
+                      const plates = hinges.length
+                        ? syncLinkedPlates(row.hardware, hinges)
+                        : row.hardware;
+                      const synced = sources.size
+                        ? syncLinkedRows(plates, sources)
+                        : plates;
                       return synced === row.hardware
                         ? row
                         : { ...row, hardware: synced };
@@ -4769,6 +4799,31 @@ export function CutCalculator({
                     ),
                   );
                 }}
+                onLinkConnectors={(ids, item, link) => {
+                  const places = placesAlong(
+                    item,
+                    parsePositive(drillingRow.width),
+                    parsePositive(drillingRow.height),
+                  );
+                  const partner = partnerRow(
+                    item,
+                    places,
+                    link,
+                    drillingMaterial.thicknessMm ?? 16,
+                  );
+                  setDetails((current) =>
+                    current.map((row) =>
+                      ids.includes(row.id)
+                        ? {
+                            ...row,
+                            partRole: row.partRole ?? "side",
+                            hardware: withPartnerRow(row.hardware, partner),
+                          }
+                        : row,
+                    ),
+                  );
+                }}
+                materialLabel={drillingMaterial.label}
                 milling={drillingRow.milling}
                 onMillingChange={(milling) =>
                   updateRow(drillingRow.id, { milling })

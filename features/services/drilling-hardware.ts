@@ -8,7 +8,7 @@
 
 import type { DrillCounts, HardwareWorkHoles } from "@/lib/drilling-price";
 
-import { connectorModel } from "./connector-models";
+import { connectorModel, edgeFittingModel } from "./connector-models";
 import { hingeModel } from "./hinge-models";
 
 export type PartSide = "top" | "right" | "bottom" | "left";
@@ -24,6 +24,7 @@ export type HardwareKind =
   | "handle"
   | "slide"
   | "hole"
+  | "edgeFitting"
   | "bazis";
 
 // Группа отверстий внутри фурнитуры: у эксцентрика их две (в пласть
@@ -55,9 +56,15 @@ export type HardwareItem = {
   // посередине толщины (крючок скрытой направляющей — 7 мм от наружной
   // пласти боковины ящика).
   z?: number;
-  // Только у планки петли: id петли на двери, за которой планка идёт —
-  // меняют петли, калькулятор двигает и планки.
+  // У планки петли: id петли на двери, за которой планка идёт — меняют
+  // петли, калькулятор двигает и планки. У ряда в пласть на боковине: id
+  // конфирмата, шканта или эксцентрика на полке, крыше или дне — ответные
+  // отверстия идут за ними.
   linkedFrom?: string;
+  // Только у связанного ряда на боковине: на сколько мм соседняя деталь
+  // отступает от заднего края боковины (уже боковины — стоит вровень
+  // с передним краем).
+  linkShift?: number;
   // Только у петли, когда боковины нет в заказе: уже есть, сверлят сами
   // или добавят позже — чтобы неполный заказ был виден, а не забыт.
   partner?: "made" | "self" | "later";
@@ -254,6 +261,28 @@ export const HARDWARE: Record<HardwareKind, HardwareDefinition> = {
     },
     fields: ["count", "offset", "indent", "spacing"],
   },
+  // Фурнитура с двумя отверстиями в торец по одной оси: скрытый
+  // полкодержатель Italiana Ferramenta KINTAI — Ø15 × 15 и дальше Ø8 до 37,
+  // ось в 6 мм от низа полки (z — от лицевой пласти, у полки это верх).
+  edgeFitting: {
+    label: "Скрытый полкодержатель в торец",
+    hint: "Italiana Ferramenta KINTAI: в торце полки Ø15 × 15 и дальше Ø8 до 37 мм, ось в 6 мм от низа полки.",
+    holeLabels: ["Выборка в торец", "Канал в торец"],
+    defaults: {
+      count: 2,
+      offset: 50,
+      indent: 0,
+      spacing: 0,
+      mirror: true,
+      edge: false,
+      holes: [
+        { diameter: 15, depth: 15 },
+        { diameter: 8, depth: 37 },
+      ],
+      model: "if-kintai",
+    },
+    fields: ["count", "offset"],
+  },
   hole: {
     label: "Отверстие",
     hint: "Любое отверстие: диаметр, глубина, место.",
@@ -447,6 +476,24 @@ function holesForSide(
       case "dowelEdge":
         edge(position, first);
         break;
+      case "edgeFitting": {
+        // Ось — от нижней пласти по модели (у полки низ — обратная
+        // пласть), если высоту не поставили вручную.
+        const model = edgeFittingModel(item.model);
+        const z =
+          item.z ?? (model ? thickness - model.axisFromBottom : undefined);
+        for (const spec of item.holes) {
+          holes.push({
+            kind: "edge",
+            side,
+            position,
+            diameter: spec.diameter,
+            depth: spec.depth,
+            ...(z !== undefined && z > 0 && z < thickness ? { z } : {}),
+          });
+        }
+        break;
+      }
       case "handle":
       case "hingePlate":
         face(position - item.spacing / 2, first);
@@ -676,12 +723,20 @@ export function sanitizeHardware(value: unknown): HardwareItem[] | undefined {
               count: (item.places as number[]).length,
             }
           : {}),
-        ...(kind === "hingePlate" && typeof item.linkedFrom === "string"
+        ...((kind === "hingePlate" || kind === "faceRow") &&
+        typeof item.linkedFrom === "string"
           ? { linkedFrom: item.linkedFrom }
+          : {}),
+        ...(kind === "faceRow" &&
+        typeof item.linkedFrom === "string" &&
+        typeof item.linkShift === "number" &&
+        Number.isFinite(item.linkShift)
+          ? { linkShift: item.linkShift }
           : {}),
         ...(typeof item.model === "string" &&
         ((kind === "hinge" && hingeModel(item.model)) ||
-          (kind === "minifix" && connectorModel(item.model)))
+          (kind === "minifix" && connectorModel(item.model)) ||
+          (kind === "edgeFitting" && edgeFittingModel(item.model)))
           ? { model: item.model }
           : {}),
       },
@@ -868,4 +923,184 @@ export function samePlaces(a: number[] | undefined, b: number[] | undefined) {
   if (!a?.length && !b?.length) return true;
   if (!a || !b || a.length !== b.length) return false;
   return a.every((value, index) => value === b[index]);
+}
+
+// Связь «крепёж в торец → боковина»: конфирмат, шкант, эксцентрик или
+// скрытый полкодержатель на полке, крыше, дне — и ответный ряд отверстий
+// в пласти боковины на тех же местах.
+
+export const LINKABLE_KINDS = new Set<HardwareKind>([
+  "confirmatEdge",
+  "dowelEdge",
+  "minifix",
+  "edgeFitting",
+]);
+
+export function isLinkable(item: HardwareItem) {
+  return LINKABLE_KINDS.has(item.kind);
+}
+
+/** Ответное отверстие в боковине под крепёж из торца соседней детали. */
+export function partnerHole(item: HardwareItem): HoleSpec {
+  switch (item.kind) {
+    // Конфирмат проходит боковину насквозь: Ø7 под тело винта.
+    case "confirmatEdge":
+      return { diameter: 7, depth: 0 };
+    case "dowelEdge":
+      return { diameter: item.holes[0]?.diameter ?? 8, depth: 12 };
+    case "minifix":
+      return {
+        ...(connectorModel(item.model)?.partner ?? { diameter: 5, depth: 12 }),
+      };
+    case "edgeFitting":
+      return {
+        ...(edgeFittingModel(item.model)?.partner ?? {
+          diameter: 5,
+          depth: 12,
+        }),
+      };
+    default:
+      return { diameter: 5, depth: 12 };
+  }
+}
+
+/** Ось крепежа от нижней пласти детали, мм: обычно середина толщины. */
+export function axisFromBottom(item: HardwareItem, thickness: number) {
+  const t = thickness > 0 ? thickness : 16;
+  if (item.kind === "edgeFitting") {
+    const model = edgeFittingModel(item.model);
+    if (item.z !== undefined && item.z > 0 && item.z < t) return t - item.z;
+    if (model) return model.axisFromBottom;
+  }
+  if (item.z !== undefined && item.z > 0 && item.z < t) return t - item.z;
+  return t / 2;
+}
+
+export type ConnectorLink = {
+  /** Где стоит соседняя деталь на боковине. */
+  at: "bottom" | "top" | "height";
+  /** Для «height»: от нижнего торца боковины до низа детали, мм. */
+  height: number;
+  /** На сколько деталь отступает от заднего края боковины, мм. */
+  shift: number;
+};
+
+/**
+ * Ряд в пласть боковины под крепёж соседней детали. thickness — толщина
+ * соседней детали,
+ * places — места крепежа вдоль её края (мм от заднего края).
+ */
+export function partnerRow(
+  source: HardwareItem,
+  places: number[],
+  link: ConnectorLink,
+  thickness: number,
+): HardwareItem {
+  const t = thickness > 0 ? thickness : 16;
+  const axis = axisFromBottom(source, t);
+  const round = (value: number) => Math.round(value * 10) / 10;
+  // Крыша — от верхнего торца боковины («к крыше»), остальное — от нижнего.
+  const top = link.at === "top";
+  const indent = top
+    ? round(t - axis)
+    : round((link.at === "bottom" ? 0 : link.height) + axis);
+  const shifted = places.map((place) => round(place + link.shift));
+  return {
+    ...createHardware("faceRow", top ? "right" : "left"),
+    count: shifted.length,
+    offset: shifted[0] ?? 0,
+    indent,
+    places: shifted,
+    holes: [partnerHole(source)],
+    linkedFrom: source.id,
+    ...(link.shift ? { linkShift: link.shift } : {}),
+  };
+}
+
+/**
+ * Поставить ответный ряд на боковину: обычный ряд на том же месте и тем же
+ * диаметром (из «Что за деталь?») заменяется, прежний ряд этой связи тоже.
+ */
+export function withPartnerRow(
+  items: HardwareItem[] | undefined,
+  row: HardwareItem,
+): HardwareItem[] {
+  const diameter = row.holes[0]?.diameter;
+  return [
+    ...(items ?? []).filter(
+      (item) =>
+        item.linkedFrom !== row.linkedFrom &&
+        !(
+          item.kind === "faceRow" &&
+          !item.linkedFrom &&
+          !item.mirror &&
+          item.side === row.side &&
+          Math.abs(item.indent - row.indent) <= 1.5 &&
+          item.holes[0]?.diameter === diameter
+        ),
+    ),
+    row,
+  ];
+}
+
+export type LinkSource = { places: number[]; partner: HoleSpec };
+
+/**
+ * Крепёж на соседних деталях поменялся — ответные ряды на боковинах встают
+ * так же. sources: id крепежа → его места и ответное отверстие. Вернёт тот
+ * же массив, если менять нечего.
+ */
+export function syncLinkedRows(
+  items: HardwareItem[] | undefined,
+  sources: Map<string, LinkSource>,
+): HardwareItem[] | undefined {
+  if (!items?.length) return items;
+  let changed = false;
+  const next = items.map((item) => {
+    if (item.kind !== "faceRow" || !item.linkedFrom) return item;
+    const source = sources.get(item.linkedFrom);
+    if (!source) return item;
+    const shift = item.linkShift ?? 0;
+    const places = source.places.map(
+      (place) => Math.round((place + shift) * 10) / 10,
+    );
+    const hole = item.holes[0];
+    if (
+      samePlaces(item.places, places) &&
+      hole?.diameter === source.partner.diameter &&
+      hole?.depth === source.partner.depth
+    ) {
+      return item;
+    }
+    changed = true;
+    return {
+      ...item,
+      places,
+      count: places.length,
+      offset: places[0] ?? item.offset,
+      holes: [{ ...source.partner }],
+    };
+  });
+  return changed ? next : items;
+}
+
+/** Места крепежа деталей, к которым можно привязать боковину. */
+export function linkSources(
+  rows: Array<{
+    hardware?: HardwareItem[];
+    length: number;
+    width: number;
+  }>,
+): Map<string, LinkSource> {
+  const sources = new Map<string, LinkSource>();
+  for (const row of rows) {
+    for (const item of row.hardware ?? []) {
+      if (!isLinkable(item)) continue;
+      sources.set(item.id, {
+        places: placesAlong(item, row.length, row.width),
+        partner: partnerHole(item),
+      });
+    }
+  }
+  return sources;
 }

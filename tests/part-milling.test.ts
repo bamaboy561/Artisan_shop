@@ -85,7 +85,8 @@ test("LED groove becomes a straight milling pass and is priced per metre", async
     await import("../features/services/part-milling");
   const milling = emptyMilling();
   milling.grooves = [{ side: "top", indent: 20, width: 10, depth: 10 }];
-  // Паз у верхнего края: от y = 400 − 20 − 10 до 400 − 20.
+  // Паз у верхнего края: от y = 400 − 20 − 10 до 400 − 20; в программе
+  // GibLab y идёт сверху — ось паза на 25.
   assert.deepEqual(grooveRect(milling.grooves[0], 700, 400), {
     x: 0,
     y: 370,
@@ -95,7 +96,7 @@ test("LED groove becomes a straight milling pass and is priced per metre", async
   });
   assert.equal(
     grooveMillingProgram(700, 400, 16, milling),
-    '<?xml version="1.0" encoding="UTF-8"?><program dx="700.00" dy="400.00" dz="16.00"><tool name="Mill10" d="10" /><ms x="0" y="375" dp="10" name="Mill10" c="0"/><ml x="700" y="375"/></program>',
+    '<?xml version="1.0" encoding="UTF-8"?><program dx="700.00" dy="400.00" dz="16.00"><tool name="Mill10" d="10" /><ms x="0" y="25" dp="10" name="Mill10" c="0"/><ml x="700" y="25"/></program>',
   );
   assert.equal(millingMeters(700, 400, milling).groove, 0.7);
   assert.equal(describeMilling(milling), "паз 10×10 в 20 мм от верхнего края");
@@ -115,7 +116,7 @@ test("LED groove becomes a straight milling pass and is priced per metre", async
   const wide = grooveMillingProgram(700, 400, 16, milling)!;
   assert.match(
     wide,
-    /<ms x="5" y="0" dp="14"[^>]*\/><ml x="5" y="400"\/><ms x="13" y="0"/,
+    /<ms x="5" y="400" dp="14"[^>]*\/><ml x="5" y="0"\/><ms x="13" y="400"/,
   );
 });
 

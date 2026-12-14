@@ -15,7 +15,7 @@ import {
   type PartSide,
 } from "./drilling-hardware";
 import { edgeName, type PartRole } from "./drilling-templates";
-import { connectorModel } from "./connector-models";
+import { connectorModel, edgeFittingModel } from "./connector-models";
 import {
   HINGE_END_MIN,
   HINGE_SHELF_GAP,
@@ -51,6 +51,7 @@ function isEdgeOnly(item: HardwareItem) {
   return (
     item.kind === "confirmatEdge" ||
     item.kind === "dowelEdge" ||
+    item.kind === "edgeFitting" ||
     (item.kind === "hole" && item.edge)
   );
 }
@@ -71,6 +72,8 @@ export function expectedHoles(item: HardwareItem) {
     perPlace = valid(0, false) ? 2 : 0;
   } else if (item.kind === "slide") {
     perPlace = valid(0, false) ? slideHoleDepths(item).length : 0;
+  } else if (item.kind === "edgeFitting") {
+    perPlace = item.holes.filter((_, index) => valid(index, true)).length;
   } else if (item.kind === "hinge") {
     perPlace =
       Number(valid(0, false)) +
@@ -165,6 +168,8 @@ function holeGroups(item: HardwareItem) {
     if (second && hingeModel(item.model)) {
       groups.push({ spec: second, edge: false });
     }
+  } else if (item.kind === "edgeFitting") {
+    for (const spec of item.holes) groups.push({ spec, edge: true });
   } else {
     groups.push({ spec: first, edge: isEdgeOnly(item) });
   }
@@ -240,6 +245,18 @@ export function drillingWarnings(
           level: "check",
           text: `Глубина ${fmt(spec.depth)} мм при плите ${fmt(thickness)} мм — с обратной стороны остаётся меньше 2 мм, может продавить.`,
         });
+      } else if (item.kind === "edgeFitting") {
+        // Скрытый полкодержатель: выборка Ø15 по схеме производителя чуть
+        // выходит в низ полки — так и задумано. Проверяем только толщину.
+        const model = edgeFittingModel(item.model);
+        if (model && thickness < model.minThickness) {
+          warnings.push({
+            itemId: item.id,
+            field: "depth",
+            text: `${model.name}: полка от ${fmt(model.minThickness)} мм, а плита ${fmt(thickness)} мм.`,
+          });
+          break;
+        }
       } else if (edge && (thickness - spec.diameter) / 2 < 1) {
         warnings.push({
           itemId: item.id,

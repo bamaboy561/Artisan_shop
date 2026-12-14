@@ -425,7 +425,7 @@ export const SHELF_SUPPORTS: Record<
     search: /kintai/i,
     pinDepth: 9,
     shelfNote:
-      "В полке под KINTAI: Ø15 × 15 снизу в пласть и Ø8 × 22 в торец, ось в 6 мм от низа полки — по шаблону Italiana Ferramenta.",
+      "В полке под KINTAI: в торец Ø15 × 15 и дальше Ø8 до 37 мм, ось в 6 мм от низа полки — по справочнику Italiana Ferramenta.",
   },
 };
 
