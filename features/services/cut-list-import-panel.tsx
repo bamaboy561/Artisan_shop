@@ -91,6 +91,7 @@ type CutListImportPanelProps = {
   ) => void;
   onProjectFile?: (file: File) => void;
   materialMatching?: ImportMaterialMatching;
+  fixedThickness?: number | null;
 };
 
 const ALL_GROUPS_KEY = "\u0000all";
@@ -264,6 +265,7 @@ export function CutListImportPanel({
   onImportAll,
   onProjectFile,
   materialMatching,
+  fixedThickness,
 }: CutListImportPanelProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [text, setText] = useState("");
@@ -318,7 +320,7 @@ export function CutListImportPanel({
 
     const groups = groupDetailsByMaterial(result.details);
 
-    if (groups.length > 1 || (materialMatching && groups.length === 1 &&
+    if (groups.length > 1 || ((materialMatching || fixedThickness !== undefined) && groups.length === 1 &&
         (groups[0].thickness > 0 || thicknessFromName(groups[0].material)))) {
       prepareGroups(groups);
       setBazisChoice({ orderName: "", groups, source: "table" });
@@ -349,6 +351,12 @@ export function CutListImportPanel({
     source: "bazis" | "table" = "bazis",
     materials: typeof groupMaterials = groupMaterials,
   ) => {
+    if (fixedThickness !== undefined && !sameThickness(
+      { thicknessMm: fixedThickness }, group.thickness || thicknessFromName(group.material),
+    )) {
+      setFeedback({ tone: "error", message: "Толщина выбранного товара не подходит. Откройте общий калькулятор и выберите плиту нужной толщины." });
+      return;
+    }
     const choice = materials[groupKey(group)];
     const presetId = materialMatching ? choice?.presetId || null : undefined;
     const option = materialMatching?.all.find((entry) => entry.id === presetId);

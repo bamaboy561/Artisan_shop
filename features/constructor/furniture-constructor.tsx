@@ -581,13 +581,14 @@ export function FurnitureConstructor({
         shifts = slideKupeDoor(kupeDoors, shifts, index);
       }
     }
+    setDoorsOpen(!kupeOpen);
     setKupeState({ key: kupeKey, shifts });
   };
   const boxes = useMemo(
     () =>
       buildCabinetModel(spec, thickness, result, {
         doorOpen: pose.all,
-        frontOpen: pose.parts,
+        frontOpen: step === null ? pose.parts : undefined,
         // В шагах сборки двери-купе открываются кнопкой шага.
         kupeShift:
           isKupe && step === null && kupeShown.length === kupeDoors?.count
@@ -1851,7 +1852,7 @@ export function FurnitureConstructor({
             printing
               ? "Готовим картинки шагов…"
               : isKupe && step === null
-                ? "Нажмите на дверь, чтобы сдвинуть"
+                ? "Сдвиньте дверь нажатием, затем нажмите на ящик"
                 : hasFronts && step === null
                    ? "Нажмите на фасад или ящик, чтобы открыть или закрыть"
                    : "Крутите пальцем или мышью"

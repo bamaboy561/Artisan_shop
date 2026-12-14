@@ -781,9 +781,8 @@ function kupeInterior(
 
     const box = section.drawer;
     if (!drawers || !box) continue;
-    const out = isOpen(box.frontLeft, box.frontLeft + box.frontWidth)
-      ? moved * drawers.slide * 0.75
-      : 0;
+    const accessible = isOpen(box.frontLeft, box.frontLeft + box.frontWidth);
+    const out = accessible ? moved * drawers.slide * 0.75 : 0;
     const spacerZ = D - (drawers.inset ?? 0) - drawers.slide;
     for (const [kind, block] of [
       ["проставка ящиков", box.drawerBlock],
@@ -816,11 +815,13 @@ function kupeInterior(
       h: number,
       z: number,
       kind: "ящик" | "выдвижная полка",
+      extension: number,
     ) => {
       const boxSide = byTitle(`${kind} боковина${suffix}`);
       const boxWall = byTitle(`${kind} стенка${suffix}`);
       if (!boxSide || !boxWall) return;
       const back = z - drawers.boxLength;
+      const sideStart = boxes.length;
       const left = box.boxLeft;
       const label = kind === "ящик" ? "Ящик" : "Выдвижная полка";
       boxes.push(
@@ -865,7 +866,14 @@ function kupeInterior(
           info(boxWall, label, body),
         ),
       );
-      const undermount = drawerSystem(drawers.system).box;
+      const system = drawerSystem(drawers.system);
+      for (const right of [false, true]) {
+        boxes[sideStart + Number(right)].runner = {
+          right, out: extension, length: drawers.slide, name: system.label,
+          recess: system.box?.bottomRecess, line: system.screwLine ?? h / 2,
+        };
+      }
+      const undermount = system.box;
       const boardBottom = undermount
         ? byTitle(`${kind} дно${suffix}`)
         : undefined;
@@ -899,9 +907,14 @@ function kupeInterior(
             ),
       );
     };
-    const z = D - t - (drawers.inset ?? 0) + out;
+    const closedZ = D - t - (drawers.inset ?? 0);
     const front = byTitle(`фасад ящика${suffix}`);
     box.frontsAt.forEach((at, index) => {
+      const first = boxes.length;
+      const { motionKey, open } = frontPose(options, `section-${section.index}`, index);
+      // В режиме инструкции сохраняем автоматическое выдвижение.
+      const extension = options.frontOpen ? open * out : out;
+      const z = closedZ + extension;
       if (front) {
         boxes.push(
           brick(
@@ -916,10 +929,13 @@ function kupeInterior(
           ),
         );
       }
-      boxAt(box.boxesAt[index], drawers.boxHeight, z, "ящик");
+      boxAt(box.boxesAt[index], drawers.boxHeight, z, "ящик", extension);
+      if (accessible) {
+        for (let i = first; i < boxes.length; i++) boxes[i].motionKey = motionKey;
+      }
     });
     for (const at of box.traysAt) {
-      boxAt(at, KUPE_TRAY_BOX, z + t, "выдвижная полка");
+      boxAt(at, KUPE_TRAY_BOX, closedZ + out + t, "выдвижная полка", out);
     }
   }
 

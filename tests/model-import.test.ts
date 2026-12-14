@@ -100,6 +100,8 @@ test("same boards become one cut-list row", async () => {
   );
 
   assert.equal(sides?.quantity, 2);
+  assert.equal(sides?.thicknessMm, 16);
+  assert.equal(modelProjectDetails(project).find((row) => row.title === "Задняя стенка")?.thicknessMm, 3);
   assert.equal(sides?.material, "ЛДСП Белый 16 мм");
 });
 

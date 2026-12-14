@@ -1006,6 +1006,10 @@ export function FurnitureScene({
     if (!state) return;
     state.controlled = focus !== undefined;
     layer.current?.update(boxes, hardware, drilling);
+    const below = inspection && alpha < 1;
+    state.floor.visible = !below;
+    state.controls.maxPolarAngle = below ? Math.PI - 0.05 : Math.PI / 2 - 0.02;
+    if (!below && state.camera.position.y < state.controls.target.y) state.controls.update();
     // Новый декор или размеры — собираем детали заново; открывание дверей
     // только двигает их.
     const signature =
@@ -1252,7 +1256,7 @@ export function FurnitureScene({
       shadow.near = 0.5;
       shadow.far = 7 + reach * 2;
       shadow.updateProjectionMatrix();
-      state.contact.visible = true;
+      state.contact.visible = !below;
       state.contact.position.set(middle.x, bounds.min.y + 0.0012, middle.z);
       state.contact.scale.set(size.x + 0.5, size.z + 0.5, 1);
       // Стена под мебель: считаем, насколько светлая плита.
@@ -1475,10 +1479,11 @@ export function FurnitureScene({
     const point = layer.current?.targets.get(kind);
     if (!state || !point) return;
     setSeeThrough(true);
+    state.controls.maxPolarAngle = Math.PI - 0.05;
     state.controls.target.copy(point);
     state.camera.position.copy(point).add(kind === "hinge"
       ? new THREE.Vector3(0.21, 0.065, 0.27)
-      : new THREE.Vector3(-0.27, -0.20, 0.33));
+      : new THREE.Vector3(-0.16, -0.34, 0.20));
     state.controls.update();
     state.render();
   };
@@ -1558,7 +1563,7 @@ export function FurnitureScene({
           onClick={() => view("front")}
           className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/90 px-3 text-[13px] font-medium shadow-sm"
         >
-          <MoveHorizontal className="size-4" /> Спереди
+          <MoveHorizontal className="size-4" /> <span className="max-sm:sr-only">Спереди</span>
         </button>
         {showDimensions !== undefined ? (
           <button
@@ -1645,7 +1650,7 @@ export function FurnitureScene({
       {overlay ? (
         <div className="absolute right-0 bottom-0 left-0">{overlay}</div>
       ) : selected ? (
-        <div className="absolute right-3 bottom-3 left-3 rounded-xl bg-white/95 p-3 text-[13px] shadow-sm sm:right-auto sm:max-w-xs">
+        <div className="pointer-events-none absolute right-3 bottom-3 left-3 rounded-xl bg-white/95 p-3 text-[13px] shadow-sm sm:right-auto sm:max-w-xs">
           <p className="font-semibold">{selected.name}</p>
           <p className="text-[var(--muted)]">{selected.length} × {selected.width} × {selected.thickness} мм</p>
           {selected.material ? (

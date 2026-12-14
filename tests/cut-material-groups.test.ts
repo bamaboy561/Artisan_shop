@@ -268,3 +268,14 @@ test("смета конструктора не добавляет лист за 
   )!;
   assert.equal(estimate.sheets, 0);
 });
+
+test("ХДФ с отсутствующей плитой не получает подмену из ЛДСП", () => {
+  const plan = planMaterialGroups({
+    main: { material: materials[0], sheet: sheets[0], article: "ldsp-16", label: "ЛДСП", presetId: null },
+    wanted: [HDF_PRESET_ID], presets,
+    materials: materials.filter((item) => item.id !== "hdf-3"),
+    sheets, fallbackMaterial: materials[0], fallbackSheet: sheets[0],
+  });
+  assert.deepEqual(plan.missing, [HDF_PRESET_ID]);
+  assert.equal(plan.groups.length, 1);
+});

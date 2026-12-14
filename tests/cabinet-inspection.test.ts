@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { buildCabinetModel } from "../features/constructor/cabinet-model";
-import { buildCabinet, CABINET_KINDS, type CabinetSpec } from "../features/services/cabinet-builder";
+import { buildCabinet, CABINET_KINDS, slideKupeDoor, type CabinetSpec } from "../features/services/cabinet-builder";
 import { buildWardrobe, DEFAULT_MODULE } from "../features/services/wardrobe-builder";
 import { groupDetailsByMaterial } from "../features/services/bazis-import";
 import { matchMaterialToPreset } from "../features/services/bazis-material-match";
@@ -75,4 +75,18 @@ test("толщина из геометрии важнее неоднозначн
   assert.equal(matchMaterialToPreset(thin.material, thin.thickness, [
     { ...material, thicknessMm: 10 }, { ...material, thicknessMm: null },
   ]).presetId, null);
+});
+
+test("купе открывает один ящик только за сдвинутой дверью", () => {
+  const spec: CabinetSpec = { kind: "kupe", ...CABINET_KINDS.kupe.defaults };
+  const result = buildCabinet(spec, 16);
+  const doors = result.kupe!.doors;
+  const kupeShift = slideKupeDoor(doors, [0, 0], 0);
+  const closed = buildCabinetModel(spec, 16, result, { ...options, frontOpen: {} });
+  assert.ok(closed.every((b) => !b.motionKey));
+  const available = buildCabinetModel(spec, 16, result, { ...options, kupeShift, frontOpen: {} });
+  const key = available.find((b) => b.runner)?.motionKey;
+  assert.ok(key);
+  const opened = buildCabinetModel(spec, 16, result, { ...options, kupeShift, frontOpen: { [key]: 1 } });
+  assert.equal(opened.filter((b) => b.runner && b.runner.out > 0).length, 2);
 });

@@ -2642,6 +2642,12 @@ export function CutCalculator({
     sitePrices,
   ]);
   const multiMaterial = cutGroups.length > 1;
+  // Показываем поправку только при расхождении из-за округления по группам.
+  const rounding = Math.round(cutGroups.reduce((sum, g) => sum + g.total, 0)) -
+    cutGroups.reduce((sum, g) => sum + Math.round(g.total), 0);
+  const roundingNote = rounding
+    ? `Округление общей суммы по материалам ${rounding > 0 ? "+" : ""}${formatPrice(rounding)}`
+    : "";
   const [mapGroupKey, setMapGroupKey] = useState(MAIN_MATERIAL_GROUP);
   const mapGroup =
     cutGroups.find((group) => group.key === mapGroupKey) ?? cutGroups[0];
@@ -4523,6 +4529,7 @@ export function CutCalculator({
           >
             <CutListImportPanel
               onImport={importDetails}
+              fixedThickness={lockedPreset ? material.thicknessMm ?? null : undefined}
               onImportAll={lockedPreset ? undefined : importAllDetails}
               materialMatching={
                 lockedPreset
@@ -5370,7 +5377,7 @@ export function CutCalculator({
                 </p>
                 <p className="mt-1 text-[12px] leading-5 text-[var(--muted)]">
                   Каждый материал режется на своём листе. Заявка и сумма — одна:{" "}
-                  {formatPrice(Math.round(estimate.totalEstimate))}.
+                  {formatPrice(Math.round(estimate.totalEstimate))}. {roundingNote}
                 </p>
                 <div
                   className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3"
@@ -5780,6 +5787,7 @@ export function CutCalculator({
                     </span>
                   </div>
                 ))}
+                {roundingNote && <p>{roundingNote}</p>}
               </div>
             ) : null}
             <div className="flex items-center justify-between gap-3 text-sm text-[var(--muted)]">

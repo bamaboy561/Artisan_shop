@@ -72,6 +72,7 @@ export function inspectionLayer() {
 
   function update(boxes: InspectionBox[], hardware: boolean, drilling: boolean) {
     targets.clear();
+    let mostOpen = -1;
     for (const box of boxes) {
       const { hinge, runner, matrix: m } = box;
       if (!drilling && !(hardware && (hinge || runner))) continue;
@@ -109,7 +110,10 @@ export function inspectionLayer() {
         bar([x,y,-1.6], [18, 57, 3], silver);
         cylinder([x,y,-2], [0,0,1], h.diameter, 5, silver);
         cylinder([x,y,-5], [0,0,1], h.diameter - 6, 2, graphite);
-        for (const offset of [-23,23]) cylinder([x,y+offset,-3.5], [0,0,1], 6, 2, steel);
+        for (const pin of box.info?.drillHoles ?? []) {
+          if (pin.kind !== "face" || pin.diameter > 10 || Math.abs(pin.y - y) > 30) continue;
+          cylinder([pin.x,pin.y,-3.5], [0,0,1], 6, 2, steel);
+        }
         const a = at([x,y,-7]);
         const b = new THREE.Vector3(plate + side * 9,y,-32).applyMatrix4(fixed);
         const rotation = new THREE.Quaternion().setFromUnitVectors(unitY, b.clone().sub(a).normalize());
@@ -135,7 +139,10 @@ export function inspectionLayer() {
         bar([outer-sign*7, line, center-out/2], [4,31,length-5], silver);
         bar([outer-sign*3, line, center], [5,20,length-9], graphite);
       }
-      if (!targets.has("runner")) targets.set("runner", at([outer,line,front-70]).multiplyScalar(0.001));
+      if (out > mostOpen) {
+        mostOpen = out;
+        targets.set("runner", at([outer,line,front-70]).multiplyScalar(0.001));
+      }
     }
     batches.forEach((entry) => entry.flush());
   }
