@@ -127,7 +127,7 @@ export function PriceBar({
   const barRef = useBottomDockOffset();
   return (
     <div ref={barRef} className={styles.bar}>
-      <div className={cn(styles.barInner, "flex items-center gap-3")}>
+      <div className={cn(styles.barInner, "flex flex-wrap items-center gap-3")}>
         {onBack ? (
           <button
             type="button"
@@ -138,15 +138,17 @@ export function PriceBar({
             <ArrowLeft className="size-4" />
           </button>
         ) : null}
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[22px] leading-none font-medium tracking-[-0.02em] tabular-nums sm:text-[26px]">
+        {/* Цену не обрезаем: если рядом длинная кнопка («Весь шкаф в
+            распил»), кнопка уходит на строку ниже. */}
+        <div className="min-w-[8.5rem] flex-1">
+          <p className="text-[22px] leading-none font-medium tracking-[-0.02em] whitespace-nowrap tabular-nums sm:text-[26px]">
             {price}
           </p>
           <p className="mt-1.5 truncate text-[12px] text-[var(--muted)]">
             {meta}
           </p>
         </div>
-        <div className="shrink-0">{next}</div>
+        <div className="ml-auto shrink-0">{next}</div>
       </div>
     </div>
   );
