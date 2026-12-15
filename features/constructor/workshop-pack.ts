@@ -1,3 +1,8 @@
+import {
+  toolPath,
+  operationsOf,
+  operationText,
+} from "@/features/services/part-operations";
 // «Комплект для цеха»: одна страница на печать (или в PDF) со всем, что
 // нужно, чтобы изготовить и собрать мебель: материалы, детали с кромкой,
 // присадкой и фрезеровкой, чертёж каждой детали с отверстиями и
@@ -48,8 +53,8 @@ export type WorkshopSheetLine = {
   count: number;
 };
 
-const fmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
-const n = (value: number) => fmt.format(Math.round(value * 10) / 10);
+const fmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
+const n = (value: number) => fmt.format(Math.round(value * 100) / 100);
 
 const escape = (text: string) =>
   text.replace(
@@ -128,6 +133,14 @@ export function partDrawingSvg(part: WorkshopPart, holes: PartHole[]) {
     `<path d="${outline} Z" fill="#f6f2ea" stroke="#1d1a16" stroke-width="1.2"/>`,
   );
 
+  for (const op of part.milling?.routes ?? []) {
+    const points = toolPath(op)
+      .map((p) => X(p.x).toFixed(2) + "," + Y(p.y).toFixed(2))
+      .join(" ");
+    svg.push(
+      `<polyline points="${points}" fill="none" stroke="${op.back ? "#166177" : "#923917"}" stroke-linecap="round" stroke-linejoin="round" stroke-width="${op.d * k}"/>`,
+    );
+  }
   // Кромка — толстой линией по стороне.
   const sides: Record<PartSide, [number, number, number, number]> = {
     bottom: [0, 0, L, 0],
@@ -209,7 +222,13 @@ function holeTable(holes: PartHole[], thickness: number) {
 // скругления, скосы, пазы.
 function millingText(milling: PartMilling | undefined) {
   if (!hasMilling(milling)) return "";
-  return [describeChamfers(milling), describeMilling(milling)]
+  return [
+    describeChamfers(milling),
+    describeMilling(milling ? { ...milling, routes: undefined } : milling),
+    milling?.routes?.length
+      ? `Фрезеровка по чертежу · ${milling.routes.length}`
+      : "",
+  ]
     .filter(Boolean)
     .join("; ");
 }
@@ -286,8 +305,11 @@ export function workshopPackHtml({
 <h3>${index + 1}. ${escape(part.name)} <span class="m">— ${n(part.length)} × ${n(part.width)} × ${n(part.thickness)} мм, ${part.quantity} шт.</span></h3>
 <p class="m">${escape(part.material)} · кромка: ${escape(part.edgeText)}${part.fixedGrain ? " · текстура вдоль длины" : ""}${millingText(part.milling) ? ` · ${escape(millingText(part.milling))}` : ""}${holes.length ? ` · ${escape(holeSummary(holes, part.thickness))}` : ""}</p>
 ${partDrawingSvg(part, holes)}
+${operationsOf(part)
+  .map((o) => `<p>${escape(operationText(o))}</p>`)
+  .join("")}
 ${part.manual ? `<p><strong>По месту</strong> · ${escape(part.manual)}</p>` : ""}
-${holes.length || !part.manual ? holeTable(holes, part.thickness) : ""}
+${holes.length || (!part.manual && !hasMilling(part.milling)) ? holeTable(holes, part.thickness) : ""}
 </section>`,
     )
     .join("");

@@ -47,6 +47,7 @@ export function kitchenBatches(
   bodyId: string | undefined,
   facadeId: string | undefined,
   block?: string,
+  backs?: CabinetPart[],
 ) {
   const parts = result.parts.filter(
     (p) => !block || moduleCode(p.title) === block,
@@ -62,6 +63,10 @@ export function kitchenBatches(
       bodyId,
     ),
     batch(parts.filter(isKitchenFacade), facadeId ?? bodyId),
-    batch(kitchenHdf(modules, kitchen), HDF_PRESET_ID),
+    batch(
+      backs?.filter((p) => !block || moduleCode(p.title) === block) ??
+        kitchenHdf(modules, kitchen),
+      HDF_PRESET_ID,
+    ),
   ].filter((b) => b.parts.length);
 }

@@ -1,4 +1,11 @@
 "use client";
+import { OperationsEditor } from "@/features/services/operations-editor";
+import { operationsOf } from "@/features/services/part-operations";
+import {
+  kitchenPieces,
+  changeKitchenOps,
+  type KitchenPiece,
+} from "./kitchen-operations";
 import { runnerSummary, punch } from "../services/runner-drilling";
 
 import { kitchenOpeningNotes } from "@/features/services/opening-check";
@@ -45,7 +52,6 @@ import {
   type KitchenTopType,
   type KitchenWall,
 } from "@/features/services/kitchen-builder";
-import type { CabinetPart } from "@/features/services/cabinet-builder";
 import { Field, inputClass } from "@/features/services/number-field";
 import { cn } from "@/lib/utils";
 import type {
@@ -360,6 +366,11 @@ export function KitchenConstructor({
     () => buildKitchen({ ...spec, sheets }, thickness, facadeThickness),
     [spec, sheets, thickness, facadeThickness],
   );
+  const work = useMemo(
+    () => kitchenPieces(spec, result, thickness, facadeThickness),
+    [spec, result, thickness, facadeThickness],
+  );
+  const [editPart, setEditPart] = useState<KitchenPiece | null>(null);
   const walls = kitchenWalls(spec);
   const boxes = useMemo(
     () =>
@@ -435,7 +446,7 @@ export function KitchenConstructor({
     [result, thickness, selected],
   );
   const selectedModule = result.modules.find((item) => item.code === selected);
-  const selectedHdf = selectedModule ? hdfSheets([selectedModule]) : [];
+
   const selectedCutout = result.cutouts.find(
     (cut) => cut.code === selectedModule?.code,
   );
@@ -443,13 +454,13 @@ export function KitchenConstructor({
     ? result.problems.filter((problem) => problemConcerns(problem, selected))
     : [];
   const selectedParts = selected
-    ? result.parts.filter((part) => moduleCode(part.title) === selected)
+    ? work.all.filter((part) => moduleCode(part.title) === selected)
     : [];
   // Детали по блокам: сначала блоки по порядку, в конце общие (цоколь,
   // фальшпанели).
   const partGroups = useMemo(() => {
-    const groups = new Map<string, CabinetPart[]>();
-    for (const part of result.parts) {
+    const groups = new Map<string, KitchenPiece[]>();
+    for (const part of work.all) {
       const code = moduleCode(part.title) ?? "";
       groups.set(code, [...(groups.get(code) ?? []), part]);
     }
@@ -458,7 +469,7 @@ export function KitchenConstructor({
       ([a], [b]) =>
         (a ? order.indexOf(a) : Infinity) - (b ? order.indexOf(b) : Infinity),
     );
-  }, [result]);
+  }, [result, work]);
   const countertopNote = result.countertops.length
     ? `Столешница ${spec.countertop} мм (покупная, в распил не входит): ${result.countertops
         .map(
@@ -524,12 +535,13 @@ export function KitchenConstructor({
     try {
       if (!projectKey) throw new Error("Project key unavailable");
       const batches = kitchenBatches(
-        result,
+        { ...result, parts: work.parts },
         kitchen,
         group,
         bodyDecor?.id,
         facadeDecor?.id,
         block,
+        work.backs,
       );
       if (!batches.length) return;
       sendBatchesToCalculator(batches, [
@@ -566,31 +578,33 @@ export function KitchenConstructor({
       ]
         .filter(Boolean)
         .join(" · "),
-      parts: result.parts.map((part) => {
-        const facade = isFacade(part);
-        const code = moduleCode(part.title);
-        return {
-          name: `${code ? `${code} ` : ""}${partLabel(part.title)}`,
-          length: part.length,
-          width: part.width,
-          thickness: facade ? facadeThickness : thickness,
-          quantity: part.quantity,
-          edgedSides: part.edgedSides,
-          manual: needsHandle(part.title) ? handleNote : undefined,
-          edgeText: edgeDescription(part.edgedSides),
-          material: facade ? facadeName : bodyName,
-          hardware: part.hardware,
-          milling: part.milling,
-          fixedGrain: part.fixedGrain,
-        };
-      }),
-      sheets: kitchenHdf(result.modules, spec.name.trim() || "Кухня").map(
-        (part) => ({
+      parts: work.all
+        .filter((p) => !p.hdf || operationsOf(p).length)
+        .map((part) => {
+          const facade = isFacade(part);
+          const code = moduleCode(part.title);
+          return {
+            name: `${code ? `${code} ` : ""}${partLabel(part.title)}`,
+            length: part.length,
+            width: part.width,
+            thickness: part.t,
+            quantity: part.quantity,
+            edgedSides: part.edgedSides,
+            manual: needsHandle(part.title) ? handleNote : undefined,
+            edgeText: edgeDescription(part.edgedSides),
+            material: part.hdf ? "ХДФ 3 мм" : facade ? facadeName : bodyName,
+            hardware: part.hardware,
+            milling: part.milling,
+            fixedGrain: part.fixedGrain,
+          };
+        }),
+      sheets: work.backs
+        .filter((p) => !operationsOf(p).length)
+        .map((part) => ({
           name: `${moduleCode(part.title)} · ${partLabel(part.title)}, ХДФ 3 мм`,
           size: `${sizeFormatter.format(part.length)} × ${sizeFormatter.format(part.width)} мм`,
           count: part.quantity,
-        }),
-      ),
+        })),
       fittings,
       steps: [],
       notes: [...runnerNotes(), ...(countertopNote ? [countertopNote] : [])],
@@ -715,7 +729,7 @@ export function KitchenConstructor({
   };
 
   const estimate = useEstimate({
-    parts: result.parts,
+    parts: work.parts,
     isFacade,
     thickness,
     bodyDecor,
@@ -727,7 +741,23 @@ export function KitchenConstructor({
     [fittings, fittingProducts],
   );
   const total = estimate ? estimate.total + fittingsCost : null;
-  const blocked = result.problems.length > 0;
+  const blocked =
+    result.problems.length > 0 ||
+    work.errors.length > 0 ||
+    work.stale.length > 0;
+  const editButton = (p: KitchenPiece) => {
+    const count = operationsOf(p).length;
+    return (
+      <button
+        type="button"
+        aria-label={"Обработка · " + p.title}
+        className="mt-1 block rounded-lg border border-[var(--line)] bg-white px-2 py-1.5 text-xs font-medium text-[var(--accent)] hover:border-[var(--accent)]"
+        onClick={() => setEditPart(p)}
+      >
+        Обработка{count ? " · " + count : " +"}
+      </button>
+    );
+  };
   // Ящики не входят по глубине: системы из магазина, которые встанут в
   // эту глубину, — одной кнопкой (как у шкафа).
   const depthFixes = useMemo(() => {
@@ -1307,6 +1337,8 @@ export function KitchenConstructor({
                   >
                     <td className="py-1.5 pr-2">
                       {partLabel(part.title)}
+                      {part.hdf ? " · ХДФ" : ""}
+                      {editButton(part)}
                       {isFacade(part) && !sameDecor ? (
                         <span className="text-[var(--muted)]"> · фасад</span>
                       ) : null}
@@ -1329,19 +1361,6 @@ export function KitchenConstructor({
                   </tr>
                 )),
               ])}
-              {hdf.map((sheet) => (
-                <tr
-                  key={`hdf-${sheet.size}`}
-                  className="border-t border-[color:var(--line)] text-[var(--muted)]"
-                >
-                  <td className="py-1.5 pr-2">Задняя стенка или дно, ХДФ</td>
-                  <td className="py-1.5 whitespace-nowrap tabular-nums">
-                    {sheet.size}
-                  </td>
-                  <td className="py-1.5 pr-2 text-[12px]">без кромки</td>
-                  <td className="py-1.5 text-right">{sheet.count}</td>
-                </tr>
-              ))}
             </tbody>
           </table>
           <p className="text-[12px] leading-5 text-[var(--muted)]">
@@ -1653,6 +1672,8 @@ export function KitchenConstructor({
               >
                 <td className="py-1 pr-2">
                   {partLabel(part.title)}
+                  {part.hdf ? " · ХДФ" : ""}
+                  {editButton(part)}
                   {isFacade(part) && !sameDecor ? (
                     <span className="text-[var(--muted)]"> · фасад</span>
                   ) : null}
@@ -1685,15 +1706,7 @@ export function KitchenConstructor({
           паспортом).
         </p>
       ) : null}
-      {selectedHdf.length > 0 ? (
-        <p className="text-[12px] leading-5 text-[var(--muted)]">
-          ХДФ (задняя стенка, дно ящиков):{" "}
-          {selectedHdf
-            .map((sheet) => `${sheet.size} мм — ${sheet.count} шт`)
-            .join(", ")}
-          .
-        </p>
-      ) : null}
+
       {blockFittings.length > 0 ? (
         <FittingsPanel
           key={selectedModule.code}
@@ -1757,6 +1770,25 @@ export function KitchenConstructor({
       className={styles.layout}
       style={{ scrollMarginTop: 12 }}
     >
+      {editPart && (
+        <OperationsEditor
+          title={editPart.title}
+          part={editPart}
+          length={editPart.length}
+          width={editPart.width}
+          thickness={editPart.t}
+          initial={operationsOf(editPart)}
+          copies={editPart.quantity}
+          quantity={editPart.quantity}
+          onClose={() => setEditPart(null)}
+          onApply={(ops, copy) => {
+            set(
+              changeKitchenOps(spec, editPart, ops, copy, crypto.randomUUID()),
+            );
+            setEditPart(null);
+          }}
+        />
+      )}
       <div className={cn(styles.stage, styles.stageTall)}>
         {plan !== "3d" ? (
           <KitchenPlan
@@ -1867,7 +1899,40 @@ export function KitchenConstructor({
           onStep={go}
         />
         <div ref={bodyRef} className={cn(styles.body, styles.kitchenBody)}>
-          {blocked && !selectedModule ? (
+          {(work.errors.length > 0 || work.stale.length > 0) && (
+            <div
+              role="alert"
+              className="grid gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900"
+            >
+              {work.errors.map((e, i) => (
+                <p key={i}>{e}</p>
+              ))}
+              {work.stale.length > 0 && (
+                <>
+                  <p>
+                    Изменились детали с обработкой. Восстановите размеры или
+                    удалите прежние операции, чтобы продолжить.
+                  </p>
+                  {work.stale.map((k) => (
+                    <button
+                      type="button"
+                      key={k}
+                      className="underline"
+                      onClick={() => {
+                        const operations = { ...spec.operations };
+                        delete operations[k];
+                        set({ operations });
+                      }}
+                    >
+                      Удалить операции ·{" "}
+                      {spec.operations?.[k]?.name ?? "Деталь"}
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
+          {result.problems.length > 0 && !selectedModule ? (
             <ul className="grid gap-1 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[13px] leading-5 text-amber-900">
               {result.problems.map((problem) => (
                 <li key={problem}>{problem}</li>

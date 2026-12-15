@@ -34,6 +34,7 @@ export type HoleSpec = { diameter: number; depth: number };
 export type HardwareItem = {
   id: string;
   kind: HardwareKind;
+  manual?: "hole" | "punch";
   side: PartSide;
   // Сколько мест вдоль стороны. 1 — одно место (по центру, если offset 0).
   count: number;
@@ -696,6 +697,7 @@ export function sanitizeHardware(value: unknown): HardwareItem[] | undefined {
         id:
           typeof item.id === "string" ? item.id : createHardware(kind, side).id,
         kind,
+        ...(kind==="hole" && (item.manual==="punch"||item.manual==="hole") ? {manual:item.manual}:{}),
         side,
         count: number(item.count, defaults.count),
         offset: number(item.offset, defaults.offset),
@@ -869,7 +871,7 @@ export function hardwareWorkHoles(
             ? "dowelHoles"
             : item.kind === "hingePlate" ||
                 item.kind === "hinge" ||
-                item.kind === "slide"
+                item.kind === "slide" || item.manual==="punch"
               ? "markHoles"
               : null;
     if (!key) continue;

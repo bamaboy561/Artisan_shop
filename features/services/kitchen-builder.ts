@@ -158,7 +158,11 @@ export type DrawerOptions = {
   youthSetup?: YouthSetup;
   boxHeight?: number;
 };
-export type KitchenModule<T> = { type: T; width: number } & DrawerOptions;
+export type KitchenModule<T> = {
+  type: T;
+  width: number;
+  workId?: string;
+} & DrawerOptions;
 
 export type KitchenWall = {
   length: number;
@@ -167,6 +171,10 @@ export type KitchenWall = {
 };
 
 export type KitchenSpec = {
+  operations?: Record<
+    string,
+    { name: string; ops: import("./part-operations").Operation[] }
+  >;
   name: string;
   // Замер: потолок, плинтус, трубы, розетки, окно — для подсказок.
   room?: SiteRoom;

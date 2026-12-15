@@ -1,10 +1,27 @@
+import {
+  opProblem,
+  operationsOf,
+  opNames,
+  mm,
+  toolPath,
+  type XY,
+  readOperations,
+  rotateRoute,
+  routeMeters,
+  operationText,
+  isBore,
+  type Route,
+  type Operation,
+  type WorkPart,
+  boreItem,
+} from "./part-operations";
 // Фрезеровка детали из калькулятора: скругления углов и скосы торцов.
 // Координаты как у присадки: x — вдоль длины, y — вдоль ширины, начало
 // в левом нижнем углу, вид на лицевую пласть.
 
 import type { GibLabContourElement } from "@/lib/bazis-b3d";
 import { buildGibLabProject } from "@/lib/bazis-giblab";
-import type { PartSide } from "./drilling-hardware";
+import { hardwareHoles, type PartSide } from "./drilling-hardware";
 
 export type PartCorner = "topLeft" | "topRight" | "bottomRight" | "bottomLeft";
 
@@ -32,6 +49,7 @@ export type PartSlot = {
 };
 
 export type PartMilling = {
+  routes?: Route[];
   // Радиус скругления угла, мм; 0 — угол прямой.
   corners: Record<PartCorner, number>;
   // Скос торца, градусы; 0 — без скоса.
@@ -190,7 +208,8 @@ export function hasMilling(milling: PartMilling | undefined) {
       (milling.grooves?.length ?? 0) > 0 ||
       (milling.chamfers?.length ?? 0) > 0 ||
       (milling.notches?.length ?? 0) > 0 ||
-      (milling.slots?.length ?? 0) > 0),
+      (milling.slots?.length ?? 0) > 0 ||
+      !!milling.routes?.length),
   );
 }
 
@@ -300,6 +319,10 @@ export function sanitizeMilling(value: unknown): PartMilling | undefined {
       })
     : [];
   if (slots.length > 0) milling.slots = slots;
+  const routes = readOperations((value as PartMilling).routes).filter(
+    (o): o is Route => !isBore(o),
+  );
+  if (routes.length) milling.routes = routes;
   return hasMilling(milling) ? milling : undefined;
 }
 
@@ -322,6 +345,8 @@ const ROTATED_SIDE: Record<PartSide, PartSide> = {
 // задано точкой.
 export function rotateMilling(milling: PartMilling, length = 0): PartMilling {
   const rotated = emptyMilling();
+  if (milling.routes?.length)
+    rotated.routes = milling.routes.map((o) => rotateRoute(o, length));
   for (const corner of CORNERS) {
     rotated.corners[ROTATED_CORNER[corner]] = milling.corners[corner];
   }
@@ -680,13 +705,21 @@ export function millingMeters(
     ...chamfers.map((item) => item.corner),
     ...notches.map((item) => item.corner),
   ]);
-  const curve = CORNERS.reduce(
-    (sum, corner) =>
-      chamferCorners.has(corner)
-        ? sum
-        : sum + (Math.PI * cornerRadius(milling, corner, length, width)) / 2,
-    0,
-  );
+  const routeLength = (groove: boolean) =>
+    (milling.routes ?? []).reduce(
+      (sum, o) =>
+        sum + ((o.kind === "slot") === groove ? routeMeters(o) * 1000 : 0),
+      0,
+    );
+  const curve =
+    routeLength(false) +
+    CORNERS.reduce(
+      (sum, corner) =>
+        chamferCorners.has(corner)
+          ? sum
+          : sum + (Math.PI * cornerRadius(milling, corner, length, width)) / 2,
+      0,
+    );
   // Вырезы углов режутся той же фрезой по прямой, что и срезы, и
   // считаются вместе с ними по цене «Срез угла» за метр.
   const notchCorners = new Set(notches.map((item) => item.corner));
@@ -713,6 +746,7 @@ export function millingMeters(
     0,
   );
   const groove =
+    routeLength(true) +
     validGrooves(milling).reduce(
       (sum, item) =>
         sum + (item.side === "top" || item.side === "bottom" ? length : width),
@@ -794,5 +828,171 @@ export function describeMilling(milling: PartMilling | undefined) {
     (slot) =>
       `${slot.label ? `${slot.label}: ` : ""}прорезь ${fixed(slot.width).replace(".", ",")}×${fixed(slot.length).replace(".", ",")}${slot.depth > 0 ? ` глубиной ${fixed(slot.depth).replace(".", ",")}` : " насквозь"}`,
   );
-  return [...corners, ...bevels, ...grooves, ...slots].join(", ");
+  return [
+    ...corners,
+    ...bevels,
+    ...grooves,
+    ...slots,
+    ...(milling.routes ?? []).map(operationText),
+  ].join(", ");
+}
+
+export function applyOperations(
+  part: WorkPart,
+  ops: Operation[],
+  prefix: string,
+): WorkPart {
+  const hardware = [
+    ...(part.hardware ?? []).filter((h) => !h.manual),
+    ...ops.filter(isBore).map((b, i) => boreItem(b, prefix + "-" + i)),
+  ];
+  const routes = ops.filter((o): o is Route => !isBore(o));
+  const milling = { ...(part.milling ?? emptyMilling()) };
+  if (routes.length) milling.routes = routes;
+  else delete milling.routes;
+  return {
+    hardware: hardware.length ? hardware : undefined,
+    milling: hasMilling(milling) ? milling : undefined,
+  };
+}
+
+// Контур детали в координатах SVG (y вниз): тот же контур, что уходит
+// фрезеровкой в GibLab — скругления, срезы и вырезы углов.
+export function outlinePath(
+  length: number,
+  width: number,
+  milling?: PartMilling,
+) {
+  const elements = roundedContour(length, width, milling);
+  if (elements.length === 0) return "";
+  const flip = (y: number) => width - y;
+  const first = elements[0];
+  if (first.type === 3) return "";
+  const parts = [`M ${first.x1} ${flip(first.y1)}`];
+  for (const item of elements) {
+    if (item.type === 3) continue;
+    if (item.type === 2) {
+      const r = Math.hypot(item.x1 - item.cx, item.y1 - item.cy);
+      // Обход против часовой в координатах детали — по часовой на экране
+      // с перевёрнутой осью y не совпадает: флаг дуги 0.
+      parts.push(`A ${r} ${r} 0 0 0 ${item.x2} ${flip(item.y2)}`);
+    } else {
+      parts.push(`L ${item.x2} ${flip(item.y2)}`);
+    }
+  }
+  parts.push("Z");
+  return parts.join(" ");
+}
+
+// Проверяем весь след инструмента, включая отрезки над вырезанным углом.
+function clearsCorners(
+  pts: XY[],
+  r: number,
+  l: number,
+  w: number,
+  m: PartMilling,
+) {
+  const notches = validNotches(m, l, w),
+    chamfers = validChamfers(m, l, w);
+  for (const corner of CORNERS) {
+    const notch = notches.find((n) => n.corner === corner),
+      cut = chamfers.find((c) => c.corner === corner),
+      radius = cornerRadius(m, corner, l, w);
+    if (!notch && !cut && !radius) continue;
+    const local = pts.map((p) => ({
+      x: corner.endsWith("Right") ? l - p.x : p.x,
+      y: corner.startsWith("top") ? w - p.y : p.y,
+    }));
+    if (notch) {
+      const { along: a, across: b } = notch;
+      for (const [i, p] of local.entries()) {
+        const q = local[i + 1] ?? p;
+        const dx = q.x - p.x,
+          dy = q.y - p.y;
+        // Минимум расстояния до прямоугольника достигается на конце,
+        // при пересечении границы или в проекции внутреннего угла.
+        const projection =
+          ((a - p.x) * dx + (b - p.y) * dy) / (dx * dx + dy * dy);
+        for (const f of [0, 1, projection, (a - p.x) / dx, (b - p.y) / dy]) {
+          if (
+            f >= 0 &&
+            f <= 1 &&
+            Math.hypot(
+              Math.max(0, p.x + f * dx - a),
+              Math.max(0, p.y + f * dy - b),
+            ) <
+              r - 1e-6
+          )
+            return false;
+        }
+      }
+    } else if (cut) {
+      if (local.some((p) => p.x + p.y < cut.leg + Math.SQRT2 * r - 1e-6))
+        return false;
+    } else if (
+      radius > r &&
+      local.some(
+        (p) =>
+          Math.hypot(Math.max(0, radius - p.x), Math.max(0, radius - p.y)) >
+          radius - r + 1e-6,
+      )
+    )
+      return false;
+  }
+  return true;
+}
+
+export function operationErrors(
+  ops: Operation[],
+  l: number,
+  w: number,
+  t: number,
+  part: WorkPart,
+) {
+  const seen = new Set<string>();
+  const base = hardwareHoles(
+    part.hardware?.filter((h) => !h.manual),
+    l,
+    w,
+    t,
+  );
+  return ops.map((o) => {
+    const error = opProblem(o, l, w, t);
+    if (error) return error;
+    const pts = isBore(o) ? [o] : toolPath(o);
+    const key = JSON.stringify([
+      isBore(o),
+      o.back,
+      o.d,
+      o.depth,
+      pts.map((p) => [mm(p.x), mm(p.y)]),
+    ]);
+    if (seen.has(key))
+      return "Такая операция уже есть. Измените координаты или удалите копию.";
+    seen.add(key);
+    if (
+      isBore(o) &&
+      base.some(
+        (h) =>
+          h.kind === "face" &&
+          !!h.back === o.back &&
+          h.x === o.x &&
+          h.y === o.y &&
+          h.diameter === o.d &&
+          h.depth === (o.depth || t),
+      )
+    )
+      return "Это отверстие уже есть в исходной присадке.";
+    if (part.milling && !clearsCorners(pts, o.d / 2, l, w, part.milling))
+      return "Инструмент выходит за контур детали у обработанного угла.";
+    return "";
+  });
+}
+export function workProblem(part: WorkPart, l: number, w: number, t: number) {
+  const ops = operationsOf(part);
+  if (ops.length > 200) return "На одной детали допускается до 200 операций.";
+  if (!ops.length) return "";
+  const errors = operationErrors(ops, l, w, t, part);
+  const i = errors.findIndex(Boolean);
+  return i < 0 ? "" : opNames[ops[i].kind] + " №" + (i + 1) + ". " + errors[i];
 }

@@ -12,6 +12,7 @@
 // пальцем или мышкой: вдоль края меняется «От угла», поперёк — «От края
 // до центра».
 
+import {toolPath} from "./part-operations";
 import {
   useCallback,
   useEffect,
@@ -35,7 +36,7 @@ import {
 import { PART_ROLE_EDGES, edgeName, type PartRole } from "./drilling-templates";
 import {
   grooveRect,
-  roundedContour,
+  outlinePath,
   slotRect,
   type PartMilling,
 } from "./part-milling";
@@ -99,29 +100,6 @@ function hasIndentField(item: HardwareItem) {
 const fmt = (value: number) =>
   String(Math.round(value * 10) / 10).replace(".", ",");
 
-// Контур детали в координатах SVG (y вниз): тот же контур, что уходит
-// фрезеровкой в GibLab — скругления, срезы и вырезы углов.
-function outlinePath(length: number, width: number, milling?: PartMilling) {
-  const elements = roundedContour(length, width, milling);
-  if (elements.length === 0) return "";
-  const flip = (y: number) => width - y;
-  const first = elements[0];
-  if (first.type === 3) return "";
-  const parts = [`M ${first.x1} ${flip(first.y1)}`];
-  for (const item of elements) {
-    if (item.type === 3) continue;
-    if (item.type === 2) {
-      const r = Math.hypot(item.x1 - item.cx, item.y1 - item.cy);
-      // Обход против часовой в координатах детали — по часовой на экране
-      // с перевёрнутой осью y не совпадает: флаг дуги 0.
-      parts.push(`A ${r} ${r} 0 0 0 ${item.x2} ${flip(item.y2)}`);
-    } else {
-      parts.push(`L ${item.x2} ${flip(item.y2)}`);
-    }
-  }
-  parts.push("Z");
-  return parts.join(" ");
-}
 
 // Размер SVG на экране: сколько мм чертежа в одном пикселе.
 function useUnitsPerPixel(
@@ -935,6 +913,18 @@ export function PartDrawing({
           />
         );
       })}
+      {milling?.routes?.map((o, i) => (
+        <polyline
+          key={"route" + i}
+          points={toolPath(o).map(p => p.x + "," + flip(p.y)).join(" ")}
+          stroke={o.back ? "#126b82" : "#ad471e"}
+          fill="none"
+          strokeWidth={o.d}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          opacity={o.depth ? 0.6 : 1}
+        />
+      ))}
       {(milling?.slots ?? []).map((slot, index) => {
         const rect = slotRect(slot);
         const radius = Math.min(rect.w, rect.h) / 2;

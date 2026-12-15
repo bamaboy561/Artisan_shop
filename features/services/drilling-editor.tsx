@@ -1,4 +1,7 @@
 "use client";
+import {OperationsEditor} from "./operations-editor";
+import {operationsOf,type Operation} from "./part-operations";
+
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -1849,6 +1852,7 @@ export function DrillingEditor({
   onChange,
   milling,
   onMillingChange,
+  onOperations,
   onClose,
   position,
   onPrev,
@@ -1881,6 +1885,7 @@ export function DrillingEditor({
   onChange: (items: HardwareItem[]) => void;
   milling?: PartMilling;
   onMillingChange: (milling: PartMilling | undefined) => void;
+  onOperations?: (ops:Operation[])=>void;
   onClose: () => void;
   /** «3 из 8» — какая это деталь в списке. */
   position?: { index: number; total: number };
@@ -1953,8 +1958,9 @@ export function DrillingEditor({
   }, [materialLabel]);
   // Первый экран «Что это за деталь?» — пока ничего не выбрано и нет
   // отверстий; потом открывается кнопкой «изменить».
+  const [manualOpen,setManualOpen]=useState(false);
   const [roleScreen, setRoleScreen] = useState(
-    () => Boolean(onRoleChange) && !role && value.length === 0,
+    () => Boolean(onRoleChange) && !role && value.length === 0 && !hasMilling(milling),
   );
   const drawingPanel = useRef<HTMLDivElement>(null);
   // Подробная подсказка «Как сделать присадку» — по кнопке «?».
@@ -2029,6 +2035,7 @@ export function DrillingEditor({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.target instanceof Element && event.target.closest("dialog")) return;
       if (
         (event.ctrlKey || event.metaKey) &&
         !event.shiftKey &&
@@ -2441,6 +2448,40 @@ export function DrillingEditor({
           </button>
         </div>
 
+        {onOperations && (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-2">
+            <button
+              type="button"
+              className="rounded-full bg-[var(--accent)] px-4 py-2 text-[13px] font-semibold text-white"
+              onClick={() => setManualOpen(true)}
+            >
+              Обработка
+            </button>
+            <span className="text-right text-xs text-[var(--muted)]">
+              Отверстия, кернение, пазы, овалы и фрезеровка по точкам
+            </span>
+            {manualOpen && (
+              <OperationsEditor
+                title={title || "Деталь"}
+                length={length}
+                width={width}
+                thickness={thickness}
+                quantity={quantity}
+                part={{ hardware: value, milling }}
+                initial={operationsOf({ hardware: value, milling })}
+                onClose={() => setManualOpen(false)}
+                onApply={(ops) => {
+                  onOperations(ops);
+                  setManualOpen(false);
+                  setRoleScreen(false);
+                  setView("drawing");
+                  setHistory([]);
+                  setSelected(null);
+                }}
+              />
+            )}
+          </div>
+        )}
         {roleScreen && onRoleChange ? (
           <DrillingStart
             length={length}
@@ -2844,6 +2885,22 @@ export function DrillingEditor({
                 Добавить фурнитуру
               </button>
               {value.map((item) => {
+                if (item.manual && onOperations)
+                  return (
+                    <button
+                      type="button"
+                      key={item.id}
+                      onClick={() => setManualOpen(true)}
+                      className="rounded-lg border border-[var(--line)] p-2 text-left text-sm"
+                    >
+                      {item.manual === "punch" ? "Кернение" : "Отверстие"} ·{" "}
+                      {item.back ? "B" : "A"} · Ø{item.holes[0].diameter} ·{" "}
+                      {item.holes[0].depth
+                        ? item.holes[0].depth + " мм"
+                        : "насквозь"}{" "}
+                      · изменить
+                    </button>
+                  );
                 const definition = HARDWARE[item.kind];
                 const count = byItem.get(item.id)?.length ?? 0;
                 const open = selected === item.id;

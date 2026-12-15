@@ -26,7 +26,8 @@ const SWAP: Record<PartSide, PartSide> = {
 export function mirrorItem(item: HardwareItem, width: number): HardwareItem {
   return {
     ...item,
-    side: SWAP[item.side],
+    side: item.manual ? "bottom" : SWAP[item.side],
+    ...(item.manual ? { indent: width - item.indent } : {}),
     points: item.points?.map((point): PartHole => {
       if (point.kind === "face") return { ...point, y: width - point.y };
       if (point.side === "left" || point.side === "right") {

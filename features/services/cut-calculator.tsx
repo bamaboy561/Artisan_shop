@@ -54,6 +54,7 @@ import {
 } from "@/features/services/bazis-material-match";
 import { optimizeCutting } from "@/features/services/cut-optimizer";
 import type { DetailGroup } from "@/features/services/cut-list-import";
+import {routeProgram} from "./part-operations";
 import { DrillingEditor } from "@/features/services/drilling-editor";
 import { cloneItems, copyOnto } from "@/features/services/drilling-pro";
 import { OrderReview } from "@/features/services/order-review";
@@ -99,6 +100,7 @@ import {
 } from "@/features/services/cut-material-groups";
 import { fitsSheet } from "@/features/services/sheet-fit";
 import {
+  applyOperations,
   contourMillingProgram,
   grooveMillingProgram,
   describeChamfers,
@@ -108,6 +110,7 @@ import {
   hasMilling,
   mergePrograms,
   millingMeters,
+  workProblem,
   rotateMilling,
   sanitizeMilling,
   type PartMilling,
@@ -191,6 +194,7 @@ type DetailRow = {
   // Отпечаток присадки, поставленной конструктором, и конфликт ручной
   // присадки после пересчёта мебели (drilling-manual.ts).
   drillSource?: string;
+  millSource?:string;
   drillConflict?: string;
   // Свой материал детали (плита из каталога). Нет — основной материал
   // с шага «Материал».
@@ -295,6 +299,16 @@ function drillingStateOf(details: DetailRow[], thicknessById: Map<string, number
     if (notchError) {
       status[row.id] = "error";
       problemsById[row.id] = [`Вырез угла: ${notchError}`];
+    }
+    const issue = workProblem(
+      row,
+      length,
+      width,
+      thicknessById.get(row.id) ?? 16,
+    );
+    if (issue) {
+      status[row.id] = "error";
+      problemsById[row.id] = [...(problemsById[row.id] ?? []), issue];
     }
     if (row.drillConflict) {
       status[row.id] = "error";
@@ -708,11 +722,20 @@ function buildGibLabProjectXml({
           : row.milling;
       const placedHoles = rotated ? rotateHoles(holes, row.width) : holes;
       // Отверстия с обратной стороны (из Базиса) — своя программа side="2".
-      const backProgram = buildBackDrillingProgram(
-        placedHoles,
-        geometry.length,
-        geometry.width,
-        thickness,
+      const backProgram = mergePrograms(
+        routeProgram(
+          milling?.routes,
+          geometry.length,
+          geometry.width,
+          thickness,
+          true,
+        ),
+        buildBackDrillingProgram(
+          placedHoles,
+          geometry.length,
+          geometry.width,
+          thickness,
+        ),
       );
       const hasFrontHoles = placedHoles.some(
         (hole) => hole.kind !== "face" || !hole.back,
@@ -734,16 +757,33 @@ function buildGibLabProjectXml({
             thickness,
             milling,
           ),
-          grooveMillingProgram(
-            geometry.length,
-            geometry.width,
-            thickness,
-            milling,
+          mergePrograms(
+            routeProgram(
+              milling?.routes,
+              geometry.length,
+              geometry.width,
+              thickness,
+            ),
+            grooveMillingProgram(
+              geometry.length,
+              geometry.width,
+              thickness,
+              milling,
+            ),
           ),
         ),
       );
       // Скос торца станок не делает: он виден в названии детали.
-      const millingNote = describeMilling(milling);
+      const millingNote = [
+        describeMilling(
+          milling ? { ...milling, routes: undefined } : milling,
+        ),
+        milling?.routes?.length
+          ? `Фрезеровка XNC · ${milling.routes.length}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(", ");
       if (millingNote) geometry.name = `${geometry.name} (${millingNote})`;
 
       if (program) {
@@ -2727,7 +2767,19 @@ export function CutCalculator({
             ", ",
           )}. Выберите им материал в таблице деталей или напишите менеджеру.`
       : "";
+  const workErrors = cutGroups.flatMap((g) =>
+    g.liveRows.flatMap((row) => {
+      const problem = workProblem(
+        row,
+        row.width,
+        row.height,
+        g.material.thicknessMm ?? 16,
+      );
+      return problem ? [row.title + " · " + problem] : [];
+    }),
+  );
   const sheetBlockerText = [
+    ...workErrors,
     missingMaterialText,
     sheetBlockers.length > 0
       ? `Не помещается в лист: ${sheetBlockers
@@ -3140,6 +3192,10 @@ export function CutCalculator({
   ]);
 
   const exportToGibLab = () => {
+    if (workErrors.length) {
+      setRequestFeedback({ tone: "error", message: workErrors.join(" ") });
+      return;
+    }
     if (exportableRows.length === 0 || drillingErrorCount > 0) {
       return;
     }
@@ -5076,6 +5132,12 @@ export function CutCalculator({
                   );
                 }}
                 materialLabel={drillingMaterial.label}
+                onOperations={(ops) =>
+                  updateRow(drillingRow.id, {
+                    ...applyOperations(drillingRow, ops, crypto.randomUUID()),
+                    drillConflict: undefined,
+                  })
+                }
                 milling={drillingRow.milling}
                 onMillingChange={(milling) =>
                   updateRow(drillingRow.id, { milling })

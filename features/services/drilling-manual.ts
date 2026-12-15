@@ -4,6 +4,7 @@
 // пропасть: деталь не изменилась — правки остаются, изменилась — сайт
 // ставит новые отверстия и показывает конфликт, чтобы их проверили.
 
+import type { PartMilling } from "./part-milling";
 import type { HardwareItem } from "./drilling-hardware";
 
 // JSON с ключами по алфавиту на всех уровнях (вложенные отверстия тоже).
@@ -36,7 +37,12 @@ export function hardwareSignature(items: HardwareItem[] | undefined) {
 }
 
 // Строка калькулятора, достаточная для сравнения.
+export const millingSignature = (m?: PartMilling) => (m ? stableJson(m) : "");
 export type DrillRow = {
+  milling?: PartMilling;
+  millSource?: string;
+  quantity?: string;
+  presetId?: string;
   title: string;
   width: string;
   height: string;
@@ -50,7 +56,9 @@ export type DrillRow = {
 // Присадку меняли вручную после конструктора.
 export const isManualDrilling = (row: DrillRow) =>
   row.drillSource !== undefined &&
-  hardwareSignature(row.hardware) !== row.drillSource;
+  (hardwareSignature(row.hardware) !== row.drillSource ||
+    (row.millSource !== undefined &&
+      millingSignature(row.milling) !== row.millSource));
 
 export const DRILL_CONFLICT_TEXT =
   "Присадку этой детали меняли вручную, а после этого мебель пересчитали и деталь изменилась. Отверстия поставлены заново по конструктору — проверьте их и поправьте, если нужно.";
@@ -83,15 +91,30 @@ export function carryManualDrilling<T extends DrillRow>(
       previous.width === row.width && previous.height === row.height;
     // Деталь та же и конструктор поставил те же отверстия — оставляем
     // ручную присадку мебельщика.
-    if (sameSize && previous.drillSource === row.drillSource) {
+    const changedMilling =
+      previous.millSource !== undefined &&
+      millingSignature(previous.milling) !== previous.millSource;
+    if (
+      sameSize &&
+      previous.drillSource === row.drillSource &&
+      (!changedMilling || previous.millSource === row.millSource) &&
+      previous.quantity === row.quantity &&
+      previous.presetId === row.presetId
+    ) {
       return {
         ...row,
         hardware: previous.hardware,
+        ...(changedMilling ? { milling: previous.milling } : {}),
         ...(previous.drillConflict
           ? { drillConflict: previous.drillConflict }
           : {}),
       };
     }
-    return { ...row, drillConflict: DRILL_CONFLICT_TEXT };
+    return {
+      ...row,
+      drillConflict: changedMilling
+        ? "После пересчёта детали фрезеровку нужно задать заново. Проверьте размеры и обработку."
+        : DRILL_CONFLICT_TEXT,
+    };
   });
 }

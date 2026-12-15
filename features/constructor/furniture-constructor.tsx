@@ -116,6 +116,7 @@ import {
 import { OfferBox } from "./offer-box";
 import {
   carryManualDrilling,
+  millingSignature,
   hardwareSignature,
   type DrillRow,
 } from "@/features/services/drilling-manual";
@@ -221,6 +222,7 @@ function partsToDraftRows(
     ...(part.hardware?.length ? { hardware: part.hardware } : {}),
     // Отпечаток присадки конструктора: по нему видно ручные правки.
     drillSource: hardwareSignature(part.hardware),
+    millSource:millingSignature(part.milling),
     ...(part.milling ? { milling: part.milling } : {}),
     ...(part.group ? { group: part.group } : {}),
     ...(presetId ? { presetId } : {}),
