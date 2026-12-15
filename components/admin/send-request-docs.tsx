@@ -128,8 +128,14 @@ export function SendRequestDocs({
     const list: File[] = [];
 
     if (withRouteSheet) {
-      const path = `${new URL(url).pathname}/marshrutnyj-list`;
-      const response = await fetch(path);
+      // Берём из ссылки только токен и качаем PDF со своего сайта.
+      const token = new URL(url).pathname.match(
+        /^\/dokumenty\/([\w.-]+)$/,
+      )?.[1];
+      if (!token) throw new Error("route-sheet");
+      const response = await fetch(
+        `/dokumenty/${encodeURIComponent(token)}/marshrutnyj-list`,
+      );
       if (!response.ok) throw new Error("route-sheet");
       list.push(
         new File([await response.blob()], `Маршрутный лист ${number}.pdf`, {
