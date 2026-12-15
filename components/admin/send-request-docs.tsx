@@ -14,12 +14,14 @@ import {
   sendRequestDocsTelegramAction,
 } from "@/app/admin/requests/[id]/send-docs-actions";
 import { buildWhatsappHref } from "@/features/admin/whatsapp";
+import { MAX_REQUEST_DOC_FILES } from "@/features/cutting/request-docs";
 import { companyContacts } from "@/lib/site-config";
 
 type DocFile = {
   id: string;
   fileName: string;
   fileUrl: string;
+  isInternal: boolean;
   defaultChecked: boolean;
 };
 
@@ -74,7 +76,10 @@ export function SendRequestDocs({
 }: SendRequestDocsProps) {
   const [withRouteSheet, setWithRouteSheet] = useState(true);
   const [fileIds, setFileIds] = useState(
-    files.filter((file) => file.defaultChecked).map((file) => file.id),
+    files
+      .filter((file) => file.defaultChecked)
+      .map((file) => file.id)
+      .slice(0, MAX_REQUEST_DOC_FILES),
   );
   const [url, setUrl] = useState(initialUrl);
   const [linkPending, startLink] = useTransition();
@@ -89,15 +94,18 @@ export function SendRequestDocs({
   );
   const [sharing, setSharing] = useState(false);
   const prepared = useRef<{ key: string; files: File[] } | null>(null);
+  // Ответ на старый выбор галочек не должен вернуть старую ссылку.
+  const linkRequest = useRef(0);
   const nothingSelected = !withRouteSheet && fileIds.length === 0;
 
   // Новая ссылка под выбранные файлы.
   function select(nextRouteSheet: boolean, nextIds: string[]) {
+    const requestNo = ++linkRequest.current;
     setWithRouteSheet(nextRouteSheet);
     setFileIds(nextIds);
+    setUrl(null);
 
     if (!nextRouteSheet && nextIds.length === 0) {
-      setUrl(null);
       return;
     }
 
@@ -107,7 +115,9 @@ export function SendRequestDocs({
         fileIds: nextIds,
         withRouteSheet: nextRouteSheet,
       });
-      setUrl(result.url);
+      if (requestNo === linkRequest.current) {
+        setUrl(result.url);
+      }
     });
   }
 
@@ -255,6 +265,10 @@ export function SendRequestDocs({
             <input
               type="checkbox"
               checked={fileIds.includes(file.id)}
+              disabled={
+                !fileIds.includes(file.id) &&
+                fileIds.length >= MAX_REQUEST_DOC_FILES
+              }
               onChange={(event) =>
                 select(
                   withRouteSheet,
@@ -265,9 +279,21 @@ export function SendRequestDocs({
               }
               className="size-4 shrink-0 accent-[var(--accent)]"
             />
-            {file.fileName}
+            <span>
+              {file.fileName}
+              {file.isInternal ? (
+                <span className="ml-2 text-xs text-[var(--muted)]">
+                  (внутренний)
+                </span>
+              ) : null}
+            </span>
           </label>
         ))}
+        {fileIds.length >= MAX_REQUEST_DOC_FILES ? (
+          <p className="text-xs text-[var(--muted)]">
+            За раз можно отправить {MAX_REQUEST_DOC_FILES} файлов.
+          </p>
+        ) : null}
         {files.length === 0 ? (
           <p className="text-xs text-[var(--muted)]">
             Отчёт GibLab ещё не прикреплён. Добавьте его выше в «Файлы

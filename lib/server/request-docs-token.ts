@@ -45,7 +45,7 @@ export function createRequestDocsToken(input: {
   const body = Buffer.from(
     JSON.stringify({
       r: input.requestId,
-      f: [...new Set(input.fileIds)].slice(0, 10),
+      f: [...new Set(input.fileIds)],
       s: input.withRouteSheet ? 1 : 0,
       e: expiresDay,
     }),

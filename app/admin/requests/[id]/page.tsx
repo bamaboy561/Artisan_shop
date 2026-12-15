@@ -35,6 +35,7 @@ import { GibLabProjectCode } from "@/components/admin/giblab-project-code";
 import { GibLabProjectPanel } from "@/components/admin/giblab-project-panel";
 import { ClientTelegramConnect } from "@/components/admin/client-telegram-connect";
 import { SendRequestDocs } from "@/components/admin/send-request-docs";
+import { MAX_REQUEST_DOC_FILES } from "@/features/cutting/request-docs";
 import {
   getTelegramChatIdForUser,
   requestDocsPageUrl,
@@ -237,14 +238,18 @@ export default async function AdminRequestDetailPage({
   );
   const managerNotes = request.managerNotes ?? [];
   // «Отправить клиенту»: по умолчанию маршрутный лист и файлы результата,
-  // которые клиент может открыть (рабочие проекты GibLab/Базиса не шлём).
+  // видимые клиенту, которые он может открыть (рабочие проекты GibLab/Базиса
+  // и внутренние файлы менеджер отмечает сам, если нужно).
   const docFiles =
     request.type === RequestType.CUTTING_SERVICE
       ? resultFiles.map((file) => ({
           id: file.id,
           fileName: file.fileName,
           fileUrl: file.fileUrl,
-          defaultChecked: !/\.(project|b3d|bpr|sto|skp)$/i.test(file.fileName),
+          isInternal: !file.isVisibleToClient,
+          defaultChecked:
+            Boolean(file.isVisibleToClient) &&
+            !/\.(project|b3d|bpr|sto|skp)$/i.test(file.fileName),
         }))
       : [];
   let docsUrl: string | null = null;
@@ -256,7 +261,8 @@ export default async function AdminRequestDetailPage({
         requestId: request.id,
         fileIds: docFiles
           .filter((file) => file.defaultChecked)
-          .map((file) => file.id),
+          .map((file) => file.id)
+          .slice(0, MAX_REQUEST_DOC_FILES),
         withRouteSheet: true,
       });
     } catch (error) {

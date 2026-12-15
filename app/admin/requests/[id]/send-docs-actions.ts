@@ -1,5 +1,6 @@
 "use server";
 
+import { MAX_REQUEST_DOC_FILES } from "@/features/cutting/request-docs";
 import { requireAdminSession } from "@/lib/auth/dal";
 import { canAccessRequestType } from "@/lib/auth/roles";
 import { logOperationEvent } from "@/lib/server/operation-events";
@@ -32,14 +33,24 @@ async function checkAccess(requestId: string) {
 function cleanSelection(
   input: DocsSelection,
   files: { id: string }[],
-): DocsSelection {
+): DocsSelection | null {
   const known = new Set(files.map((file) => file.id));
+  const fileIds = [
+    ...new Set(
+      (Array.isArray(input.fileIds) ? input.fileIds : []).filter(
+        (id) => typeof id === "string" && known.has(id),
+      ),
+    ),
+  ];
+
+  // Больше лимита не режем молча: интерфейс не даёт столько отметить.
+  if (fileIds.length > MAX_REQUEST_DOC_FILES) {
+    return null;
+  }
 
   return {
     requestId: input.requestId,
-    fileIds: (Array.isArray(input.fileIds) ? input.fileIds : [])
-      .filter((id) => typeof id === "string" && known.has(id))
-      .slice(0, 10),
+    fileIds,
     withRouteSheet: Boolean(input.withRouteSheet),
   };
 }
@@ -54,7 +65,10 @@ export async function getRequestDocsLinkAction(input: DocsSelection) {
 
   const selection = cleanSelection(input, access.request.files);
 
-  if (!selection.withRouteSheet && selection.fileIds.length === 0) {
+  if (
+    !selection ||
+    (!selection.withRouteSheet && selection.fileIds.length === 0)
+  ) {
     return { url: null };
   }
 
@@ -69,6 +83,13 @@ export async function sendRequestDocsTelegramAction(input: DocsSelection) {
   }
 
   const selection = cleanSelection(input, access.request.files);
+
+  if (!selection) {
+    return {
+      ok: false,
+      message: `Можно отправить не больше ${MAX_REQUEST_DOC_FILES} файлов за раз.`,
+    };
+  }
 
   if (!selection.withRouteSheet && selection.fileIds.length === 0) {
     return { ok: false, message: "Отметьте хотя бы один файл." };
