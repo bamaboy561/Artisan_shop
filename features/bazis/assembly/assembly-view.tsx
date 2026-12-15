@@ -34,6 +34,7 @@ import { PartSheet, PartThumb, edgeShort } from "@/features/bazis/part-sheet";
 import {
   type BazisViewPanel,
   type BazisViewProject,
+  isFrontPanel,
   toBazisPartInfo,
 } from "@/features/bazis/project-view";
 
@@ -61,9 +62,7 @@ const AMBER = [232, 176, 75];
 const TERRACOTTA = [196, 83, 43];
 const NO_BLOCK = "Без блока";
 
-export function isFrontPanel(panel: Pick<BazisViewPanel, "name">) {
-  return /фасад|двер|фронт/i.test(panel.name);
-}
+export { isFrontPanel };
 
 function size(panel: BazisViewPanel) {
   return `${numberFormatter.format(panel.length)} × ${numberFormatter.format(panel.width)}`;

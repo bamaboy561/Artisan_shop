@@ -5,8 +5,9 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 
 import { DownloadCsvButton } from "@/components/admin/download-csv-button";
-import { BazisViewer } from "@/components/bazis/bazis-viewer";
-import { describeEdgedSides } from "@/features/bazis/part-groups";
+import { ArtisanViewer } from "@/components/bazis/artisan-viewer";
+import { toBazisViewProject } from "@/features/bazis/project-view";
+import { withDecorImages } from "@/lib/server/bazis-decor-images";
 import { PrintRouteSheetButton } from "@/components/admin/print-route-sheet-button";
 import {
   drillingDiameter,
@@ -125,9 +126,9 @@ export default async function BazisProjectPage({
   const downloadHref = /^https:\/\//.test(file.fileUrl)
     ? `${file.fileUrl}${file.fileUrl.includes("?") ? "&" : "?"}download=1`
     : file.fileUrl;
-  const viewerMaterials = [
-    ...new Set(project?.panels.map((panel) => panel.material) ?? []),
-  ];
+  const view = project?.panels.length
+    ? await withDecorImages(toBazisViewProject(project))
+    : null;
   const totalParts =
     project?.rows.reduce((sum, row) => sum + row.quantity, 0) ?? 0;
   const areaByMaterial = new Map<string, number>();
@@ -143,7 +144,7 @@ export default async function BazisProjectPage({
   }
 
   return (
-    <div className="mx-auto max-w-[210mm] bg-white text-[var(--foreground)] print:max-w-none">
+    <div className="mx-auto min-w-0 max-w-[1600px] text-[var(--foreground)] print:max-w-none">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
         <Link
           href={`/admin/requests/${request.id}`}
@@ -191,43 +192,16 @@ export default async function BazisProjectPage({
         </div>
       </div>
 
-      {project && project.panels.length > 0 ? (
-        <section className="mb-4 print:hidden">
-          <BazisViewer
-            joints={project.joints}
-            boxes={project.panels.map((panel) => ({
-              ...panel.box,
-              thickness: panel.thickness,
-              tone: viewerMaterials.indexOf(panel.material),
-              info: {
-                name: panel.name,
-                position: panel.position,
-                material: panel.material,
-                length: panel.length,
-                width: panel.width,
-                thickness: panel.thickness,
-                edges: describeEdgedSides(
-                  panel.edges.filter((edge) => edge.side === "length").length,
-                  panel.edges.filter((edge) => edge.side === "width").length,
-                ),
-                edgeMaterial: [
-                  ...new Set(
-                    panel.edges.map((edge) => edge.material).filter(Boolean),
-                  ),
-                ].join(", "),
-                block: panel.block,
-                blockId: panel.blockId,
-                textured: panel.textured,
-                complexContour: panel.complexContour,
-                holes: panel.holes,
-                drillHoles: panel.drillHoles,
-              },
-            }))}
-          />
-        </section>
-      ) : null}
+      {view && (
+        <ArtisanViewer
+          key={file.id}
+          project={view}
+          title={file.fileName}
+          reference={requestNumber}
+        />
+      )}
 
-      <article className="border border-[color:var(--line-strong)] bg-white p-[10mm] shadow-sm print:border-0 print:p-[8mm] print:shadow-none">
+      <article className="mx-auto max-w-[210mm] print:max-w-none border border-[color:var(--line-strong)] bg-white p-[10mm] shadow-sm print:border-0 print:p-[8mm] print:shadow-none">
         <header className="flex items-start justify-between gap-[8mm] border-b-2 border-[color:var(--solid)] pb-[5mm]">
           <div className="min-w-0">
             <p className="text-xs font-bold">Проект Базис-Мебельщик</p>

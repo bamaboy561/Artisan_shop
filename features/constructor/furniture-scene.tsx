@@ -21,6 +21,7 @@ import {
 import { inspectionLayer, type InspectionBox } from "./inspection";
 import { surface, SWATCH_MM } from "./surface";
 import { clone as cloneScene } from "three/examples/jsm/utils/SkeletonUtils.js";
+import { contourGeometry, fitDistance } from "./panel-view";
 import { cn } from "@/lib/utils";
 
 export type SceneTone = {
@@ -454,6 +455,7 @@ type Selected = { index: number; name: string; key?: string } | null;
 export function FurnitureScene({
   original,
   inspection = false,
+  presentation = false,
   framingKey,
   focus,
   onUnavailable,
@@ -475,6 +477,7 @@ export function FurnitureScene({
 }: {
   original?: THREE.Object3D;
   inspection?: boolean;
+  presentation?: boolean;
   framingKey?: string;
   focus?: number | null;
   onUnavailable?: () => void;
@@ -483,6 +486,7 @@ export function FurnitureScene({
   // Габаритные размеры на макете: undefined — у изделия их нет (кухня),
   // null — сейчас не показывать (двери открыты). Числа — размеры, которые
   // ввёл клиент: замер макета в пределах 3 мм подписывается ими.
+  // Пустой массив включает замер без заданных клиентом размеров.
   showDimensions?: number[] | null;
   // Нажатие в макете: деталь и точка (в мм) на детали или на полу.
   onScenePick?: (pick: ScenePick) => void;
@@ -508,6 +512,7 @@ export function FurnitureScene({
   handlePlacement: HandlePlacement | ((box: BazisViewerBox) => HandlePlacement);
   className?: string;
 }) {
+  const [aspect, setAspect] = useState(0);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const onBoxClickRef = useRef(onBoxClick);
   const onScenePickRef = useRef(onScenePick);
@@ -518,13 +523,14 @@ export function FurnitureScene({
   const labelsRef = useRef<HTMLDivElement | null>(null);
   // Габаритные размеры: страница включает их, когда изделие собрано и
   // двери закрыты (открытая дверь «расширила» бы шкаф).
-  const [dimsOn, setDimsOn] = useState(true);
+  const [dimsOn, setDimsOn] = useState(!presentation);
   // Строкой, чтобы макет не пересобирался от нового массива с теми же
   // числами.
-  const dimensionsKey =
-    dimsOn && showDimensions ? showDimensions.join("|") : "";
+  const dimensionsKey = dimsOn && showDimensions
+    ? showDimensions.join("|") || (presentation ? "auto" : "")
+    : "";
   const dimensions = useMemo(
-    () => (dimensionsKey ? dimensionsKey.split("|").map(Number) : null),
+    () => (dimensionsKey === "auto" ? [] : dimensionsKey ? dimensionsKey.split("|").map(Number) : null),
     [dimensionsKey],
   );
   const dimsRef = useRef<HTMLDivElement | null>(null);
@@ -579,7 +585,7 @@ export function FurnitureScene({
   const hasOverlay = Boolean(overlay);
   const [expanded, setExpanded] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [light, setLight] = useState<keyof typeof lighting>("daylight");
+  const [light, setLight] = useState<keyof typeof lighting>(presentation ? "studio" : "daylight");
   useEffect(() => {
     if (failed) onUnavailable?.();
   }, [failed, onUnavailable]);
@@ -606,7 +612,7 @@ export function FurnitureScene({
     // и не греет телефон.
     const small = Math.min(window.innerWidth, window.innerHeight) < 700;
     renderer.setPixelRatio(
-      Math.min(window.devicePixelRatio || 1, small ? 1.5 : 2),
+      Math.min(Math.max(window.devicePixelRatio || 1, presentation && !small ? 1.5 : 0), small ? 1.5 : 2),
     );
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -629,7 +635,7 @@ export function FurnitureScene({
     scene.environmentIntensity = 0.55;
     pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(35, 1, 0.05, 50);
+    const camera = new THREE.PerspectiveCamera(presentation ? 23 : 35, 1, 0.05, 50);
     camera.position.set(1.8, 1.4, 3.2);
 
     const hemi = new THREE.HemisphereLight(0xffffff, 0xd8cfc2, 0.4);
@@ -657,7 +663,7 @@ export function FurnitureScene({
     const floorTexture = parquetTexture();
     floorTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
     const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(24, 24),
+      new THREE.PlaneGeometry(presentation ? 64 : 24, presentation ? 64 : 24),
       new THREE.MeshStandardMaterial({
         map: floorTexture,
         roughness: 0.78,
@@ -801,6 +807,7 @@ export function FurnitureScene({
       if (!width || !height) return;
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
+      if (presentation) setAspect(camera.aspect);
       camera.updateProjectionMatrix();
       render();
     };
@@ -942,7 +949,7 @@ export function FurnitureScene({
       host.removeChild(renderer.domElement);
       stateRef.current = null;
     };
-  }, []);
+  }, [presentation]);
 
   // Исходная модель существует только для показа. Копия не меняет импорт.
   const model = useMemo(() => {
@@ -970,7 +977,10 @@ export function FurnitureScene({
   useEffect(() => {
     const state = stateRef.current;
     if (!state) return;
-    const preset = lighting[light];
+    state.edgeMaterial.opacity = presentation ? 0.13 : 0.32;
+    const preset = presentation && light === "studio"
+      ? { sun: 0xfff9f2, power: 1.85, ambient: 0.44, exposure: 0.8 }
+      : lighting[light];
     state.sun.color.setHex(preset.sun);
     state.sun.intensity = preset.power;
     state.scene.environmentIntensity = preset.ambient;
@@ -978,13 +988,13 @@ export function FurnitureScene({
     const floor = state.floor.material as THREE.MeshStandardMaterial;
     const studio = light === "studio";
     floor.map = studio ? null : state.floor.userData.parquet;
-    floor.color.setHex(studio ? 0xf3f3f3 : 0xffffff);
+    floor.color.setHex(studio ? (presentation ? 0xecebec : 0xf3f3f3) : 0xffffff);
     floor.needsUpdate = true;
-    const background = studio ? 0xf4f4f4 : light === "evening" ? 0x968479 : BACKGROUND;
+    const background = studio ? (presentation ? 0xeceef1 : 0xf4f4f4) : light === "evening" ? 0x968479 : BACKGROUND;
     (state.scene.background as THREE.Color).setHex(background);
     state.scene.fog?.color.setHex(background);
     state.render();
-  }, [light]);
+  }, [light, presentation]);
 
   useEffect(() => {
     const state = stateRef.current;
@@ -1014,7 +1024,7 @@ export function FurnitureScene({
     // только двигает их.
     const signature =
       boxes
-        .map((box) => `${box.sizeX}|${box.sizeY}|${box.thickness}|${box.tone}|${box.lengthAlongX}|${box.info?.position ?? ""}`)
+        .map((box) => `${box.sizeX}|${box.sizeY}|${box.thickness}|${box.tone}|${box.lengthAlongX}|${box.info?.position ?? ""}|${presentation && (box.outline || box.cutouts) ? JSON.stringify([box.x, box.y, box.outline, box.cutouts]) : ""}`)
         .join(";") +
       JSON.stringify(tones) +
       String(handleTone);
@@ -1101,7 +1111,8 @@ export function FurnitureScene({
       for (const box of boxes) {
         const smallest = Math.min(box.sizeX, box.sizeY, box.thickness);
         const radius = Math.min(EDGE_RADIUS, smallest * 0.3);
-        const geometry =
+        const contour = presentation ? contourGeometry(box, MM) : null;
+        const geometry = contour ?? (
           radius >= 0.3
             ? new RoundedBoxGeometry(
                 box.sizeX * MM,
@@ -1114,7 +1125,7 @@ export function FurnitureScene({
                 box.sizeX * MM,
                 box.sizeY * MM,
                 box.thickness * MM,
-              );
+              ));
         sheetUvs(geometry, box.lengthAlongX);
         const material = materialFor(box);
         material.userData.size = [box.sizeX, box.sizeY, box.thickness];
@@ -1132,7 +1143,7 @@ export function FurnitureScene({
         if (!tones[box.tone]?.glow && smallest >= 3) {
           const outline = new THREE.LineSegments(
             new THREE.EdgesGeometry(
-              new THREE.BoxGeometry(
+              contour ?? new THREE.BoxGeometry(
                 box.sizeX * MM,
                 box.sizeY * MM,
                 box.thickness * MM,
@@ -1320,7 +1331,7 @@ export function FurnitureScene({
             text: nominal(size.z),
             // Клиент вводит глубину корпуса, двери добавляют свою толщину:
             // подписываем, чтобы число не расходилось с введённым молча.
-            name: dimensions.some(
+            name: !dimensions.length || dimensions.some(
               (item) => Math.abs(item - Math.round(size.z / MM)) <= 3,
             )
               ? "Глубина"
@@ -1352,8 +1363,9 @@ export function FurnitureScene({
       const view = viewDirection ?? DEFAULT_VIEW;
       const viewKey = view.join(",");
       const fitKey = `${model ? "source" : "parts"}|${framingKey ?? [size.x.toFixed(2), size.y.toFixed(2)].join("|")}|${viewKey}`;
+      const frame = presentation ? `${aspect}|${!!dimensions}|${fitKey}` : fitKey;
       const newView = !state.fitted.endsWith(`|${viewKey}`);
-      if (fitKey !== state.fitted && !signature.includes("NaN")) {
+      if (frame !== state.fitted && !signature.includes("NaN")) {
         const center = bounds.getCenter(new THREE.Vector3());
         // Панель внизу закрывает низ макета: смотрим чуть ниже середины,
         // и изделие поднимается над панелью.
@@ -1363,22 +1375,25 @@ export function FurnitureScene({
         const limit = state.controlled
           ? Math.atan(Math.tan(halfFov) * Math.min(1, state.camera.aspect))
           : halfFov;
-        const distance = radius / Math.sin(limit) + 0.2;
+        const direction = !newView
+          ? state.camera.position.clone().sub(state.controls.target).normalize()
+          : new THREE.Vector3(...view).normalize();
+        const distance = presentation
+          ? fitDistance(size, direction, state.camera, dimensions ? 1.4 : 1.21)
+          : radius / Math.sin(limit) + 0.2;
         state.controls.maxDistance = Math.max(12, distance * 1.5);
         state.camera.far = Math.max(50, distance * 2 + radius);
         state.camera.updateProjectionMatrix();
         if (state.scene.fog instanceof THREE.Fog) {
           state.scene.fog.near = Math.max(7, distance + radius);
-          state.scene.fog.far = state.scene.fog.near + 9;
+          state.scene.fog.far = state.scene.fog.near + (presentation ? 6 : 9);
         }
-        const direction = !newView
-          ? state.camera.position.clone().sub(state.controls.target).normalize()
-          : new THREE.Vector3(...view).normalize();
+
         state.controls.target.copy(center);
         state.camera.position.copy(
           center.clone().add(direction.multiplyScalar(distance)),
         );
-        state.fitted = fitKey;
+        state.fitted = frame;
         state.controls.update();
       }
     }
@@ -1398,6 +1413,8 @@ export function FurnitureScene({
     drilling,
     alpha,
     framingKey,
+    presentation,
+    aspect,
     light,
     model,
   ]);
@@ -1491,6 +1508,10 @@ export function FurnitureScene({
   const view = (direction: "front" | "angle") => {
     const state = stateRef.current;
     if (!state) return;
+    const vector =
+      direction === "front"
+        ? new THREE.Vector3(0, presentation ? 0 : 0.08, 1)
+        : new THREE.Vector3(...(viewDirection ?? DEFAULT_VIEW));
     if (inspection && state.meshes.length) {
       const bounds = new THREE.Box3().setFromObject(state.furniture);
       state.controls.target.copy(bounds.getCenter(new THREE.Vector3()));
@@ -1498,13 +1519,11 @@ export function FurnitureScene({
       const limit = Math.atan(Math.tan(half) * Math.min(1, state.camera.aspect));
       const radius = bounds.getSize(new THREE.Vector3()).length() / 2;
       state.camera.position.copy(state.controls.target);
-      state.camera.position.z += radius / Math.sin(limit) + 0.2;
+      state.camera.position.z += presentation
+        ? fitDistance(bounds.getSize(new THREE.Vector3()), vector, state.camera, dimensions ? 1.4 : 1.21)
+        : radius / Math.sin(limit) + 0.2;
     }
     const distance = state.camera.position.distanceTo(state.controls.target);
-    const vector =
-      direction === "front"
-        ? new THREE.Vector3(0, 0.08, 1)
-        : new THREE.Vector3(...(viewDirection ?? DEFAULT_VIEW));
     state.camera.position.copy(
       state.controls.target
         .clone()
@@ -1556,7 +1575,7 @@ export function FurnitureScene({
           onClick={() => view("angle")}
           className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/90 px-3 text-[13px] font-medium shadow-sm"
         >
-          <Box className="size-4" /> 3D
+          <Box className="size-4" /> {presentation ? "Общий вид" : "3D"}
         </button>
         <button
           type="button"

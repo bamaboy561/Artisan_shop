@@ -131,3 +131,19 @@ export const CALCULATOR_PRESET_HANDOFF_KEY =
 
 // Открытый проект с правками клиента. Хранится только в его браузере.
 export const BAZIS_WORKSPACE_KEY = "artisan:bazis-workspace:v1";
+
+export function isFrontPanel(panel: Pick<BazisViewPanel, "name">) {
+  return /фасад|двер|фронт/i.test(panel.name);
+}
+
+export function toViewerBoxes(project: BazisViewProject) {
+  return project.panels.map((panel, index) => ({
+    ...panel.box,
+    index,
+    thickness: panel.thickness,
+    tone: panel.material,
+    outline: panel.outline,
+    cutouts: panel.cutouts,
+    info: toBazisPartInfo(panel, project.materials),
+  }));
+}
