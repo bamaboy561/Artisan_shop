@@ -10,6 +10,7 @@ import { after } from "next/server";
 
 import { parseCuttingExtras } from "@/features/cutting/quote";
 import { getOptionalSession } from "@/lib/auth/dal";
+import { findClientIdForGuestPhone } from "@/lib/server/guest-client-link";
 import { handleCuttingRequestCreated } from "@/lib/server/commercial-integrations";
 import {
   createCuttingRequest,
@@ -184,6 +185,9 @@ export async function submitCuttingRequestAction(
 
   try {
     const session = await getOptionalSession();
+    // Без входа: заявка попадает в кабинет клиента с этим номером.
+    const ownerId =
+      session?.userId ?? (await findClientIdForGuestPhone(contactPhone));
     const createdRequest = await createCuttingRequest({
       subject,
       message,
@@ -198,7 +202,7 @@ export async function submitCuttingRequestAction(
       edgeOption,
       estimatedBudget: input.estimatedBudget ?? null,
       deliveryNeeded: input.deliveryNeeded ?? false,
-      userId: session?.userId ?? null,
+      userId: ownerId,
       uploadedFiles: files,
       cuttingExtras,
       clientKey,
@@ -223,7 +227,7 @@ export async function submitCuttingRequestAction(
       // Telegram и 1С — после ответа клиенту: кнопка не ждёт их.
       const integration = {
         id: createdRequest.id,
-        userId: session?.userId ?? null,
+        userId: ownerId,
         number: createdRequest.number ?? null,
         requestType: "CUTTING_SERVICE",
         subject,

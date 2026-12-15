@@ -14,6 +14,7 @@ import {
 } from "@/generated/prisma";
 import { getEffectiveProductPrice } from "@/features/catalog/bundle-pricing";
 import { getOptionalSession } from "@/lib/auth/dal";
+import { findClientIdForGuestPhone } from "@/lib/server/guest-client-link";
 import { formatPrice } from "@/lib/commerce";
 import { getDb, hasDatabaseUrl } from "@/lib/db";
 import { handleOrderCreated } from "@/lib/server/commercial-integrations";
@@ -450,6 +451,10 @@ export async function submitCheckoutAction(
     if (!taken) break;
     orderNumber = buildOrderNumber();
   }
+  // Без входа: заказ попадает в кабинет клиента с этим номером (бонусы
+  // при этом не начисляются и не списываются — только для вошедших).
+  const ownerId =
+    user?.id ?? (await findClientIdForGuestPhone(parsed.data.phone));
   let createdOrderForSync: { id: string; number: string | null } | null = null;
 
   try {
@@ -501,7 +506,7 @@ export async function submitCheckoutAction(
         data: {
           number: orderNumber,
           clientKey,
-          userId: user?.id ?? null,
+          userId: ownerId,
           appliedPromotionId: promotion?.id ?? null,
           appliedPromoCode: promotion?.promoCode ?? null,
           status: OrderStatus.NEW,
@@ -618,7 +623,7 @@ export async function submitCheckoutAction(
     // Telegram и 1С — после ответа клиенту: кнопка не ждёт их.
     const integration = {
       id: createdOrderForSync.id,
-      userId: user?.id ?? null,
+      userId: ownerId,
       number: createdOrderForSync.number ?? orderNumber,
       status: OrderStatus.NEW,
       contactName: parsed.data.name,

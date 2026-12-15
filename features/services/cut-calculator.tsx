@@ -2199,7 +2199,10 @@ export function CutCalculator({
   // сервер не превращает во вторую заявку.
   const [isSubmittingRequest, setIsSubmittingRequest] = useState(false);
   const submitLockRef = useRef(false);
-  const submitKeyRef = useRef<string | null>(null);
+  // Ключ живёт, пока отправляется то же самое; другой проект — новый ключ.
+  const submitKeyRef = useRef<{ key: string; signature: string } | null>(
+    null,
+  );
   const [attachments, setAttachments] = useState<File[]>([]);
   const [isPreparingAttachments, setIsPreparingAttachments] = useState(false);
   const [restoredDraftAt, setRestoredDraftAt] = useState<string | null>(null);
@@ -4036,10 +4039,6 @@ export function CutCalculator({
     submitLockRef.current = true;
     setIsSubmittingRequest(true);
     setRequestFeedback(null);
-    if (!submitKeyRef.current) {
-      submitKeyRef.current = createSubmitKey();
-    }
-    const clientKey = submitKeyRef.current;
 
     void (async () => {
       try {
@@ -4091,7 +4090,16 @@ export function CutCalculator({
         if (cuttingSiteIncentive) {
           payload.message = `${payload.message}\n\n${cuttingSiteIncentive.managerNote}`;
         }
-        payload.clientKey = clientKey;
+        // Повтор той же отправки — прежний ключ (сервер не создаст дубль),
+        // изменённый или новый проект — новый ключ.
+        const signature = JSON.stringify([
+          payload,
+          attachments.map((file) => [file.name, file.size, file.lastModified]),
+        ]);
+        if (submitKeyRef.current?.signature !== signature) {
+          submitKeyRef.current = { key: createSubmitKey(), signature };
+        }
+        payload.clientKey = submitKeyRef.current.key;
 
         const result = await submitCuttingRequestAction(payload, formData);
 

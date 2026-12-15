@@ -20,6 +20,7 @@ function checkoutFixture({
   signedIn = false,
   insufficientStock = false,
   promo = false,
+  phoneOwner = null,
 } = {}) {
   const saved = [];
   const notices = [];
@@ -102,6 +103,9 @@ function checkoutFixture({
           signedIn ? { userId: "customer" } : null,
       },
       "@/lib/commerce": { formatPrice: String },
+      "@/lib/server/guest-client-link": {
+        findClientIdForGuestPhone: async () => phoneOwner,
+      },
       "@/lib/db": { getDb: () => db, hasDatabaseUrl: () => true },
       "@/lib/server/commercial-integrations": {
         handleOrderCreated: async (data) => notices.push(data),
@@ -164,6 +168,16 @@ test("guest checkout needs only name/phone and always saves pickup at zero cost"
   assert.equal(f.notices[0].comment, "Keep my comment");
   assert.equal(f.notices[0].deliveryMethod, "Самовывоз");
   assert.equal(f.reservations[0].options.requireOnlineAvailability, true);
+});
+
+test("guest order lands in the account of the client with this phone, without bonuses", async () => {
+  const f = checkoutFixture({ phoneOwner: "client-by-phone" });
+  const result = await f.submitCheckoutAction({}, f.form);
+  assert.equal(result.success, true);
+  assert.equal(f.saved[0].userId, "client-by-phone");
+  assert.equal(f.notices[0].userId, "client-by-phone");
+  assert.equal(f.pending.length, 0);
+  assert.equal(f.ledger.length, 0);
 });
 
 test("same submit key twice makes one order (double click, slow network)", async () => {
