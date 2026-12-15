@@ -5,7 +5,13 @@ import {
   kitchenSiteNotes,
   siteQuestions,
 } from "@/features/services/site-measure";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import {
+  DRAWER_DEPTH_PROBLEM,
+  DRAWER_SYSTEMS,
+  DRAWER_SYSTEM_ORDER,
+  type DrawerSystemId,
+} from "@/features/services/hardware-systems";
 import {
   ArrowDown,
   ArrowRight,
@@ -66,6 +72,7 @@ import { DecorStep } from "./decor-grid";
 import { formatSom } from "./estimate";
 import { HardwarePicker } from "./hardware-picker";
 import { useEstimate } from "./use-estimate";
+import { useFrontMotion } from "./use-front-motion";
 import {
   BlockCatalog,
   BlockIcon,
@@ -136,28 +143,6 @@ const KITCHEN_LABELS: Record<KitchenStep, string> = {
   hardware: "Фурнитура",
   summary: "Итог",
 };
-
-// Плавно открывает и закрывает двери макета.
-function useDoorOpen(open: boolean) {
-  const [value, setValue] = useState(0);
-  const now = useRef(0);
-  const frame = useRef(0);
-  useEffect(() => {
-    const target = open ? 1 : 0;
-    const startedAt = performance.now();
-    const from = now.current;
-    const tick = (time: number) => {
-      const progress = Math.min(1, (time - startedAt) / DOOR_ANIMATION_MS);
-      const eased = 1 - (1 - progress) ** 3;
-      now.current = from + (target - from) * eased;
-      setValue(now.current);
-      if (progress < 1) frame.current = requestAnimationFrame(tick);
-    };
-    frame.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame.current);
-  }, [open]);
-  return value;
-}
 
 // Фасады кухни: двери, фасады ящиков, фасад посудомойки, заглушки углов
 // и цоколь — из декора фасадов.
@@ -344,8 +329,10 @@ export function KitchenConstructor({
   const [facadeId, setFacadeId] = useState(
     knownDecor(initial?.facadeId) ?? defaultDecor?.id ?? "",
   );
-  const [doorsOpen, setDoorsOpen] = useState(false);
-  const doorOpen = useDoorOpen(doorsOpen);
+  // Двери, ящики и фасад посудомойки открываются все сразу кнопкой или
+  // каждый отдельно нажатием в макете — как у шкафа.
+  const { pose, target: frontTarget, setDoorsOpen, toggleFront } =
+    useFrontMotion(DOOR_ANIMATION_MS);
   const [selected, setSelected] = useState<string | null>(null);
   // Ряд, у которого открыт каталог блоков: «0-base».
   const [adding, setAdding] = useState<string | null>(null);
@@ -381,12 +368,18 @@ export function KitchenConstructor({
   const boxes = useMemo(
     () =>
       buildKitchenModel(spec, thickness, result, {
-        doorOpen,
+        doorOpen: pose.all,
+        frontOpen: pose.parts,
         bodyMaterial: bodyDecor?.label ?? `ЛДСП ${thickness} мм`,
         facadeMaterial: facadeDecor?.label ?? `ЛДСП ${thickness} мм`,
         walls: true,
       }),
-    [spec, thickness, result, doorOpen, bodyDecor, facadeDecor],
+    [spec, thickness, result, pose, bodyDecor, facadeDecor],
+  );
+  const doorsOpen = boxes.some(
+    (box) =>
+      box.motionKey &&
+      (frontTarget.parts[box.motionKey] ?? frontTarget.all) > 0,
   );
   const highlight = useMemo(
     () =>
@@ -647,8 +640,15 @@ export function KitchenConstructor({
   const clickBox = (index: number) => {
     // Блок с полки ставится через onScenePick.
     if (armed) return;
-    const code = moduleCode(boxes[index]?.info?.name ?? "");
-    setSelected((current) => (code && current !== code ? code : null));
+    const box = boxes[index];
+    const code = moduleCode(box?.info?.name ?? "");
+    if (box?.motionKey) {
+      // Фасад или ящик: открыть или закрыть его, блок остаётся выбранным.
+      toggleFront(box.motionKey);
+      if (code) setSelected(code);
+    } else {
+      setSelected((current) => (code && current !== code ? code : null));
+    }
     // На широком экране карточка блока может быть выше прокрутки.
     if (code && window.matchMedia("(min-width: 1024px)").matches) {
       setTimeout(
@@ -676,6 +676,46 @@ export function KitchenConstructor({
   );
   const total = estimate ? estimate.total + fittingsCost : null;
   const blocked = result.problems.length > 0;
+  // Ящики не входят по глубине: системы из магазина, которые встанут в
+  // эту глубину, — одной кнопкой (как у шкафа).
+  const depthFixes = useMemo(() => {
+    if (!result.problems.some((p) => p.includes(DRAWER_DEPTH_PROBLEM))) {
+      return [];
+    }
+    return DRAWER_SYSTEM_ORDER.filter(
+      (id) => id !== (spec.hardware?.drawers ?? "ball"),
+    )
+      .filter(
+        (id) =>
+          !buildKitchen(
+            { ...spec, sheets, hardware: { ...spec.hardware, drawers: id } },
+            thickness,
+          ).problems.some(
+            (p) =>
+              p.includes(DRAWER_DEPTH_PROBLEM) ||
+              p.includes(DRAWER_SYSTEMS[id].label),
+          ),
+      )
+      .slice(0, 3);
+  }, [result.problems, spec, sheets, thickness]);
+  const depthButtons = (problems: string[]) =>
+    depthFixes.length &&
+    problems.some((p) => p.includes(DRAWER_DEPTH_PROBLEM)) ? (
+      <li className="mt-1 flex flex-wrap gap-2">
+        {depthFixes.map((id: DrawerSystemId) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() =>
+              set({ hardware: { ...spec.hardware, drawers: id } })
+            }
+            className="rounded-full border border-amber-300 bg-white px-3 py-1 text-[12px] font-semibold text-amber-900 hover:border-amber-700"
+          >
+            Поставить {DRAWER_SYSTEMS[id].label}
+          </button>
+        ))}
+      </li>
+    ) : null;
   // Замер: потолок, вытяжка, техника и то, что есть на стенах.
   const wallLengths = walls.map((wall) => wall.length);
   const siteNotes = [
@@ -1052,7 +1092,8 @@ export function KitchenConstructor({
         <EstimateRows estimate={estimate} fittings={fittingsCost} />
       ) : null}
       <p className="text-[12px] leading-5 text-[var(--muted)]">
-        Точную сумму покажет калькулятор распила: там карта раскроя и заявка.
+        Здесь показана предварительная смета с фурнитурой. Калькулятор
+        распила считает плиты и обработку без стоимости фурнитуры.
         Столешница, ХДФ и техника считаются отдельно.
       </p>
       <SiteNotes notes={siteNotes} />
@@ -1248,6 +1289,7 @@ export function KitchenConstructor({
           {selectedProblems.map((problem) => (
             <li key={problem}>{problem}</li>
           ))}
+          {depthButtons(selectedProblems)}
         </ul>
       ) : null}
       {selectedParts.length > 0 ? (
@@ -1392,6 +1434,9 @@ export function KitchenConstructor({
           boxes={boxes}
           highlight={highlight}
           onBoxClick={clickBox}
+          inspection
+          // Открытые двери не должны отодвигать камеру: кадр по стенам.
+          framingKey={`${spec.layout}/${walls.map((wall) => wall.length).join("x")}/${spec.topBottom + spec.topHeight}`}
           onScenePick={(pick) => {
             if (armed) placeBlock(armed, pick);
           }}
@@ -1450,8 +1495,8 @@ export function KitchenConstructor({
         />
         <button
           type="button"
-          onClick={() => setDoorsOpen((current) => !current)}
-          aria-label={doorsOpen ? "Закрыть двери" : "Открыть двери"}
+          onClick={() => setDoorsOpen(!doorsOpen)}
+          aria-label={doorsOpen ? "Закрыть все двери" : "Открыть все двери"}
           className="absolute top-3 right-14 inline-flex h-9 items-center gap-1.5 rounded-full bg-white/90 px-3 text-[13px] font-medium shadow-sm"
         >
           {doorsOpen ? (
@@ -1460,7 +1505,7 @@ export function KitchenConstructor({
             <DoorOpen className="size-4" />
           )}
           <span className="max-sm:sr-only">
-            {doorsOpen ? "Закрыть" : "Открыть"}
+            {doorsOpen ? "Закрыть всё" : "Открыть всё"}
           </span>
         </button>
       </div>
@@ -1477,6 +1522,7 @@ export function KitchenConstructor({
               {result.problems.map((problem) => (
                 <li key={problem}>{problem}</li>
               ))}
+              {depthButtons(result.problems)}
             </ul>
           ) : null}
           {error ? (
