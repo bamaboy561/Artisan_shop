@@ -21,7 +21,7 @@ import {
   type PartSide,
 } from "./drilling-hardware";
 import { connectorModel } from "./connector-models";
-import { dowelPlaces, minifixPlaces } from "./drilling-templates";
+import { minifixPlaces } from "./drilling-templates";
 import { hingeModel, type HingeMount } from "./hinge-models";
 
 export type CatalogStatus =
@@ -190,11 +190,14 @@ function connectorMake(modelId: string): CatalogMake {
         };
 }
 
-/** Дюбель или шкант в пласть боковины. */
+/**
+ * Дюбель стяжки в пласть боковины: места — как у корпуса стяжки на полке
+ * (minifixPlaces), иначе дюбель не попадёт в корпус.
+ */
 function faceDowelMake(diameter: number, depth: number): CatalogMake {
   return (side, t, _variant, edge) => ({
     ...createHardware("faceRow", side),
-    ...dowelPlaces(edge),
+    ...minifixPlaces(edge),
     indent: round(t / 2),
     mirror: true,
     holes: [{ diameter, depth }],

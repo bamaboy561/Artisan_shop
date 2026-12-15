@@ -184,3 +184,13 @@ test("поиск по словам", () => {
     ["b"],
   );
 });
+
+test("дюбель стяжки стоит напротив корпуса стяжки", () => {
+  const cam = make("Стяжка эксцентриковая Rastex 15, без буртика");
+  const dowel = make(
+    "Дюбель ввинчиваемый Twister DU 232 T, для отверстия ø5х11,5 мм",
+    "side",
+  );
+  assert.equal(dowel.count, cam.count);
+  assert.equal(dowel.offset, cam.offset);
+});
