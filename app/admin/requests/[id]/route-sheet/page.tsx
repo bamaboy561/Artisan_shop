@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 
 import { RequestType } from "@/generated/prisma";
+import { parseRouteMessage } from "@/features/cutting/route-message";
 import { PrintRouteSheetButton } from "@/components/admin/print-route-sheet-button";
 import {
   cuttingStageLabels,
@@ -45,74 +46,6 @@ function formatDueDate(value: string) {
   const [year, month, day] = value.slice(0, 10).split("-");
 
   return year && month && day ? `${day}.${month}.${year}` : value;
-}
-
-type RoutePart = {
-  sequence: string;
-  title: string;
-  size: string;
-  quantity: string;
-  edge: string;
-  orientation: string;
-  sheets: string;
-};
-
-// Заявка из калькулятора хранит детали текстом: «1. Название — размер ·
-// N шт. · кромка · ориентация · листы». Разбираем его в таблицу для цеха.
-function parseRouteMessage(message: string | null | undefined) {
-  const lines = (message ?? "").split(/\r?\n/);
-  const partsStart = lines.findIndex((line) => line.trim() === "Детали:");
-
-  if (partsStart === -1) {
-    return null;
-  }
-
-  const commentStart = lines.findIndex(
-    (line, index) =>
-      index > partsStart && line.trim() === "Комментарий клиента:",
-  );
-  const partLines = lines
-    .slice(partsStart + 1, commentStart === -1 ? undefined : commentStart)
-    .filter((line) => line.trim());
-  const parts: RoutePart[] = [];
-
-  for (const line of partLines) {
-    const match = line.match(/^(\d+)\.\s+(.*?)\s+—\s+(.*)$/);
-    const cells = match?.[3].split(" · ").map((cell) => cell.trim());
-
-    if (!match || !cells || cells.length < 2) {
-      return null;
-    }
-
-    parts.push({
-      sequence: match[1],
-      title: match[2],
-      size: cells[0],
-      quantity: cells[1].replace(/\s*шт\.?$/, ""),
-      edge: cells[2] ?? "",
-      orientation: cells[3] ?? "",
-      sheets: cells.slice(4).join(" · "),
-    });
-  }
-
-  if (parts.length === 0) {
-    return null;
-  }
-
-  return {
-    summary: lines
-      .slice(0, partsStart)
-      .filter((line) => line.trim())
-      .join("\n"),
-    parts,
-    comment:
-      commentStart === -1
-        ? ""
-        : lines
-            .slice(commentStart + 1)
-            .join("\n")
-            .trim(),
-  };
 }
 
 function RouteField({ label, value }: { label: string; value: string }) {
@@ -176,7 +109,10 @@ export default async function RouteSheetPage({ params }: RouteSheetPageProps) {
       <article className="min-h-[297mm] border border-[color:var(--line-strong)] bg-white p-[10mm] shadow-sm print:min-h-0 print:border-0 print:p-[8mm] print:shadow-none">
         <header className="grid grid-cols-[minmax(0,1fr)_34mm] gap-[8mm] border-b-2 border-[color:var(--solid)] pb-[6mm]">
           <div className="min-w-0">
-            <ArtisanLogo variant="horizontal" className="h-[11mm] w-auto text-[#393e46]" />
+            <ArtisanLogo
+              variant="horizontal"
+              className="h-[11mm] w-auto text-[#393e46]"
+            />
             <h1 className="mt-3 text-[24px] leading-none font-bold">
               Маршрутный лист распила
             </h1>
