@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { z } from "zod";
 
 import {
@@ -13,6 +14,7 @@ import {
 } from "@/generated/prisma";
 import { getEffectiveProductPrice } from "@/features/catalog/bundle-pricing";
 import { getOptionalSession } from "@/lib/auth/dal";
+import { findClientIdForGuestPhone } from "@/lib/server/guest-client-link";
 import { formatPrice } from "@/lib/commerce";
 import { getDb, hasDatabaseUrl } from "@/lib/db";
 import { handleOrderCreated } from "@/lib/server/commercial-integrations";
@@ -60,6 +62,14 @@ const checkoutSchema = z.object({
   comment: z.string().trim().optional().default(""),
   pickupPlan: z.string().trim().max(80).optional().default(""),
   cartSnapshot: z.string().trim().min(2, "Корзина пуста."),
+  // Ключ одной отправки формы: повтор не создаёт второй заказ.
+  clientKey: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_-]{8,80}$/)
+    .optional()
+    .or(z.literal(""))
+    .default(""),
 });
 
 const cartItemSchema = z.object({
@@ -89,6 +99,20 @@ function getFormString(formData: FormData, key: string) {
   return typeof value === "string" ? value : "";
 }
 
+async function findOrderByClientKey(
+  clientKey: string,
+): Promise<CheckoutFormState | null> {
+  const order = await getDb().order.findUnique({
+    where: { clientKey },
+    select: { number: true },
+  });
+  if (!order?.number) return null;
+  return {
+    success: true,
+    redirectTo: `/checkout/success?${new URLSearchParams({ order: order.number }).toString()}`,
+  };
+}
+
 export async function submitCheckoutAction(
   _prevState: CheckoutFormState,
   formData: FormData,
@@ -110,6 +134,7 @@ export async function submitCheckoutAction(
     comment: getFormString(formData, "comment"),
     pickupPlan: getFormString(formData, "pickupPlan"),
     cartSnapshot: getFormString(formData, "cartSnapshot"),
+    clientKey: getFormString(formData, "clientKey"),
   });
 
   if (!parsed.success) {
@@ -159,6 +184,14 @@ export async function submitCheckoutAction(
   }
 
   const db = getDb();
+  const clientKey = parsed.data.clientKey || null;
+
+  // Повторное нажатие или повтор после обрыва связи: заказ уже есть.
+  if (clientKey) {
+    const existing = await findOrderByClientKey(clientKey);
+    if (existing) return existing;
+  }
+
   const session = await getOptionalSession();
   const normalizedPromoCode = normalizePromoCode(parsed.data.promoCode);
   const requestedRedeemPoints = Math.max(
@@ -418,6 +451,10 @@ export async function submitCheckoutAction(
     if (!taken) break;
     orderNumber = buildOrderNumber();
   }
+  // Без входа: заказ попадает в кабинет клиента с этим номером (бонусы
+  // при этом не начисляются и не списываются — только для вошедших).
+  const ownerId =
+    user?.id ?? (await findClientIdForGuestPhone(parsed.data.phone));
   let createdOrderForSync: { id: string; number: string | null } | null = null;
 
   try {
@@ -468,7 +505,8 @@ export async function submitCheckoutAction(
       const order = await tx.order.create({
         data: {
           number: orderNumber,
-          userId: user?.id ?? null,
+          clientKey,
+          userId: ownerId,
           appliedPromotionId: promotion?.id ?? null,
           appliedPromoCode: promotion?.promoCode ?? null,
           status: OrderStatus.NEW,
@@ -542,6 +580,12 @@ export async function submitCheckoutAction(
       return order;
     });
   } catch (error) {
+    // Две одинаковые отправки пришли одновременно: вторая видит первую.
+    if (clientKey && (error as { code?: unknown } | null)?.code === "P2002") {
+      const existing = await findOrderByClientKey(clientKey);
+      if (existing) return existing;
+    }
+
     if (error instanceof InventoryAvailabilityError) {
       return {
         message: error.message,
@@ -576,9 +620,10 @@ export async function submitCheckoutAction(
       actorName: parsed.data.name,
     });
 
-    await handleOrderCreated({
+    // Telegram и 1С — после ответа клиенту: кнопка не ждёт их.
+    const integration = {
       id: createdOrderForSync.id,
-      userId: user?.id ?? null,
+      userId: ownerId,
       number: createdOrderForSync.number ?? orderNumber,
       status: OrderStatus.NEW,
       contactName: parsed.data.name,
@@ -602,7 +647,12 @@ export async function submitCheckoutAction(
         unitPrice: item.unitPrice,
         total: item.total,
       })),
-    });
+    };
+    after(() =>
+      handleOrderCreated(integration).catch((error) =>
+        console.error("[checkout:integrations]", error),
+      ),
+    );
   }
 
   revalidatePath("/cart");

@@ -6,9 +6,11 @@ import {
 } from "@/lib/server/request-rate-limit";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { z } from "zod";
 
 import { getOptionalSession } from "@/lib/auth/dal";
+import { findClientIdForGuestPhone } from "@/lib/server/guest-client-link";
 import { handleCuttingRequestCreated } from "@/lib/server/commercial-integrations";
 import { logOperationEvent } from "@/lib/server/operation-events";
 import {
@@ -168,6 +170,10 @@ export async function submitServiceRequestAction(
   }
 
   const session = await getOptionalSession();
+  // Без входа: заявка попадает в кабинет клиента с этим номером.
+  const ownerId =
+    session?.userId ??
+    (await findClientIdForGuestPhone(validated.data.contactPhone));
   const contactEmail = normalizeOptionalText(validated.data.contactEmail);
   const messengerType = normalizeOptionalText(validated.data.messengerType);
   const messengerHandle = normalizeOptionalText(validated.data.messengerHandle);
@@ -209,7 +215,7 @@ export async function submitServiceRequestAction(
       estimatedBudget: null,
       deliveryNeeded: Boolean(addressText),
       addressText,
-      userId: session?.userId ?? null,
+      userId: ownerId,
       uploadedFiles: files,
     });
 
@@ -228,9 +234,10 @@ export async function submitServiceRequestAction(
         actorName: validated.data.contactName,
       });
 
-      await handleCuttingRequestCreated({
+      // Telegram и 1С — после ответа клиенту: кнопка не ждёт их.
+      const integration = {
         id: createdRequest.id,
-        userId: session?.userId ?? null,
+        userId: ownerId,
         number: createdRequest.number ?? null,
         requestType: "CUTTING_SERVICE",
         subject,
@@ -248,7 +255,12 @@ export async function submitServiceRequestAction(
         estimatedBudget: null,
         message: requestMessage,
         createdAt: new Date().toISOString(),
-      });
+      } as const;
+      after(() =>
+        handleCuttingRequestCreated(integration).catch((error) =>
+          console.error("[service-request:integrations]", error),
+        ),
+      );
     }
 
     revalidatePath("/admin");

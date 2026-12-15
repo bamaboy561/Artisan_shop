@@ -6,13 +6,17 @@ import {
 } from "@/lib/server/request-rate-limit";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 
 import { parseCuttingExtras } from "@/features/cutting/quote";
 import { getOptionalSession } from "@/lib/auth/dal";
+import { findClientIdForGuestPhone } from "@/lib/server/guest-client-link";
 import { handleCuttingRequestCreated } from "@/lib/server/commercial-integrations";
 import {
   createCuttingRequest,
   isAllowedRequestFile,
+  findRequestByClientKey,
+  normalizeClientKey,
   type CuttingRequestSubmission,
 } from "@/lib/server/request-inbox";
 import { withBazisExtensions } from "@/lib/bazis-file";
@@ -116,6 +120,16 @@ export async function submitCuttingRequestAction(
     }
   }
 
+  // Повтор той же отправки (двойное нажатие, медленная сеть): отвечаем
+  // номером уже созданной заявки, без второй заявки и без счёта в лимит.
+  const clientKey = normalizeClientKey(input.clientKey);
+  const alreadySent = clientKey
+    ? await findRequestByClientKey(clientKey).catch(() => null)
+    : null;
+  if (alreadySent) {
+    return { ok: true, number: alreadySent.number ?? null };
+  }
+
   if (!(await takeRateLimit("cutting"))) {
     return { ok: false, message: rateLimitMessage };
   }
@@ -171,6 +185,9 @@ export async function submitCuttingRequestAction(
 
   try {
     const session = await getOptionalSession();
+    // Без входа: заявка попадает в кабинет клиента с этим номером.
+    const ownerId =
+      session?.userId ?? (await findClientIdForGuestPhone(contactPhone));
     const createdRequest = await createCuttingRequest({
       subject,
       message,
@@ -185,9 +202,10 @@ export async function submitCuttingRequestAction(
       edgeOption,
       estimatedBudget: input.estimatedBudget ?? null,
       deliveryNeeded: input.deliveryNeeded ?? false,
-      userId: session?.userId ?? null,
+      userId: ownerId,
       uploadedFiles: files,
       cuttingExtras,
+      clientKey,
     });
 
     if (!createdRequest.duplicate) {
@@ -206,9 +224,10 @@ export async function submitCuttingRequestAction(
       if (revision?.previous) {
         message = `⚠ Ревизия ${revision.revision}: проект уже был в заявке ${revision.previous.number ?? "без номера"}.\n${revision.diffLines.slice(0, 30).join("\n")}\n\n${message}`;
       }
-      await handleCuttingRequestCreated({
+      // Telegram и 1С — после ответа клиенту: кнопка не ждёт их.
+      const integration = {
         id: createdRequest.id,
-        userId: session?.userId ?? null,
+        userId: ownerId,
         number: createdRequest.number ?? null,
         requestType: "CUTTING_SERVICE",
         subject,
@@ -226,7 +245,12 @@ export async function submitCuttingRequestAction(
         deliveryNeeded: input.deliveryNeeded ?? false,
         message,
         createdAt: new Date().toISOString(),
-      });
+      } as const;
+      after(() =>
+        handleCuttingRequestCreated(integration).catch((error) =>
+          console.error("[cutting:integrations]", error),
+        ),
+      );
     }
 
     revalidatePath("/admin");
