@@ -105,6 +105,8 @@ export type CuttingRequestSubmission = {
   uploadedFiles?: File[];
   // Присадка и фрезеровка из калькулятора: входят в «Итог» заявки.
   cuttingExtras?: CuttingExtras | null;
+  // Ключ одной отправки из браузера (повтор не создаёт вторую заявку).
+  clientKey?: string | null;
 };
 
 export type CreateCuttingRequestOptions = {
@@ -462,6 +464,40 @@ function isSameContactRequest(
   );
 }
 
+// Ключ отправки приходит из браузера: только короткий набор безопасных знаков.
+export function normalizeClientKey(value: unknown) {
+  if (typeof value !== "string") return null;
+  const key = value.trim();
+  return /^[A-Za-z0-9_-]{8,80}$/.test(key) ? key : null;
+}
+
+export async function findRequestByClientKey(clientKey: string) {
+  if (!hasDatabaseUrl()) return null;
+  return getDb().request.findUnique({
+    where: { clientKey },
+    select: { id: true, number: true },
+  });
+}
+
+// Prisma P2002: нарушение уникальности (номер или ключ отправки).
+export function isUniqueViolation(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === "P2002"
+  );
+}
+
+async function nextRequestNumber() {
+  const existingNumbers = await getDb().request.findMany({
+    select: { number: true },
+    where: { number: { startsWith: "R-" } },
+  });
+  return buildNextRequestNumber(
+    existingNumbers.flatMap((item) => (item.number ? [item.number] : [])),
+  );
+}
+
 function isRecentRequest(value: Date | string, maxAgeMs: number) {
   const createdAt = value instanceof Date ? value : new Date(value);
   return Date.now() - createdAt.getTime() <= maxAgeMs;
@@ -675,6 +711,14 @@ export async function createCuttingRequest(
 
   if (hasDatabaseUrl()) {
     const db = getDb();
+    const clientKey = normalizeClientKey(input.clientKey);
+    const sameSubmission = clientKey
+      ? await findRequestByClientKey(clientKey)
+      : null;
+    if (sameSubmission) {
+      return { ...sameSubmission, duplicate: true };
+    }
+
     const duplicateRequest = options.skipDuplicateCheck
       ? null
       : await db.request.findFirst({
@@ -705,19 +749,6 @@ export async function createCuttingRequest(
       };
     }
 
-    const existingNumbers = await db.request.findMany({
-      select: { number: true },
-      where: {
-        number: {
-          not: null,
-        },
-      },
-    });
-
-    const number = buildNextRequestNumber(
-      existingNumbers.flatMap((item) => (item.number ? [item.number] : [])),
-    );
-
     // Присадка: из калькулятора, иначе из приложенного проекта Базиса.
     const submittedExtras = parseCuttingExtras(input.cuttingExtras);
     // ХДФ, HPL и столешница из формы не отменяют присадку из проекта.
@@ -731,45 +762,65 @@ export async function createCuttingRequest(
           submittedExtras,
         );
 
-    const createdRequest = await db.$transaction(async (tx) => {
-      const price = await readCurrentQuotePriceFor(tx, input);
-      const created = await tx.request.create({
-        data: {
-          number,
-          type: RequestType.CUTTING_SERVICE,
-          status: options.status ?? RequestStatus.NEW,
-          subject: input.subject,
-          message: input.message,
-          userId: input.userId ?? null,
-          managerId: options.managerId ?? null,
-          contactName: input.contactName,
-          contactPhone: input.contactPhone,
-          contactEmail: input.contactEmail ?? null,
-          messengerType: resolveMessengerType(input.messengerType),
-          messengerHandle: input.messengerHandle ?? null,
-          material: input.material,
-          cuttingSheetCount: input.cuttingSheetCount ?? null,
-          cuttingEdgeMeters: input.cuttingEdgeMeters ?? null,
-          edgeOption: input.edgeOption ?? null,
-          deliveryNeeded: input.deliveryNeeded ?? false,
-          addressText: input.addressText ?? null,
-          estimatedBudget: input.estimatedBudget,
-          quotedTotal: price
-            ? (buildCuttingQuote(price, input, extras)?.total ?? null)
-            : null,
-          cuttingStage: options.cuttingStage ?? null,
-          cuttingStageUpdatedAt: options.cuttingStage ? new Date() : null,
-        },
-        select: {
-          id: true,
-          number: true,
-        },
-      });
-      if (price) await saveCuttingPriceSnapshot(tx, created.id, price);
-      if (extras && hasCuttingExtras(extras))
-        await saveCuttingExtras(tx, created.id, extras);
-      return created;
-    });
+    // Две отправки одновременно могли взять один номер: тогда берём
+    // следующий, а тот же ключ отправки возвращает уже созданную заявку.
+    let createdRequest: { id: string; number: string | null } | null = null;
+    for (let attempt = 0; attempt < 4 && !createdRequest; attempt += 1) {
+      const number = await nextRequestNumber();
+      try {
+        createdRequest = await db.$transaction(async (tx) => {
+          const price = await readCurrentQuotePriceFor(tx, input);
+          const created = await tx.request.create({
+            data: {
+              number,
+              clientKey,
+              type: RequestType.CUTTING_SERVICE,
+              status: options.status ?? RequestStatus.NEW,
+              subject: input.subject,
+              message: input.message,
+              userId: input.userId ?? null,
+              managerId: options.managerId ?? null,
+              contactName: input.contactName,
+              contactPhone: input.contactPhone,
+              contactEmail: input.contactEmail ?? null,
+              messengerType: resolveMessengerType(input.messengerType),
+              messengerHandle: input.messengerHandle ?? null,
+              material: input.material,
+              cuttingSheetCount: input.cuttingSheetCount ?? null,
+              cuttingEdgeMeters: input.cuttingEdgeMeters ?? null,
+              edgeOption: input.edgeOption ?? null,
+              deliveryNeeded: input.deliveryNeeded ?? false,
+              addressText: input.addressText ?? null,
+              estimatedBudget: input.estimatedBudget,
+              quotedTotal: price
+                ? (buildCuttingQuote(price, input, extras)?.total ?? null)
+                : null,
+              cuttingStage: options.cuttingStage ?? null,
+              cuttingStageUpdatedAt: options.cuttingStage ? new Date() : null,
+            },
+            select: {
+              id: true,
+              number: true,
+            },
+          });
+          if (price) await saveCuttingPriceSnapshot(tx, created.id, price);
+          if (extras && hasCuttingExtras(extras))
+            await saveCuttingExtras(tx, created.id, extras);
+          return created;
+        });
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+        // Поле в ошибке драйвер называет не всегда: проверяем ключ сами.
+        if (clientKey) {
+          const existing = await findRequestByClientKey(clientKey);
+          if (existing) return { ...existing, duplicate: true };
+        }
+        if (attempt === 3) throw error;
+      }
+    }
+    if (!createdRequest) {
+      throw new Error("Не удалось выдать номер заявки.");
+    }
 
     if (uploadedFiles.length > 0) {
       const storedFiles = await persistRequestFiles(

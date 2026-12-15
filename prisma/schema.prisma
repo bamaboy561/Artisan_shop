@@ -432,6 +432,8 @@ model DeliveryMethod {
 model Order {
   id                     String               @id @default(cuid())
   number                 String?              @unique
+  // Ключ одной отправки из браузера: повторное нажатие не создаёт второй заказ.
+  clientKey              String?              @unique
   sourceRequestId        String?
   sourceRequest          Request?             @relation("RequestLinkedOrders", fields: [sourceRequestId], references: [id], onDelete: SetNull)
   userId                 String?
@@ -499,6 +501,8 @@ model OrderItem {
 model Request {
   id                    String           @id @default(cuid())
   number                String?          @unique
+  // Ключ одной отправки из браузера: повторное нажатие не создаёт вторую заявку.
+  clientKey             String?          @unique
   type                  RequestType
   status                RequestStatus    @default(NEW)
   subject               String

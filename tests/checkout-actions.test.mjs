@@ -78,7 +78,13 @@ function checkoutFixture({
   };
   const db = {
     product: { findMany: async () => [product] },
-    order: { findUnique: async () => null },
+    order: {
+      findUnique: async ({ where }) => {
+        if (!where.clientKey) return null;
+        const order = saved.find((item) => item.clientKey === where.clientKey);
+        return order ? { number: order.number } : null;
+      },
+    },
     user: { findUnique: async () => user },
     promotion: { findUnique: async () => promotion },
     $transaction: async (callback) => callback(tx),
@@ -87,6 +93,7 @@ function checkoutFixture({
     "../app/(public)/checkout/actions.ts",
     {
       "next/cache": { revalidatePath: () => {} },
+      "next/server": { after: (task) => void task() },
       zod: { z },
       "@/generated/prisma": enums,
       "@/features/catalog/bundle-pricing": bundlePricing,
@@ -157,6 +164,18 @@ test("guest checkout needs only name/phone and always saves pickup at zero cost"
   assert.equal(f.notices[0].comment, "Keep my comment");
   assert.equal(f.notices[0].deliveryMethod, "Самовывоз");
   assert.equal(f.reservations[0].options.requireOnlineAvailability, true);
+});
+
+test("same submit key twice makes one order (double click, slow network)", async () => {
+  const f = checkoutFixture();
+  f.form.set("clientKey", "order-0f6c2d1e-aaaa-bbbb");
+  const first = await f.submitCheckoutAction({}, f.form);
+  const second = await f.submitCheckoutAction({}, f.form);
+  assert.equal(first.success, true);
+  assert.equal(second.success, true);
+  assert.equal(f.saved.length, 1);
+  assert.equal(f.notices.length, 1);
+  assert.match(second.redirectTo, new RegExp(f.saved[0].number));
 });
 
 test("insufficient inventory prevents saving and notifications", async () => {

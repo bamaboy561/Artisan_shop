@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useTransition,
 } from "react";
 import Link from "next/link";
 
@@ -139,6 +138,15 @@ type BasisFirstCutDirection = "auto" | "vertical" | "horizontal";
 type CutStageDirection = Exclude<BasisFirstCutDirection, "auto">;
 type OrientationMode = "free" | "fixed" | "rotated";
 type RequestMessengerType = "" | "WHATSAPP" | "TELEGRAM";
+
+// Ключ одной отправки заявки (повтор с ним не создаёт дубль на сервере).
+function createSubmitKey() {
+  const random =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+  return `cut-${random}`;
+}
 
 // Ответные ряды на боковинах встают за крепежом соседних деталей.
 function syncRowLinks<
@@ -2186,7 +2194,12 @@ export function CutCalculator({
     number: string;
     signature: string;
   } | null>(null);
-  const [isSubmittingRequest, startSubmittingRequest] = useTransition();
+  // Отправка заявки: замок от двойного нажатия и ключ этой отправки.
+  // Пока ответ не пришёл, кнопка заблокирована; повтор с тем же ключом
+  // сервер не превращает во вторую заявку.
+  const [isSubmittingRequest, setIsSubmittingRequest] = useState(false);
+  const submitLockRef = useRef(false);
+  const submitKeyRef = useRef<string | null>(null);
   const [attachments, setAttachments] = useState<File[]>([]);
   const [isPreparingAttachments, setIsPreparingAttachments] = useState(false);
   const [restoredDraftAt, setRestoredDraftAt] = useState<string | null>(null);
@@ -4017,10 +4030,19 @@ export function CutCalculator({
       return;
     }
 
+    if (submitLockRef.current) {
+      return;
+    }
+    submitLockRef.current = true;
+    setIsSubmittingRequest(true);
     setRequestFeedback(null);
+    if (!submitKeyRef.current) {
+      submitKeyRef.current = createSubmitKey();
+    }
+    const clientKey = submitKeyRef.current;
 
-    startSubmittingRequest(() => {
-      void (async () => {
+    void (async () => {
+      try {
         const formData = new FormData();
         const attachmentNames = attachments.map((file) => file.name);
 
@@ -4069,6 +4091,7 @@ export function CutCalculator({
         if (cuttingSiteIncentive) {
           payload.message = `${payload.message}\n\n${cuttingSiteIncentive.managerNote}`;
         }
+        payload.clientKey = clientKey;
 
         const result = await submitCuttingRequestAction(payload, formData);
 
@@ -4080,6 +4103,8 @@ export function CutCalculator({
           return;
         }
 
+        // Заявка принята: следующая отправка — уже новая заявка.
+        submitKeyRef.current = null;
         setRequestFeedback({
           tone: "success",
           message: result.number
@@ -4097,8 +4122,18 @@ export function CutCalculator({
           comment: "",
         }));
         setAttachments([]);
-      })();
-    });
+      } catch (error) {
+        console.error("[cutting:submit]", error);
+        setRequestFeedback({
+          tone: "error",
+          message:
+            "Связь прервалась. Нажмите «Отправить заявку» ещё раз — вторая заявка не появится.",
+        });
+      } finally {
+        submitLockRef.current = false;
+        setIsSubmittingRequest(false);
+      }
+    })();
   };
 
   const detailColors = Object.fromEntries(
@@ -5326,9 +5361,28 @@ export function CutCalculator({
                   }
                   className="w-full sm:w-auto"
                 >
-                  {isSubmittingRequest ? "Отправляем..." : "Отправить заявку"}
+                  {isSubmittingRequest ? (
+                    <span className="inline-flex items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent"
+                      />
+                      Отправляем...
+                    </span>
+                  ) : (
+                    "Отправить заявку"
+                  )}
                 </Button>
               </div>
+              {isSubmittingRequest ? (
+                <p
+                  role="status"
+                  className="mt-2 text-xs leading-5 text-[var(--muted)]"
+                >
+                  Заявка отправляется. Не закрывайте страницу и не нажимайте
+                  кнопку ещё раз: с файлами это может занять до минуты.
+                </p>
+              ) : null}
 
               {sheetBlockerText && exportableRows.length > 0 ? (
                 <p

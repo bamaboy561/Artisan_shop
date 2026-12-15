@@ -1034,6 +1034,8 @@ async function pushOneCEvent(event: OneCEventPayload) {
       entityId: event.entityId,
       payload: event.payload,
     }),
+    // Недоступная 1С не должна держать запрос минутами.
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!response.ok) {

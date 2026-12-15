@@ -6,6 +6,7 @@ import {
 } from "@/lib/server/request-rate-limit";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { z } from "zod";
 
 import { getOptionalSession } from "@/lib/auth/dal";
@@ -228,7 +229,8 @@ export async function submitServiceRequestAction(
         actorName: validated.data.contactName,
       });
 
-      await handleCuttingRequestCreated({
+      // Telegram и 1С — после ответа клиенту: кнопка не ждёт их.
+      const integration = {
         id: createdRequest.id,
         userId: session?.userId ?? null,
         number: createdRequest.number ?? null,
@@ -248,7 +250,12 @@ export async function submitServiceRequestAction(
         estimatedBudget: null,
         message: requestMessage,
         createdAt: new Date().toISOString(),
-      });
+      } as const;
+      after(() =>
+        handleCuttingRequestCreated(integration).catch((error) =>
+          console.error("[service-request:integrations]", error),
+        ),
+      );
     }
 
     revalidatePath("/admin");

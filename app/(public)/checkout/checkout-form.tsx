@@ -106,6 +106,19 @@ export function CheckoutForm({
     submitCheckoutAction,
     initialState,
   );
+  // Ключ этой отправки: повторное нажатие или повтор после обрыва связи
+  // не создаст второй заказ. Новый ключ — только после принятого заказа.
+  const clientKeyRef = useRef("");
+  const submitWithKey = (formData: FormData) => {
+    if (!clientKeyRef.current) {
+      clientKeyRef.current =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? `order-${crypto.randomUUID()}`
+          : `order-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    }
+    formData.set("clientKey", clientKeyRef.current);
+    formAction(formData);
+  };
   const [fields, setFields] = useState({
     name: customer?.name ?? "",
     phone: customer?.phone ?? "",
@@ -232,7 +245,7 @@ export function CheckoutForm({
         <div className={s.layout}>
           <form
             id="checkout-form"
-            action={formAction}
+            action={submitWithKey}
             onInvalidCapture={(event) => {
               const details = (event.target as HTMLElement).closest("details");
               if (details) details.open = true;

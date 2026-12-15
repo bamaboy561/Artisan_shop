@@ -6,6 +6,7 @@ import {
 } from "@/lib/server/request-rate-limit";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 
 import { parseCuttingExtras } from "@/features/cutting/quote";
 import { getOptionalSession } from "@/lib/auth/dal";
@@ -13,6 +14,8 @@ import { handleCuttingRequestCreated } from "@/lib/server/commercial-integration
 import {
   createCuttingRequest,
   isAllowedRequestFile,
+  findRequestByClientKey,
+  normalizeClientKey,
   type CuttingRequestSubmission,
 } from "@/lib/server/request-inbox";
 import { withBazisExtensions } from "@/lib/bazis-file";
@@ -116,6 +119,16 @@ export async function submitCuttingRequestAction(
     }
   }
 
+  // Повтор той же отправки (двойное нажатие, медленная сеть): отвечаем
+  // номером уже созданной заявки, без второй заявки и без счёта в лимит.
+  const clientKey = normalizeClientKey(input.clientKey);
+  const alreadySent = clientKey
+    ? await findRequestByClientKey(clientKey).catch(() => null)
+    : null;
+  if (alreadySent) {
+    return { ok: true, number: alreadySent.number ?? null };
+  }
+
   if (!(await takeRateLimit("cutting"))) {
     return { ok: false, message: rateLimitMessage };
   }
@@ -188,6 +201,7 @@ export async function submitCuttingRequestAction(
       userId: session?.userId ?? null,
       uploadedFiles: files,
       cuttingExtras,
+      clientKey,
     });
 
     if (!createdRequest.duplicate) {
@@ -206,7 +220,8 @@ export async function submitCuttingRequestAction(
       if (revision?.previous) {
         message = `⚠ Ревизия ${revision.revision}: проект уже был в заявке ${revision.previous.number ?? "без номера"}.\n${revision.diffLines.slice(0, 30).join("\n")}\n\n${message}`;
       }
-      await handleCuttingRequestCreated({
+      // Telegram и 1С — после ответа клиенту: кнопка не ждёт их.
+      const integration = {
         id: createdRequest.id,
         userId: session?.userId ?? null,
         number: createdRequest.number ?? null,
@@ -226,7 +241,12 @@ export async function submitCuttingRequestAction(
         deliveryNeeded: input.deliveryNeeded ?? false,
         message,
         createdAt: new Date().toISOString(),
-      });
+      } as const;
+      after(() =>
+        handleCuttingRequestCreated(integration).catch((error) =>
+          console.error("[cutting:integrations]", error),
+        ),
+      );
     }
 
     revalidatePath("/admin");
