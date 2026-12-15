@@ -44,6 +44,7 @@ jobs:
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VPS_ENV_EXTRA: ${{ secrets.VPS_ENV_EXTRA }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           PHASE: ${{ inputs.phase }}
           SITE_URL: ${{ inputs.site_url }}
         run: |
@@ -52,6 +53,10 @@ jobs:
           # Скрытые настройки, полученные «скрытые настройки из Vercel», затем VPS_ENV_EXTRA.
           ssh vps 'cat /srv/artisan/shared/vercel-secrets.env 2>/dev/null || true' > extra.env
           printf '%s\n' "$VPS_ENV_EXTRA" >> extra.env
+          # Ключ распознавания речи (диктовка кроя), если он задан.
+          if [ -n "$ELEVENLABS_API_KEY" ]; then
+            printf 'ELEVENLABS_API_KEY=%s\n' "$ELEVENLABS_API_KEY" >> extra.env
+          fi
           python3 deploy/vps/vercel-env.py --db-env db.env --extra extra.env \
             --phase "$PHASE" --site-url "$SITE_URL" > server.env
           rm -f db.env extra.env
