@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Maximize2, Minimize2, Minus, Plus, RotateCcw } from "lucide-react";
 
-import type { BazisHole } from "@/lib/bazis-b3d";
+import type { BazisHole, BazisGroove } from "@/lib/bazis-b3d";
 
 // Что показать о детали, когда на неё нажали на макете.
 export type BazisPartInfo = {
@@ -32,6 +32,7 @@ export type BazisPartInfo = {
 // в плоскости детали, толщина по оси Z, матрица 3×4 в координаты модели и
 // номер материала для цвета. info — подпись детали для карточки по нажатию.
 export type BazisViewerBox = {
+  grooves?: BazisGroove[];
   x: number;
   y: number;
   sizeX: number;

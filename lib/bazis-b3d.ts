@@ -18,10 +18,21 @@ export type BazisEdge = {
   thickness: number | null;
 };
 
+export type BazisGroove = {
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  depth: number;
+  fromTop: boolean;
+};
+
 // Отверстие присадки в координатах детали: точка начала на поверхности
 // (x, y в плоскости контура, z по толщине), направление и глубина.
 // face — сверлят в пласть, edge — в торец.
 export type BazisHole = {
+  fitting?: { id: number; name: string };
   x: number;
   y: number;
   z: number;
@@ -34,6 +45,7 @@ export type BazisHole = {
 };
 
 export type BazisPanel = {
+  grooves?: BazisGroove[];
   id: number | null;
   name: string;
   position: string;
@@ -851,7 +863,7 @@ function partInside(
 // (в пласть) или входит в неё через торец глубже 2 мм (в торец).
 // Сквозное отверстие через две детали считается в каждой.
 // Контур детали берётся габаритом: для вырезов это приближение.
-function collectDrilling(collected: Collected): {
+function collectDrilling(collected: Collected, preview = false): {
   drilling: BazisDrilling;
   joints: number[][];
   fastenings: BazisFastening[];
@@ -941,6 +953,9 @@ function collectDrilling(collected: Collected): {
         );
 
         panel.drillHoles.push({
+          ...(preview && /петл|зав[іи]с|hinge|шарн[іи]р/i.test(fastener.name)
+            ? { fitting: { id: fastenerIndex, name: fastener.name } }
+            : {}),
           x: round(entry[0]),
           y: round(entry[1]),
           z: round(entry[2]),
@@ -1154,11 +1169,116 @@ function readProject(file: Buffer) {
   return { headerNode, article, version, thumbnail, materials, collected };
 }
 
-export function parseBazisProject(file: Buffer): BazisProject {
+// Только замкнутые внутри плиты прямые пазы с прямоугольным профилем.
+// Неизвестная операция не должна прерывать чтение проекта.
+function readPreviewGrooves(panel: BazisPanel, node: Node) {
+  const cuts = child(node, "Cuts")?.children;
+  if (
+    !cuts ||
+    cuts.length > 64 ||
+    panel.complexContour ||
+    panel.cutouts?.length
+  )
+    return;
+  const grooves: BazisGroove[] = [];
+  const b = panel.box;
+  for (const cut of cuts) {
+    const trajectory = child(cut, "Trajectory")?.value;
+    const profile = child(cut, "Contour")?.value;
+    if (
+      !Buffer.isBuffer(trajectory) ||
+      !Buffer.isBuffer(profile) ||
+      trajectory.length > 256 ||
+      profile.length > 512
+    )
+      continue;
+    const path = readContour(trajectory),
+      shape = readContour(profile);
+    const line = path.elements[0]?.line;
+    if (
+      path.total !== 1 ||
+      !line ||
+      shape.total !== 4 ||
+      shape.elements.length !== 4 ||
+      shape.elements.some(
+        (e) => !e.line || (e.line[0] !== e.line[2] && e.line[1] !== e.line[3]),
+      )
+    )
+      continue;
+    const points = shape.elements.flatMap((e) => e.points);
+    const xs = points.map((p) => p[0]),
+      zs = points.map((p) => p[1]);
+    const half = Math.max(...xs),
+      low = Math.min(...zs),
+      high = Math.max(...zs);
+    const [x1, y1, x2, y2] = line;
+    if (
+      ![half, low, high, ...line].every(Number.isFinite) ||
+      half <= 0 ||
+      Math.abs(half + Math.min(...xs)) > 0.01
+    )
+      continue;
+    const vertical = Math.abs(x1 - x2) < 0.01;
+    if (!vertical && Math.abs(y1 - y2) > 0.01) continue;
+    const fromTop = Math.abs(high - panel.thickness) < 0.01;
+    if (!fromTop && Math.abs(low) > 0.01) continue;
+    const depth = high - low;
+    if (depth <= 0 || depth >= panel.thickness) continue;
+    const x = Math.min(x1, x2) - (vertical ? half : 0),
+      y = Math.min(y1, y2) - (vertical ? 0 : half);
+    const width = vertical ? half * 2 : Math.abs(x2 - x1),
+      height = vertical ? Math.abs(y2 - y1) : half * 2;
+    if (
+      width <= 0 ||
+      height <= 0 ||
+      x <= b.x ||
+      y <= b.y ||
+      x + width >= b.x + b.sizeX ||
+      y + height >= b.y + b.sizeY
+    )
+      continue;
+    if (
+      grooves.some(
+        (g) =>
+          x <= g.x + g.width &&
+          x + width >= g.x &&
+          y <= g.y + g.height &&
+          y + height >= g.y,
+      )
+    )
+      continue;
+    grooves.push({
+      name: cleanName(text(cut, "Name")) || "Паз",
+      x,
+      y,
+      width,
+      height,
+      depth,
+      fromTop,
+    });
+  }
+  if (grooves.length) panel.grooves = grooves;
+}
+
+export function parseBazisProject(
+  file: Buffer,
+  options?: { preview?: boolean },
+): BazisProject {
   const { article, version, thumbnail, materials, collected } =
     readProject(file);
   const { panels, hardware } = collected;
-  const { drilling, joints, fastenings } = collectDrilling(collected);
+  const { drilling, joints, fastenings } = collectDrilling(
+    collected,
+    options?.preview,
+  );
+  if (options?.preview)
+    panels.forEach((panel, i) => {
+      try {
+        readPreviewGrooves(panel, collected.panelNodes[i]);
+      } catch {
+        /* Неподдерживаемый профиль — остаётся базовая геометрия. */
+      }
+    });
 
   return {
     orderName: cleanName(text(article, "OrderName")),

@@ -112,7 +112,7 @@ export default async function BazisProjectPage({
     problem = "Не удалось открыть файл из хранилища.";
   } else {
     try {
-      project = parseBazisProject(bytes);
+      project = parseBazisProject(bytes, { preview: true });
     } catch (error) {
       problem =
         error instanceof BazisParseError

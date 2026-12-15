@@ -4,6 +4,7 @@ import type {
   BazisDrilling,
   BazisFastening,
   BazisHole,
+  BazisGroove,
   BazisProject,
 } from "@/lib/bazis-b3d";
 
@@ -11,6 +12,7 @@ import type {
 // Детали идут по одной (для объёмного макета), строки списка собираются
 // уже в браузере, чтобы их можно было править.
 export type BazisViewPanel = {
+  grooves?: BazisGroove[];
   name: string;
   position: string;
   material: number;
@@ -85,6 +87,7 @@ export function toBazisViewProject(project: BazisProject): BazisViewProject {
         ...new Set(panel.edges.map((edge) => edge.material).filter(Boolean)),
       ].join(", "),
       complexContour: panel.complexContour,
+      ...(panel.grooves ? {grooves:panel.grooves} : {}),
       ...(panel.outline ? { outline: panel.outline } : {}),
       ...(panel.cutouts ? { cutouts: panel.cutouts } : {}),
       textured: panel.textured,
@@ -144,6 +147,7 @@ export function toViewerBoxes(project: BazisViewProject) {
     tone: panel.material,
     outline: panel.outline,
     cutouts: panel.cutouts,
+    grooves: panel.grooves,
     info: toBazisPartInfo(panel, project.materials),
   }));
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Object3D } from "three";
 
 import { guessDecorColor } from "../decor-color";
@@ -14,11 +14,49 @@ import {
   type FurnitureSceneApi,
 } from "@/features/constructor/furniture-scene";
 
+import { posedMatrix, type Motion } from "../preview-motion";
+
+function useTravel(opened?: Set<number>) {
+  const [travel, setTravel] = useState(
+    () => new Map([...(opened ?? [])].map((id) => [id, 1])),
+  );
+  const latest = useRef(travel);
+  useEffect(() => {
+    if (!opened) return;
+    const start = latest.current;
+    const ids = new Set([...start.keys(), ...opened]);
+    if (!ids.size) return;
+    const reduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    const begin = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      const t = reduced ? 1 : Math.max(0, Math.min(1, (now - begin) / 650));
+      const eased = t * t * (3 - 2 * t);
+      const next = new Map<number, number>();
+      for (const id of ids) {
+        const initial = start.get(id) ?? 0;
+        const value = initial + ((opened.has(id) ? 1 : 0) - initial) * eased;
+        if (value > 0) next.set(id, value);
+      }
+      latest.current = next;
+      setTravel(next);
+      if (t < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [opened]);
+  return travel;
+}
+
 export default function Studio({
   project,
   original,
   presentation = false,
   colors,
+  motions,
+  opened,
   selected,
   hidden,
   onSelect,
@@ -26,6 +64,8 @@ export default function Studio({
 }: {
   project: BazisViewProject;
   presentation?: boolean;
+  motions?: Map<number, Motion>;
+  opened?: Set<number>;
   colors?: number[][];
   original?: Object3D;
   selected: number | null;
@@ -52,11 +92,35 @@ export default function Studio({
   );
 
   // Номер в отфильтрованной сцене не равен номеру в спецификации.
-  const boxes = useMemo(() => {
+  const travel = useTravel(opened);
+  const baseBoxes = useMemo(() => {
     if (original) return [];
     const removed = new Set(hidden);
     return toViewerBoxes(project).filter((box) => !removed.has(box.index));
   }, [original, project, hidden]);
+  const boxes = useMemo(
+    () =>
+      !motions
+        ? baseBoxes
+        : baseBoxes.map((box) => {
+            const motion = motions.get(box.index);
+            if (!motion) return box;
+            return {
+              ...box,
+              matrix: posedMatrix(
+                box.matrix,
+                motion,
+                travel.get(motion.id) ?? 0,
+              ),
+              importedHinge:
+                motion.kind === "door" &&
+                (selected === null || selected === box.index)
+                  ? motion
+                  : undefined,
+            };
+          }),
+    [baseBoxes, motions, travel, selected],
+  );
   const panel = selected === null ? null : project.panels[selected];
   const focus = boxes.findIndex((box) => box.index === selected);
 
@@ -83,7 +147,10 @@ export default function Studio({
           inspection={!original}
           presentation={presentation}
           viewDirection={presentation ? [0.5, 0.21, 1] : undefined}
-          showDimensions={presentation ? [] : undefined}
+          framingKey={presentation ? "assembly" : undefined}
+          showDimensions={
+            presentation && !travel.size && !opened?.size ? [] : undefined
+          }
           boxes={boxes}
           tones={tones}
           handleTone={null}

@@ -22,15 +22,22 @@ type Props = {
   project: BazisViewProject;
   hidden?: number[];
   title: string;
+  colors?: number[][];
   onClose: () => void;
 };
 
-export function PhotoRender({ project, hidden, title, onClose }: Props) {
+export function PhotoRender({
+  project,
+  hidden,
+  title,
+  onClose,
+  colors,
+}: Props) {
   const holderRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const onCloseRef = useRef(onClose);
   const [samples, setSamples] = useState(0);
-  const [status, setStatus] = useState<"loading" | "live" | "failed">(
+  const [status, setStatus] = useState<"loading" | "live" | "quick" | "failed">(
     "loading",
   );
 
@@ -86,7 +93,9 @@ export function PhotoRender({ project, hidden, title, onClose }: Props) {
       (project.materialImages ?? []).map(async (url, index) => {
         if (!url) return;
         try {
-          photos.set(index, await loadDecorPhoto(url));
+          const texture = await loadDecorPhoto(url);
+          if (stopped) texture.dispose();
+          else photos.set(index, texture);
         } catch {
           // Пропускаем: рисуем без фото.
         }
@@ -100,20 +109,42 @@ export function PhotoRender({ project, hidden, title, onClose }: Props) {
         width / Math.max(height, 1),
         new Set(hidden),
         photos,
+        colors,
       );
       cleanups.push(() => built.dispose());
-      photos.forEach((texture) => cleanups.push(() => texture.dispose()));
+
       const { scene, camera, target } = built;
-      const tracer = new WebGLPathTracer(renderer);
-      cleanups.push(() => tracer.dispose());
-      tracer.bounces = 6;
-      tracer.filterGlossyFactor = 0.5;
-      tracer.minSamples = 2;
-      tracer.renderDelay = 0;
-      tracer.fadeDuration = 400;
-      tracer.dynamicLowRes = true;
-      tracer.lowResScale = 0.4;
-      tracer.tiles.set(phone ? 3 : 2, phone ? 3 : 2);
+      const gl = renderer.getContext();
+      const info = colors && gl.getExtension("WEBGL_debug_renderer_info");
+      const software =
+        info &&
+        /swiftshader|llvmpipe|software|microsoft basic render/i.test(
+          String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)),
+        );
+      const quick =
+        colors && (software || !gl.getExtension("EXT_color_buffer_float"));
+      const tracer = quick ? null : new WebGLPathTracer(renderer);
+      if (tracer) {
+        cleanups.push(() => tracer.dispose());
+        tracer.bounces = 6;
+        tracer.filterGlossyFactor = 0.5;
+        tracer.minSamples = 2;
+        tracer.renderDelay = 0;
+        tracer.fadeDuration = 400;
+        tracer.dynamicLowRes = true;
+        tracer.lowResScale = 0.4;
+        tracer.tiles.set(phone ? 3 : 2, phone ? 3 : 2);
+      } else {
+        renderer.shadowMap.type = THREE.PCFShadowMap;
+        scene.traverse((item) => {
+          if (item instanceof THREE.DirectionalLight) {
+            item.shadow.mapSize.set(2048, 2048);
+            item.shadow.normalBias = 0.004;
+            item.shadow.bias = -0.00012;
+            item.shadow.radius = 2;
+          }
+        });
+      }
 
       const controls = new OrbitControls(camera, canvas);
       cleanups.push(() => controls.dispose());
@@ -123,27 +154,42 @@ export function PhotoRender({ project, hidden, title, onClose }: Props) {
       controls.minDistance = 0.6;
       controls.maxDistance = camera.position.distanceTo(target) * 2.5;
       controls.update();
-      controls.addEventListener("change", () => tracer.updateCamera());
+      let dirty = true;
+      const changed = () => {
+        dirty = true;
+        tracer?.updateCamera();
+      };
+      controls.addEventListener("change", changed);
 
       const observer = new ResizeObserver(() => {
         const box = holder.getBoundingClientRect();
         renderer.setSize(box.width, box.height, false);
         camera.aspect = box.width / Math.max(box.height, 1);
         camera.updateProjectionMatrix();
-        tracer.updateCamera();
+        changed();
       });
       observer.observe(holder);
       cleanups.push(() => observer.disconnect());
 
       // Кухня — это сотня-другая брусков: дерево ускорения строится за доли
       // секунды и без отдельного потока.
-      tracer.setScene(scene, camera);
-      setStatus("live");
+      tracer?.setScene(scene, camera);
+      setStatus(tracer ? "live" : "quick");
       const loop = () => {
         if (stopped) return;
         controls.update();
-        if (tracer.samples < TARGET_SAMPLES) tracer.renderSample();
-        const shown = Math.floor(tracer.samples);
+        try {
+          if (tracer) {
+            if (tracer.samples < TARGET_SAMPLES) tracer.renderSample();
+          } else if (dirty) {
+            renderer.render(scene, camera);
+            dirty = false;
+          }
+        } catch {
+          setStatus("failed");
+          return;
+        }
+        const shown = tracer ? Math.floor(tracer.samples) : TARGET_SAMPLES;
         if (shown !== lastShown) {
           lastShown = shown;
           setSamples(shown);
@@ -168,20 +214,21 @@ export function PhotoRender({ project, hidden, title, onClose }: Props) {
       cancelAnimationFrame(frame);
       window.removeEventListener("keydown", onKey);
       cleanups.reverse().forEach((cleanup) => cleanup());
+      photos.forEach((texture) => texture.dispose());
       renderer.dispose();
     };
-  }, [project, hidden]);
+  }, [project, hidden, colors]);
 
   const save = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const link = document.createElement("a");
-    link.download = `${title || "izdelie"}.png`;
+    link.download = `${(colors ? title.replace(/\.b3d$/i, "") : title) || "izdelie"}.png`;
     link.href = canvas.toDataURL("image/png");
     link.click();
   };
 
-  const quality = Math.min(100, Math.round((samples / TARGET_SAMPLES) * 100));
+  const quality = Math.min(100, Math.floor((samples / TARGET_SAMPLES) * 100));
 
   return (
     <div className="theme-walnut fixed inset-0 z-[100] flex flex-col bg-[#0f0d0b] text-[var(--foreground)]">
@@ -191,17 +238,23 @@ export function PhotoRender({ project, hidden, title, onClose }: Props) {
           <p className="text-[12.5px] text-[var(--muted)] tabular-nums">
             {status === "loading"
               ? "Готовим сцену…"
-              : status === "failed"
-                ? "Этот браузер не умеет считать свет. Откройте на компьютере."
-                : quality < 100
-                  ? `Свет считается: ${quality}% · крутите пальцем, чтобы выбрать вид`
-                  : "Готово. Можно сохранить фото"}
+              : status === "quick"
+                ? "Быстрый рендер без трассировки лучей"
+                : status === "failed"
+                  ? "Этот браузер не умеет считать свет. Откройте на компьютере."
+                  : quality < 100
+                    ? `Свет считается: ${quality}% · крутите пальцем, чтобы выбрать вид`
+                    : "Готово. Можно сохранить фото"}
           </p>
         </div>
         <button
           type="button"
+          aria-label="Сохранить фото"
           onClick={save}
-          disabled={status !== "live"}
+          disabled={
+            status !== "quick" &&
+            (status !== "live" || (!!colors && samples < 1))
+          }
           className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--accent)] px-4 text-[13.5px] font-bold text-[var(--accent-ink)] disabled:opacity-40"
         >
           <Download className="size-4" />

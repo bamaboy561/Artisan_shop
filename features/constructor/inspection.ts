@@ -4,6 +4,7 @@ import type { BazisViewerBox } from "@/components/bazis/bazis-viewer";
 export type InspectionBox = BazisViewerBox & {
   lengthAlongX?: boolean;
   motionKey?: string;
+  importedHinge?: import("@/features/bazis/preview-motion").DoorMotion;
   hinge?: { name: string; right: boolean; angle: number };
   runner?: {
     name: string; right: boolean; out: number; length: number;
@@ -75,7 +76,7 @@ export function inspectionLayer() {
     let mostOpen = -1;
     for (const box of boxes) {
       const { hinge, runner, matrix: m } = box;
-      if (!drilling && !(hardware && (hinge || runner))) continue;
+      if (!drilling && !(hardware && (box.importedHinge || hinge || runner))) continue;
       const base = new THREE.Matrix4().set(
         m[0],m[1],m[2],m[3], m[4],m[5],m[6],m[7], m[8],m[9],m[10],m[11], 0,0,0,1,
       );
@@ -98,6 +99,46 @@ export function inspectionLayer() {
           cylinder([x + dx*d/2, y + dy*d/2, z + dz*d/2], [dx,dy,dz],
             Math.max(7, h.diameter), d, h.diameter >= 30 ? 0xa42eda :
               h.kind === "edge" ? 0xf76a13 : 0x007abf, bores);
+        }
+        if (
+          hardware &&
+          box.importedHinge &&
+          h.fitting &&
+          box.importedHinge.cups.includes(h)
+        ) {
+          const dir = box.importedHinge.direction;
+          const center = at([x, y, z - dir * 6]);
+          if (!targets.has("hinge"))
+            targets.set("hinge", center.clone().multiplyScalar(0.001));
+          cylinder([x, y, z + dir * 4], [0, 0, 1], h.diameter, 12, silver);
+          bar([x, y, z - dir * 1.5], [18, 58, 3], silver);
+          cylinder([x, y, z - dir * 3], [0, 0, 1], h.diameter - 5, 2, graphite);
+          for (const pin of box.info?.drillHoles ?? []) {
+            if (pin.fitting?.id === h.fitting.id && pin.diameter < 10)
+              cylinder([pin.x, pin.y, pin.z - dir * 3], [0, 0, 1], 6, 2, steel);
+          }
+          const mount = box.importedHinge.mounts.get(h.fitting.id);
+          if (mount) {
+            const anchor = new THREE.Vector3(...mount);
+            const fixed = new THREE.Matrix4().makeTranslation(
+              ...(mount as Point),
+            );
+            bar([0, 0, 0], [5, 48, 18], silver, fixed);
+            const delta = anchor.clone().sub(center);
+            const q = new THREE.Quaternion().setFromUnitVectors(
+              unitY,
+              delta.clone().normalize(),
+            );
+            rails.add(
+              new THREE.Matrix4().compose(
+                center.lerp(anchor, 0.5),
+                q,
+                scale([12, delta.length(), 10]),
+              ),
+              silver,
+            );
+          }
+          continue;
         }
         if (!hardware || !hinge || h.kind !== "face" || h.diameter < 30) continue;
         if (!targets.has("hinge")) targets.set("hinge", at([x,y,z]).multiplyScalar(0.001));

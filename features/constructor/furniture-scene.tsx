@@ -243,7 +243,7 @@ function loadSwatch(url: string) {
 }
 
 // Первое фото-образец из списка, по порядку.
-async function findSwatch(urls: string[]) {
+export async function findSwatch(urls: string[]) {
   for (const url of urls) {
     const texture = await loadSwatch(textureUrl(url));
     if (texture) return texture;
@@ -580,7 +580,7 @@ export function FurnitureScene({
   const alpha = inspection && seeThrough ? opacity / 100 : 1;
   const holeCount = boxes.reduce((sum, box) => sum + (box.info?.drillHoles?.length ?? 0), 0);
   const fittings = [...new Set(boxes.flatMap((box) =>
-    box.hinge ? [box.hinge.name] : box.runner ? [box.runner.name] : [],
+    box.importedHinge ? box.importedHinge.names : box.hinge ? [box.hinge.name] : box.runner ? [box.runner.name] : [],
   ))];
   const hasOverlay = Boolean(overlay);
   const [expanded, setExpanded] = useState(false);
@@ -1024,7 +1024,7 @@ export function FurnitureScene({
     // только двигает их.
     const signature =
       boxes
-        .map((box) => `${box.sizeX}|${box.sizeY}|${box.thickness}|${box.tone}|${box.lengthAlongX}|${box.info?.position ?? ""}|${presentation && (box.outline || box.cutouts) ? JSON.stringify([box.x, box.y, box.outline, box.cutouts]) : ""}`)
+        .map((box) => `${box.sizeX}|${box.sizeY}|${box.thickness}|${box.tone}|${box.lengthAlongX}|${box.info?.position ?? ""}|${presentation && (box.outline || box.cutouts || box.grooves) ? JSON.stringify([box.x, box.y, box.outline, box.cutouts,box.grooves]) : ""}`)
         .join(";") +
       JSON.stringify(tones) +
       String(handleTone);
@@ -1654,7 +1654,7 @@ export function FurnitureScene({
                   Фурнитура
                 </label>
                 <p className="leading-4 text-stone-600">{fittings.join(" · ")}. Показана схематично.</p>
-                {hardware && boxes.some((b) => b.hinge && b.info?.drillHoles?.some((h) => h.diameter >= 30)) && (
+                {hardware && boxes.some((b) => b.importedHinge || b.hinge && b.info?.drillHoles?.some((h) => h.diameter >= 30)) && (
                   <button type="button" className="rounded-xl border p-1.5" onClick={() => closeUp("hinge")}>Петля крупно</button>
                 )}
                 {hardware && boxes.some((b) => b.runner) && (

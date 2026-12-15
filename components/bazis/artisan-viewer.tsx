@@ -1,8 +1,10 @@
 "use client";
 
-import { lazy, Suspense, useMemo, useState } from "react";
+import { useEffect, lazy, Suspense, useMemo, useState } from "react";
 import {
   Box,
+  Camera,
+  DoorOpen,
   DraftingCompass,
   Eye,
   EyeOff,
@@ -28,6 +30,14 @@ function previewColor(name: string) {
   return guessDecorColor(name) ?? PATTERN_COLORS[decorPattern(name)];
 }
 
+import { previewMotions, posedProject } from "@/features/bazis/preview-motion";
+import { PreviewDecorPicker, type PreviewDecor } from "./preview-decor";
+const PhotoRender = lazy(() =>
+  import("@/features/bazis/assembly/photo-render").then((module) => ({
+    default: module.PhotoRender,
+  })),
+);
+
 const Studio = lazy(() => import("@/features/bazis/assembly/studio"));
 
 export function ArtisanViewer({
@@ -49,7 +59,58 @@ export function ArtisanViewer({
       project.panels.flatMap((panel, i) => (isFrontPanel(panel) ? [i] : [])),
     [project],
   );
-  const colors = useMemo(() => project.materials.map(previewColor), [project]);
+  const [photo, setPhoto] = useState(false);
+  const [picker, setPicker] = useState<number | null>(null);
+  const [overrides, setOverrides] = useState<Record<number, PreviewDecor>>({});
+  const [verified, setVerified] = useState<(string | null)[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    if (project.materialImages?.some(Boolean)) {
+      void import("@/features/constructor/furniture-scene")
+        .then(async ({ findSwatch }) => {
+          const images = await Promise.all(
+            (project.materialImages ?? []).map(async (url) =>
+              url && (await findSwatch([url])) ? url : null,
+            ),
+          );
+          if (!cancelled) setVerified(images);
+        })
+        .catch(() => {
+          /* Цвет по названию остаётся доступен. */
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [project]);
+  const display = useMemo(
+    () => ({
+      ...project,
+      materials: project.materials.map((name, i) => overrides[i]?.name ?? name),
+      materialImages: project.materials.map(
+        (_, i) => overrides[i]?.image ?? verified[i] ?? null,
+      ),
+    }),
+    [project, overrides, verified],
+  );
+  const colors = useMemo(() => display.materials.map(previewColor), [display]);
+  const motions = useMemo(() => previewMotions(project), [project]);
+  const mechanisms = [...new Set(motions.values())];
+  const doors = mechanisms.filter((m) => m.kind === "door");
+  const drawers = mechanisms.filter((m) => m.kind === "drawer");
+  const current = selected === null ? undefined : motions.get(selected);
+  const [opened, setOpened] = useState<Set<number>>(() => new Set());
+  function toggle(ids: number[]) {
+    const next = new Set(opened);
+    const close = ids.every((id) => next.has(id));
+    ids.forEach((id) => (close ? next.delete(id) : next.add(id)));
+    setOpened(next);
+    select(null);
+  }
+  const shot = useMemo(
+    () => (photo ? posedProject(display, motions, opened) : display),
+    [photo, display, motions, opened],
+  );
   const counts = useMemo(() => {
     const result = project.materials.map(() => 0);
     for (const box of boxes) result[box.tone]++;
@@ -104,6 +165,7 @@ export function ArtisanViewer({
               onClick={() => {
                 if (!open && selected !== null && fronts.includes(selected))
                   select(null);
+                setOpened(new Set());
                 setOpen(!open);
               }}
             >
@@ -113,6 +175,78 @@ export function ArtisanViewer({
           )}
         </div>
       </header>
+      {!technical && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-neutral-100 px-4 py-2 md:px-6">
+          {!open && doors.length > 0 && (
+            <button
+              type="button"
+              className={button + " border border-neutral-200"}
+              aria-pressed={doors.every((m) => opened.has(m.id))}
+              onClick={() => toggle(doors.map((m) => m.id))}
+            >
+              <DoorOpen size={16} />
+              {doors.every((m) => opened.has(m.id))
+                ? "Закрыть двери"
+                : "Открыть двери"}{" "}
+              · {doors.length}
+            </button>
+          )}
+          {!open && drawers.length > 0 && (
+            <button
+              type="button"
+              className={button + " border border-neutral-200"}
+              aria-pressed={drawers.every((m) => opened.has(m.id))}
+              onClick={() => toggle(drawers.map((m) => m.id))}
+            >
+              {drawers.every((m) => opened.has(m.id))
+                ? "Задвинуть ящики"
+                : "Выдвинуть ящики"}{" "}
+              · {drawers.length}
+            </button>
+          )}
+          {!!opened.size && (
+            <button
+              type="button"
+              className={button}
+              onClick={() => {
+                setOpened(new Set());
+                select(null);
+              }}
+            >
+              Вернуть исходный вид
+            </button>
+          )}
+          <button
+            type="button"
+            className={button + " ml-auto bg-amber-300 hover:bg-amber-400"}
+            onClick={() => setPhoto(true)}
+          >
+            <Camera size={16} />
+            Рендер
+          </button>
+        </div>
+      )}
+      {photo && (
+        <Suspense
+          fallback={
+            <button
+              type="button"
+              onClick={() => setPhoto(false)}
+              className={button}
+            >
+              Загружаем рендер… Отменить
+            </button>
+          }
+        >
+          <PhotoRender
+            project={shot}
+            hidden={hidden}
+            title={title}
+            colors={colors}
+            onClose={() => setPhoto(false)}
+          />
+        </Suspense>
+      )}
       {unavailable && (
         <p role="status" className="bg-amber-50 p-3 text-sm">
           3D недоступно в этом браузере. Открыта техническая схема.
@@ -142,7 +276,9 @@ export function ArtisanViewer({
               <Studio
                 presentation
                 colors={colors}
-                project={project}
+                motions={motions}
+                opened={opened}
+                project={display}
                 selected={selected}
                 hidden={hidden}
                 onSelect={select}
@@ -204,6 +340,34 @@ export function ArtisanViewer({
                     Кромка · {info.edges} {info.edgeMaterial}
                   </p>
                 )}
+                {current && !open && (
+                  <>
+                    {current.kind === "door" && (
+                      <p>
+                        {current.names.join(", ")} · {current.cups.length} шт.
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      className={button + " bg-white"}
+                      onClick={() => toggle([current.id])}
+                    >
+                      {current.kind === "door"
+                        ? opened.has(current.id)
+                          ? "Закрыть дверь"
+                          : "Открыть дверь"
+                        : opened.has(current.id)
+                          ? "Задвинуть ящик"
+                          : "Выдвинуть ящик"}
+                    </button>
+                  </>
+                )}
+                {selected !== null &&
+                  project.panels[selected]?.grooves?.map((g, i) => (
+                    <p key={i}>
+                      {g.name} · {Math.round(Math.max(g.width, g.height))} мм
+                    </p>
+                  ))}
                 {!!info.holes && <p>Отверстий · {info.holes}</p>}
                 <button
                   type="button"
@@ -224,24 +388,69 @@ export function ArtisanViewer({
               <h3 className="mb-4 font-semibold">Материалы проекта</h3>
               <ul className="space-y-4">
                 {project.materials.map((name, i) => (
-                  <li key={i} className="flex items-center gap-3">
-                    <span
-                      className="size-9 shrink-0 rounded-lg border border-black/10"
-                      style={{
-                        backgroundColor: "rgb(" + colors[i].join(",") + ")",
-                      }}
-                    />
-                    <span className="min-w-0 grow text-[13px] leading-snug break-words">
-                      {name || "Без названия"}
-                    </span>
-                    <span className="text-xs text-neutral-500 tabular-nums">
-                      {counts[i]}
-                    </span>
+                  <li key={i}>
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-3 text-left hover:underline"
+                      title="Выбрать декор из каталога"
+                      onClick={() => setPicker(picker === i ? null : i)}
+                    >
+                      <span
+                        className="size-9 shrink-0 rounded-lg border border-black/10"
+                        style={{
+                          backgroundSize: "cover",
+                          backgroundImage: display.materialImages[i]
+                            ? "url(" +
+                              JSON.stringify(display.materialImages[i]) +
+                              ")"
+                            : undefined,
+                          backgroundColor: "rgb(" + colors[i].join(",") + ")",
+                        }}
+                      />
+                      <span className="min-w-0 grow text-[13px] leading-snug break-words">
+                        {name || "Без названия"}
+                        <span className="mt-1 block text-xs text-amber-800">
+                          {overrides[i]?.name ??
+                            (display.materialImages[i]
+                              ? "Образец из каталога"
+                              : "Выбрать декор")}
+                        </span>
+                      </span>
+                      <span className="text-xs text-neutral-500 tabular-nums">
+                        {counts[i]}
+                      </span>
+                    </button>
+                    {overrides[i] && (
+                      <button
+                        type="button"
+                        className="mt-1 text-xs underline"
+                        onClick={() =>
+                          setOverrides((prev) => {
+                            const next = { ...prev };
+                            delete next[i];
+                            return next;
+                          })
+                        }
+                      >
+                        Вернуть декор
+                      </button>
+                    )}
+                    {picker === i && (
+                      <PreviewDecorPicker
+                        key={i}
+                        onClose={() => setPicker(null)}
+                        onPick={(item) => {
+                          setOverrides((prev) => ({ ...prev, [i]: item }));
+                          setPicker(null);
+                        }}
+                      />
+                    )}
                   </li>
                 ))}
               </ul>
               <p className="mt-5 text-xs leading-relaxed text-neutral-500">
-                Оттенки ориентировочные. Для проверки присадки откройте схему.
+                Декоры меняются только для просмотра. Цвета, движение и вид
+                фурнитуры приблизительные. На схеме показана исходная сборка.
               </p>
             </div>
             {!!project.hardware.length && (

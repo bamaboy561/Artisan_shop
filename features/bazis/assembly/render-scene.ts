@@ -1,8 +1,18 @@
 import * as THREE from "three";
 
+import {
+  contourGeometry,
+  fitDistance,
+} from "@/features/constructor/panel-view";
 import { surface, SWATCH_MM } from "@/features/constructor/surface";
 import { guessDecorColor } from "@/features/bazis/decor-color";
-import type { BazisViewPanel } from "@/features/bazis/project-view";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { inspectionLayer } from "@/features/constructor/inspection";
+import { previewMotions } from "@/features/bazis/preview-motion";
+import {
+  toViewerBoxes,
+  type BazisViewPanel,
+} from "@/features/bazis/project-view";
 
 // Сцена для фото изделия «как в рендере»: детали из Базиса с материалами
 // по названию декора, комната (пол, стена), свет из окна, солнце и мягкий
@@ -28,9 +38,17 @@ function lookOf(name: string, thickness: number): Look {
   const back = thickness <= 5 || /хдф|двп/.test(text);
   const wood = !back && WOOD.test(text);
   const stone = !back && !wood && STONE.test(text);
-  const fallback = back ? [226, 222, 214] : wood ? [196, 160, 116] : [236, 234, 228];
+  const fallback = back
+    ? [226, 222, 214]
+    : wood
+      ? [196, 160, 116]
+      : [236, 234, 228];
   const color = new THREE.Color().setRGB(
-    ...((rgb ?? fallback).map((value) => value / 255) as [number, number, number]),
+    ...((rgb ?? fallback).map((value) => value / 255) as [
+      number,
+      number,
+      number,
+    ]),
     THREE.SRGBColorSpace,
   );
 
@@ -134,7 +152,13 @@ function stoneTexture(color: THREE.Color, seed: number) {
     const shade = random() > 0.5 ? 255 : 0;
     context.fillStyle = `rgba(${shade}, ${shade}, ${shade}, ${random() * 0.06})`;
     context.beginPath();
-    context.arc(random() * size, random() * size, 2 + random() * 26, 0, Math.PI * 2);
+    context.arc(
+      random() * size,
+      random() * size,
+      2 + random() * 26,
+      0,
+      Math.PI * 2,
+    );
     context.fill();
   }
 
@@ -228,13 +252,21 @@ function studioEnvironment() {
       }
 
       // Софтбоксы: большой сверху-спереди и узкий сбоку.
-      const box = (centerPhi: number, centerTheta: number, w: number, h: number, power: number) => {
+      const box = (
+        centerPhi: number,
+        centerTheta: number,
+        w: number,
+        h: number,
+        power: number,
+      ) => {
         let d = Math.abs(phi - centerPhi);
         d = Math.min(d, Math.PI * 2 - d);
         const inside = d < w && Math.abs(theta - centerTheta) < h;
         return inside ? power : 0;
       };
-      const light = box(Math.PI * 0.5, 0.75, 0.6, 0.28, 5) + box(Math.PI * 1.15, 1.35, 0.18, 0.4, 3.5);
+      const light =
+        box(Math.PI * 0.5, 0.75, 0.6, 0.28, 5) +
+        box(Math.PI * 1.15, 1.35, 0.18, 0.4, 3.5);
 
       const index = (row * width + column) * 4;
       data[index] = r + light;
@@ -244,7 +276,13 @@ function studioEnvironment() {
     }
   }
 
-  const texture = new THREE.DataTexture(data, width, height, THREE.RGBAFormat, THREE.FloatType);
+  const texture = new THREE.DataTexture(
+    data,
+    width,
+    height,
+    THREE.RGBAFormat,
+    THREE.FloatType,
+  );
   texture.mapping = THREE.EquirectangularReflectionMapping;
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearFilter;
@@ -271,12 +309,42 @@ function panelGeometry(panel: BazisViewPanel, uvScale = 1) {
   const z1 = thickness;
   // Грань: 4 угла в локальных координатах детали (против часовой снаружи).
   const faces: Array<[number, number, number][]> = [
-    [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
-    [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]],
-    [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]],
-    [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]],
-    [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]],
-    [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+    [
+      [x0, y0, z1],
+      [x1, y0, z1],
+      [x1, y1, z1],
+      [x0, y1, z1],
+    ],
+    [
+      [x1, y0, z0],
+      [x0, y0, z0],
+      [x0, y1, z0],
+      [x1, y1, z0],
+    ],
+    [
+      [x1, y0, z1],
+      [x1, y0, z0],
+      [x1, y1, z0],
+      [x1, y1, z1],
+    ],
+    [
+      [x0, y0, z0],
+      [x0, y0, z1],
+      [x0, y1, z1],
+      [x0, y1, z0],
+    ],
+    [
+      [x0, y1, z1],
+      [x1, y1, z1],
+      [x1, y1, z0],
+      [x0, y1, z0],
+    ],
+    [
+      [x0, y0, z0],
+      [x1, y0, z0],
+      [x1, y0, z1],
+      [x0, y0, z1],
+    ],
   ];
   const along = box.lengthAlongX ? 0 : 1;
   const positions: number[] = [];
@@ -302,7 +370,10 @@ function panelGeometry(panel: BazisViewPanel, uvScale = 1) {
   }
 
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(positions, 3),
+  );
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indexes);
 
@@ -339,6 +410,7 @@ export function buildRenderScene(
   // Фото декоров из каталога по номеру материала (уже повёрнутые волокнами
   // вдоль U, см. decorPhotoTexture).
   photos: Map<number, THREE.Texture> = new Map(),
+  previewColors?: number[][],
 ): RenderScene {
   const scene = new THREE.Scene();
   const disposables: Array<{ dispose: () => void }> = [];
@@ -352,6 +424,14 @@ export function buildRenderScene(
     if (known) return known;
 
     const look = lookOf(name, panel.thickness);
+    const rgb = previewColors?.[panel.material];
+    if (rgb)
+      look.color.setRGB(
+        rgb[0] / 255,
+        rgb[1] / 255,
+        rgb[2] / 255,
+        THREE.SRGBColorSpace,
+      );
     const material = new THREE.MeshPhysicalMaterial({
       color: look.wood || look.stone ? 0xffffff : look.color,
       ...surface(name),
@@ -378,21 +458,131 @@ export function buildRenderScene(
 
   panels.forEach((panel, index) => {
     if (hidden.has(index)) return;
-    const geometry = panelGeometry(
-      panel,
-      photos.has(panel.material) ? 1000 / SWATCH_MM : 1,
-    );
+    const b = panel.box;
+    const shape =
+      previewColors &&
+      contourGeometry(
+        {
+          ...b,
+          thickness: panel.thickness,
+          tone: panel.material,
+          grooves: panel.grooves,
+          outline: panel.outline,
+          cutouts: panel.cutouts,
+        },
+        MM,
+      );
+    const geometry =
+      shape ||
+      panelGeometry(panel, photos.has(panel.material) ? 1000 / SWATCH_MM : 1);
     disposables.push(geometry);
     const mesh = new THREE.Mesh(geometry, materialFor(panel));
+    if (shape) {
+      const pos = shape.getAttribute("position");
+      const uv = new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2);
+      const scale = photos.has(panel.material) ? 1000 / SWATCH_MM : 1;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i),
+          y = pos.getY(i);
+        uv.setXY(
+          i,
+          (b.lengthAlongX ? x : y) * scale,
+          (b.lengthAlongX ? y : x) * scale,
+        );
+      }
+      shape.setAttribute("uv", uv);
+      const m = b.matrix;
+      mesh.matrixAutoUpdate = false;
+      mesh.matrixWorldNeedsUpdate = true;
+      mesh.matrix
+        .set(
+          m[0],
+          m[1],
+          m[2],
+          m[3] * MM,
+          m[4],
+          m[5],
+          m[6],
+          m[7] * MM,
+          m[8],
+          m[9],
+          m[10],
+          m[11] * MM,
+          0,
+          0,
+          0,
+          1,
+        )
+        .multiply(
+          new THREE.Matrix4().makeTranslation(
+            (b.x + b.sizeX / 2) * MM,
+            (b.y + b.sizeY / 2) * MM,
+            (panel.thickness / 2) * MM,
+          ),
+        );
+    }
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     furniture.add(mesh);
   });
 
+  if (previewColors) {
+    // Трассировщику нужны обычные треугольники вместо InstancedMesh.
+    const project = {
+      panels,
+      materials: materialNames,
+      hardware: [],
+      orderName: "",
+    };
+    const motions = previewMotions(project);
+    const layer = inspectionLayer();
+    layer.update(
+      toViewerBoxes(project).flatMap((box) => {
+        const door = motions.get(box.index);
+        return door?.kind === "door" && !hidden.has(box.index)
+          ? [{ ...box, importedHinge: door }]
+          : [];
+      }),
+      true,
+      false,
+    );
+    const groups = new Map<number, THREE.BufferGeometry[]>();
+    const transform = new THREE.Matrix4(),
+      color = new THREE.Color();
+    layer.root.traverse((item) => {
+      if (!(item instanceof THREE.InstancedMesh)) return;
+      for (let i = 0; i < item.count; i++) {
+        item.getMatrixAt(i, transform);
+        item.getColorAt(i, color);
+        const key = color.getHex();
+        const pieces = groups.get(key) ?? [];
+        pieces.push(
+          item.geometry.clone().applyMatrix4(transform).scale(MM, MM, MM),
+        );
+        groups.set(key, pieces);
+      }
+    });
+    layer.dispose();
+    groups.forEach((pieces, color) => {
+      const geometry = mergeGeometries(pieces);
+      pieces.forEach((g) => g.dispose());
+      if (!geometry) return;
+      const metal = new THREE.MeshStandardMaterial({
+        color,
+        metalness: 0.68,
+        roughness: 0.32,
+      });
+      const mesh = new THREE.Mesh(geometry, metal);
+      mesh.castShadow = true;
+      furniture.add(mesh);
+      disposables.push(geometry, metal);
+    });
+  }
   scene.add(furniture);
 
   const bounds = new THREE.Box3().setFromObject(furniture);
-  if (bounds.isEmpty()) bounds.set(new THREE.Vector3(), new THREE.Vector3(1, 1, 1));
+  if (bounds.isEmpty())
+    bounds.set(new THREE.Vector3(), new THREE.Vector3(1, 1, 1));
   const size = bounds.getSize(new THREE.Vector3());
   const center = bounds.getCenter(new THREE.Vector3());
 
@@ -401,7 +591,7 @@ export function buildRenderScene(
   const frontZ = panels
     .filter((panel) => FRONT.test(panel.name))
     .map((panel) => panel.box.matrix[11] * MM);
-  if (frontZ.length > 0) {
+  if (frontZ.length > 0 && !previewColors) {
     const average = frontZ.reduce((sum, z) => sum + z, 0) / frontZ.length;
     if (average < center.z) {
       furniture.rotation.y = Math.PI;
@@ -423,7 +613,7 @@ export function buildRenderScene(
     clearcoat: 0.3,
     clearcoatRoughness: 0.35,
   });
-  const floorSize = Math.max(size.x, size.z) + 8;
+  const floorSize = Math.max(size.x, size.z) + (previewColors ? 16 : 8);
   const floorGeometry = new THREE.PlaneGeometry(floorSize, floorSize);
   const uv = floorGeometry.getAttribute("uv");
   for (let i = 0; i < uv.count; i += 1) {
@@ -431,7 +621,11 @@ export function buildRenderScene(
   }
   const floor = new THREE.Mesh(floorGeometry, floorMaterial);
   floor.rotation.x = -Math.PI / 2;
-  floor.position.set(center.x, floorY - 0.0005, center.z + floorSize / 2 - size.z / 2 - 0.05);
+  floor.position.set(
+    center.x,
+    floorY - 0.0005,
+    center.z + floorSize / 2 - size.z / 2 - 0.05,
+  );
   floor.receiveShadow = true;
   scene.add(floor);
 
@@ -439,7 +633,7 @@ export function buildRenderScene(
     color: new THREE.Color().setRGB(0.9, 0.87, 0.83, THREE.SRGBColorSpace),
     roughness: 0.92,
   });
-  const wallHeight = Math.max(2.7, size.y + 0.4);
+  const wallHeight = previewColors ? size.y + 6 : Math.max(2.7, size.y + 0.4);
   const wallGeometry = new THREE.PlaneGeometry(floorSize, wallHeight);
   const wall = new THREE.Mesh(wallGeometry, wallMaterial);
   wall.position.set(center.x, floorY + wallHeight / 2, backZ - 0.002);
@@ -451,11 +645,20 @@ export function buildRenderScene(
   const environment = studioEnvironment();
   scene.environment = environment;
   scene.environmentIntensity = 0.45;
-  scene.background = new THREE.Color().setRGB(0.95, 0.94, 0.92, THREE.SRGBColorSpace);
+  scene.background = new THREE.Color().setRGB(
+    0.95,
+    0.94,
+    0.92,
+    THREE.SRGBColorSpace,
+  );
   disposables.push(environment);
 
   const windowLight = new THREE.RectAreaLight(0xeef3ff, 6, 1.6, 1.4);
-  windowLight.position.set(bounds.min.x - 1.2, floorY + 1.7, center.z + size.z + 1.4);
+  windowLight.position.set(
+    bounds.min.x - 1.2,
+    floorY + 1.7,
+    center.z + size.z + 1.4,
+  );
   windowLight.lookAt(center.x, floorY + 0.8, center.z);
   scene.add(windowLight);
 
@@ -482,7 +685,14 @@ export function buildRenderScene(
   const direction = new THREE.Vector3(-0.38, 0.16, 1).normalize();
   const radius = Math.max(size.x / Math.min(aspect, 1.6), size.y) / 2;
   const distance = (radius / Math.tan(THREE.MathUtils.degToRad(36) / 2)) * 1.12;
-  camera.position.copy(target).addScaledVector(direction, distance + size.z / 2);
+  camera.position
+    .copy(target)
+    .addScaledVector(
+      direction,
+      previewColors
+        ? fitDistance(size, direction, camera, 1.16)
+        : distance + size.z / 2,
+    );
   camera.lookAt(target);
 
   return {
