@@ -54,14 +54,110 @@ export function fittingBrands(products: ConstructorFittingProduct[]) {
     .map((entry) => entry.name);
 }
 
+// Категория не гарантирует назначение конкретного товара. Для размерных
+// позиций отсутствие подтверждённого размера оставляем без автоподбора.
+function matches(line: FittingLine, product: ConstructorFittingProduct) {
+  const name = product.name;
+  if (!line.search.test(name)) return false;
+  if (
+    line.requiredBrand &&
+    product.brand &&
+    line.requiredBrand.toLowerCase() !== product.brand.trim().toLowerCase()
+  )
+    return false;
+  const normalized = name
+    .toLowerCase()
+    .replaceAll(",", ".")
+    .replace(/[xх*×]/g, "×")
+    .replace(/\s+/g, "");
+  const size = line.note.split(" ")[0].toLowerCase().replace(",", ".");
+  const exactSize = () =>
+    normalized
+      .match(/\d+(?:\.\d+)?×\d+(?:\.\d+)?/g)
+      ?.includes(size.replace(/^[мm]/, "")) ?? false;
+  switch (line.key) {
+    case "shelfPin":
+      return (
+        !/дюбел|винт|шток|стяжк|шаблон/i.test(name) &&
+        (!line.note.includes("Ø5") || /(?:^|\D)5\s*(?:мм|mm)/i.test(name))
+      );
+    case "hinge":
+      return (
+        !/адаптер|монтажн.*планк|заглуш|ограничител|шаблон|для петель|вкладн|полунакладн|углов/i.test(
+          name,
+        ) &&
+        (!line.label.includes("накладная") || /накладн/i.test(name))
+      );
+    case "kitchenLeg":
+      return (
+        /кухонн|цокол|регулир/i.test(name) &&
+        name.match(/\d+/g)?.includes(line.note.split(" ")[0])
+      );
+    case "plinthClip":
+      return /цокол/i.test(name) && /клипс|креплен|защ[её]лк/i.test(name);
+    case "hanger":
+      return (
+        !/профил|навеска|петл|планк|двер|левый|правый|левая|правая/i.test(
+          name,
+        ) && /навес|подвес/i.test(name)
+      );
+    case "lift":
+      return !/посуд|кроват|для шкафа-кровати/i.test(name);
+    case "confirmat":
+      return (
+        !/планк|петл|заглуш|сверл|шаблон|бит[аы]|ключ|монтажн/i.test(name) &&
+        exactSize()
+      );
+    case "frontScrew":
+    case "rodScrew":
+    case "slideScrew":
+    case "hingeScrew":
+    case "backNail":
+    case "handleScrew":
+      return !/планк|петл|заглуш|сверл|шаблон/i.test(name) && exactSize();
+    case "handle":
+      return (
+        !/профил|винт|шаблон/i.test(name) && /(?:^|\D)128(?!\d)/.test(name)
+      );
+    case "slide":
+    case "slideRight": {
+      if (/неполн|частичн/i.test(name) && /smart|шариковые/i.test(line.label))
+        return false;
+      if (
+        /wing\s*-?\s*line|top\s*line|slide\s*line|складн|раздвиж|двер|купе|петл|фиксатор|креплен|шаблон|синхрониз|профил|ролик|адаптер/i.test(
+          name,
+        )
+      )
+        return false;
+      if (
+        /шариковые/i.test(line.label) &&
+        /скрыт|подмонтаж|quadro|actro/i.test(name)
+      )
+        return false;
+      const left = /(?:^|[^а-яёa-z])лев|\bL\s*$/i.test(name);
+      const right = /(?:^|[^а-яёa-z])прав|\bR\s*$/i.test(name);
+      if (
+        line.key === "slideRight"
+          ? left
+          : /, левая$/.test(line.label)
+            ? right
+            : left !== right
+      )
+        return false;
+      const lengths = [
+        ...name.matchAll(/(?:^|\D)([2-6]\d{2})(?=\s*(?:мм|mm)|\s*$)/gi),
+      ].map((m) => Number(m[1]));
+      const required =
+        line.slideLength ?? Number(/^(\d+) мм/.exec(line.note)?.[1]);
+      return lengths.length === 1 && lengths[0] === required;
+    }
+    default:
+      return true;
+  }
+}
 const findIn = (line: FittingLine, products: ConstructorFittingProduct[]) =>
-  products.find((product) => line.search.test(product.name)) ??
-  products.find((product) => line.search.test(product.category)) ??
-  null;
+  products.find((product) => matches(line, product)) ?? null;
 
-// Подходящий товар из каталога: сначала по названию товара, потом по
-// названию категории. С выбранным брендом — сначала среди его товаров;
-// чего у бренда нет, подбираем у других (fallback: true).
 export function matchFittingProduct(
   line: FittingLine,
   products: ConstructorFittingProduct[],
@@ -109,6 +205,9 @@ export function matchFittings(
   return { matched, total };
 }
 
+const itemKey = (line: FittingLine, slug = "") =>
+  JSON.stringify([line.key, line.label, line.note, line.count, slug]);
+
 export function FittingsPanel({
   lines,
   products,
@@ -129,7 +228,7 @@ export function FittingsPanel({
 
   const addOne = async (line: FittingLine, slug: string) => {
     const ok = await addItem(slug, line.count);
-    if (ok) setAdded((current) => new Set(current).add(line.key));
+    if (ok) setAdded((current) => new Set(current).add(itemKey(line, slug)));
     return ok;
   };
 
@@ -142,7 +241,7 @@ export function FittingsPanel({
     for (const { line, product } of inCatalog) {
       const entry = bySlug.get(product!.slug) ?? { count: 0, keys: [] };
       entry.count += line.count;
-      entry.keys.push(line.key);
+      entry.keys.push(itemKey(line, product!.slug));
       bySlug.set(product!.slug, entry);
     }
     for (const [slug, entry] of bySlug) {
@@ -169,7 +268,7 @@ export function FittingsPanel({
         <p className="text-sm font-semibold">Фурнитура для сборки</p>
         {brands.length > 0 ? (
           <label className="flex items-center gap-2 text-[12px] text-[var(--muted)]">
-            Бренд
+            Бренд в каталоге
             <select
               value={brand}
               onChange={(event) => {
@@ -189,10 +288,16 @@ export function FittingsPanel({
           </label>
         ) : null}
       </div>
+      {lines.some((l) => l.key === "slide") && (
+        <p className="mt-2 text-xs text-[var(--muted)]">
+          Бренд влияет только на поиск товаров. Размеры короба зависят от
+          системы направляющих.
+        </p>
+      )}
       <ul className="mt-2 grid gap-2 text-[13px]">
         {matched.map(({ line, product, bundled, fallback }) => (
           <li
-            key={line.key}
+            key={itemKey(line)}
             className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 border-t border-[color:var(--line)] pt-2 first:border-t-0 first:pt-0"
           >
             <span>
@@ -212,9 +317,11 @@ export function FittingsPanel({
                   href={`/product/${product.slug}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="min-w-0 truncate underline decoration-dotted underline-offset-2"
+                  className="min-w-0 break-words underline decoration-dotted underline-offset-2"
                   title={
-                    fallback ? `У ${brand} нет — подобрали другой бренд` : ""
+                    fallback
+                      ? `У ${brand} нет — подобрали другой бренд`
+                      : product.name
                   }
                 >
                   {fallback ? "Другой бренд: " : ""}
@@ -228,17 +335,19 @@ export function FittingsPanel({
                   onClick={() => void addOne(line, product.slug)}
                   className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[color:var(--line)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)]"
                 >
-                  {added.has(line.key) ? (
+                  {added.has(itemKey(line, product.slug)) ? (
                     <Check className="size-3.5" />
                   ) : (
                     <ShoppingCart className="size-3.5" />
                   )}
-                  {added.has(line.key) ? "В корзине" : "В корзину"}
+                  {added.has(itemKey(line, product.slug))
+                    ? "В корзине"
+                    : "В корзину"}
                 </button>
               </span>
             ) : (
               <span className="col-span-2 text-[12px] text-[var(--muted)]">
-                Нет в каталоге — уточните у менеджера.
+                Точное совпадение не найдено. Уточните у менеджера.
               </span>
             )}
           </li>
@@ -262,7 +371,7 @@ export function FittingsPanel({
             className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-[color:var(--line-strong)] px-5 text-[14px] font-semibold disabled:opacity-50"
           >
             <ShoppingCart className="size-4" />
-            {busy ? "Добавляем…" : "Вся фурнитура в корзину"}
+            {busy ? "Добавляем…" : "Подобранная фурнитура в корзину"}
           </button>
           {message ? (
             <p className="text-[12px] text-[var(--muted)]">{message}</p>

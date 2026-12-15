@@ -77,7 +77,10 @@ export const UNDERMOUNT_SCREW_LINE = 9;
 // Поиск левой или правой детали: и название системы, и сторона.
 export function handedSearch(base: RegExp, side: "left" | "right") {
   // «L» / «R» только в конце названия: в «Actro YOU L» буква — модель.
-  const hand = side === "left" ? "лев|\\bL\\s*$" : "прав|\\bR\\s*$";
+  const hand =
+    side === "left"
+      ? "(?:^|[^а-яёa-z])лев|\\bL\\s*$"
+      : "(?:^|[^а-яёa-z])прав|\\bR\\s*$";
   return new RegExp(`^(?=.*(?:${base.source}))(?=.*(?:${hand}))`, "i");
 }
 
@@ -124,7 +127,7 @@ export const DRAWER_SYSTEMS: Record<DrawerSystemId, DrawerSystem> = {
     hint: "Направляющие сбоку короба, по 13 мм с каждой стороны.",
     ...ball,
     lengths: [250, 300, 350, 400, 450, 500, 550, 600],
-    search: /направляющ.*шарик|шарик.*направляющ|направляющ/i,
+    search: /направляющ.*шарик|шарик.*направляющ/i,
   },
   "samet-so-class": {
     id: "samet-so-class",
@@ -184,7 +187,7 @@ export const DRAWER_SYSTEMS: Record<DrawerSystemId, DrawerSystem> = {
     boxLength: (slide) => slide - 10,
     maxSide: 19,
     lengths: [300, 350, 400, 450, 500, 550],
-    search: /samet.*smart|smart.*полного/i,
+    search: /smart.*\sполного|полного.*smart/i,
     catch: {
       label: "Крепление ящика к направляющей Samet",
       search: /samet.*креплени.*ящик|креплени.*для\s+ящик/i,

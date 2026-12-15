@@ -420,6 +420,8 @@ export type CabinetSpec = {
   // Ящики внизу корпуса под накладными фасадами. У тумбы без дверей
   // фасады ящиков занимают всю высоту.
   drawers?: number;
+  slideLength?: number;
+  boxHeight?: number;
   // Шкаф-купе: раздвижные двери перед корпусом, по секции на дверь.
   slidingDoors?: 2 | 3 | 4;
   sections?: KupeSection[];
@@ -1676,9 +1678,29 @@ export function buildCabinet(
   let drawers: CabinetDrawers | null = null;
   if (drawerCount > 0) {
     const system = drawerSystem(spec.hardware?.drawers);
-    const slide = drawerSlide(system, D);
+    const longest = drawerSlide(system, D);
+    const validLength =
+      spec.slideLength === undefined ||
+      (system.lengths.includes(spec.slideLength) &&
+        spec.slideLength <= longest);
+    const slide = validLength ? (spec.slideLength ?? longest) : 0;
+    if (!validLength && longest)
+      problems.push(
+        `Направляющая ${spec.slideLength} мм не подходит. Выберите другую длину до ${longest} мм или автоматический подбор.`,
+      );
     const boxLength = slide > 0 ? system.boxLength(slide) : 0;
-    const boxHeight = Math.floor((frontHeight - t - DRAWER_TOP_GAP) / 10) * 10;
+    const maxHeight = Math.floor(frontHeight - t - DRAWER_TOP_GAP);
+    const autoHeight = Math.floor(maxHeight / 10) * 10;
+    const validHeight =
+      spec.boxHeight === undefined ||
+      (Number.isInteger(spec.boxHeight) &&
+        spec.boxHeight >= 60 &&
+        spec.boxHeight <= maxHeight);
+    if (!validHeight && maxHeight >= 60)
+      problems.push(
+        `Высота короба должна быть от 60 до ${maxHeight} мм. В макете показано ${autoHeight} мм.`,
+      );
+    const boxHeight = validHeight ? (spec.boxHeight ?? autoHeight) : autoHeight;
     const boxWidth = system.boxWidth(innerWidth, t);
     const depthAdvice = drawerDepthAdvice(system, D, t);
     if (depthAdvice) problems.push(depthAdvice);

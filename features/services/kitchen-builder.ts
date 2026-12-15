@@ -21,7 +21,11 @@ import {
   type CabinetSheets,
 } from "./cabinet-builder";
 import { FALLBACK_SHEET, usableSheet } from "./sheet-fit";
-import { liftSystemProblem, type CabinetHardware } from "./hardware-systems";
+import {
+  liftSystemProblem,
+  type CabinetHardware,
+  type DrawerSystemId,
+} from "./hardware-systems";
 
 export type KitchenLayout = "line" | "corner" | "u";
 
@@ -59,7 +63,7 @@ export const KITCHEN_BASE_TYPES: Record<
   { label: string; width: number; hint: string }
 > = {
   doors: { label: "Тумба с дверями", width: 600, hint: "Полка внутри." },
-  drawers: { label: "Тумба с 3 ящиками", width: 400, hint: "" },
+  drawers: { label: "Тумба с ящиками", width: 400, hint: "" },
   sink: {
     label: "Под мойку",
     width: 800,
@@ -68,7 +72,7 @@ export const KITCHEN_BASE_TYPES: Record<
   hob: {
     label: "Под варочную панель",
     width: 600,
-    hint: "3 ящика под панелью.",
+    hint: "Количество ящиков меняется в карточке блока.",
   },
   oven: {
     label: "Под духовку",
@@ -145,7 +149,13 @@ const TALL: KitchenBaseType[] = ["tallPantry", "tallOven", "fridge"];
 const NO_BODY: KitchenBaseType[] = ["dishwasher", "appliance", "fridge"];
 export const isTallModule = (type: KitchenBaseType) => TALL.includes(type);
 
-export type KitchenModule<T> = { type: T; width: number };
+export type DrawerOptions = {
+  drawers?: number;
+  drawerSystem?: DrawerSystemId;
+  slideLength?: number;
+  boxHeight?: number;
+};
+export type KitchenModule<T> = { type: T; width: number } & DrawerOptions;
 
 export type KitchenWall = {
   length: number;
@@ -514,7 +524,7 @@ export function buildKitchen(
         case "hob":
           cabinetSpec = cabinet(code, "base", width, height, depth, {
             doors: 0,
-            drawers: 3,
+            drawers: Math.min(6, Math.max(1, Math.round(item.drawers || 3))),
             shelves: 0,
           });
           break;
@@ -578,6 +588,15 @@ export function buildKitchen(
       if (cabinetSpec?.kind === "base" && !tall) {
         cabinetSpec.rails = true;
         if (item.type === "sink") cabinetSpec.noBack = true;
+      }
+      if (cabinetSpec?.drawers) {
+        if (item.drawerSystem)
+          cabinetSpec.hardware = {
+            ...spec.hardware,
+            drawers: item.drawerSystem,
+          };
+        cabinetSpec.slideLength = item.slideLength;
+        cabinetSpec.boxHeight = item.boxHeight;
       }
       const result = cabinetSpec ? buildCabinet(cabinetSpec, t) : null;
       if (result) {

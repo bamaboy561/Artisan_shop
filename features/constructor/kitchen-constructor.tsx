@@ -10,6 +10,8 @@ import {
   DRAWER_DEPTH_PROBLEM,
   DRAWER_SYSTEMS,
   DRAWER_SYSTEM_ORDER,
+  drawerSlide,
+  drawerSystem,
   type DrawerSystemId,
 } from "@/features/services/hardware-systems";
 import {
@@ -35,6 +37,7 @@ import {
   kitchenPreset,
   kitchenWalls,
   type KitchenBaseType,
+  type DrawerOptions,
   type KitchenLayout,
   type KitchenPlaced,
   type KitchenSpec,
@@ -331,8 +334,12 @@ export function KitchenConstructor({
   );
   // Двери, ящики и фасад посудомойки открываются все сразу кнопкой или
   // каждый отдельно нажатием в макете — как у шкафа.
-  const { pose, target: frontTarget, setDoorsOpen, toggleFront } =
-    useFrontMotion(DOOR_ANIMATION_MS);
+  const {
+    pose,
+    target: frontTarget,
+    setDoorsOpen,
+    toggleFront,
+  } = useFrontMotion(DOOR_ANIMATION_MS);
   const [selected, setSelected] = useState<string | null>(null);
   // Ряд, у которого открыт каталог блоков: «0-base».
   const [adding, setAdding] = useState<string | null>(null);
@@ -637,6 +644,37 @@ export function KitchenConstructor({
       ).length
     : 0;
 
+  const block =
+    selectedModule?.row === "base"
+      ? walls[selectedModule.wall].base[selectedModule.index]
+      : undefined;
+  const drawer = selectedModule?.result?.drawers;
+  const systemId = drawer?.system;
+  const depth = selectedModule?.depth ?? 0;
+  const system = drawerSystem(systemId);
+  const maxSlide = drawerSlide(system, depth);
+  // Проверяем обе стороны по тем же правилам, что смета и корзина.
+  const availableLengths = useMemo(() => {
+    const lines = blockFittings.filter(
+      (l) => l.key === "slide" || l.key === "slideRight",
+    );
+    if (!lines.length) return [];
+    const item = result.modules.find((m) => m.code === selected);
+    const active = drawerSystem(item?.result?.drawers?.system);
+    const limit = drawerSlide(active, item?.depth ?? 0);
+    return active.lengths.filter(
+      (length) =>
+        length <= limit &&
+        matchFittings(
+          lines.map((line) => ({ ...line, slideLength: length })),
+          fittingProducts,
+        ).matched.every((m) => !!m.product),
+    );
+  }, [blockFittings, result, selected, fittingProducts]);
+  const patchBlock = (patch: DrawerOptions & { width?: number }) =>
+    editSelected((list, index) =>
+      list.map((it, i) => (i === index ? { ...it, ...patch } : it)),
+    );
   const clickBox = (index: number) => {
     // Блок с полки ставится через onScenePick.
     if (armed) return;
@@ -654,7 +692,7 @@ export function KitchenConstructor({
       setTimeout(
         () =>
           blockCard.current?.scrollIntoView({
-            block: "nearest",
+            block: "start",
             behavior: "smooth",
           }),
         50,
@@ -706,9 +744,7 @@ export function KitchenConstructor({
           <button
             key={id}
             type="button"
-            onClick={() =>
-              set({ hardware: { ...spec.hardware, drawers: id } })
-            }
+            onClick={() => set({ hardware: { ...spec.hardware, drawers: id } })}
             className="rounded-full border border-amber-300 bg-white px-3 py-1 text-[12px] font-semibold text-amber-900 hover:border-amber-700"
           >
             Поставить {DRAWER_SYSTEMS[id].label}
@@ -936,10 +972,12 @@ export function KitchenConstructor({
                         selected: selected === code,
                         first: index === 0,
                         last: index === list.length - 1,
-                        onSelect: () =>
+                        onSelect: () => {
                           setSelected((current) =>
                             current === code ? null : code,
-                          ),
+                          );
+                          bodyRef.current?.scrollTo({ top: 0 });
+                        },
                         onMove: (by: -1 | 1) => {
                           const next = [...list];
                           const [moved] = next.splice(index, 1);
@@ -960,7 +998,14 @@ export function KitchenConstructor({
                       }) =>
                         update(
                           list.map((item, at) =>
-                            at === index ? { ...item, ...patch } : item,
+                            at === index
+                              ? patch.type
+                                ? {
+                                    type: patch.type,
+                                    width: patch.width ?? item.width,
+                                  }
+                                : { ...item, ...patch }
+                              : item,
                           ) as typeof list,
                         );
                       return row === "base" ? (
@@ -1066,7 +1111,7 @@ export function KitchenConstructor({
     <>
       <StepHead
         title="Фурнитура"
-        hint="Уже подобрали надёжный вариант для всех блоков. Меняйте, только если хотите другой."
+        hint="Общие настройки кухни. В карточке отдельной тумбы можно выбрать свои направляющие."
       />
       <div className="grid gap-3">
         <HardwarePicker
@@ -1092,9 +1137,9 @@ export function KitchenConstructor({
         <EstimateRows estimate={estimate} fittings={fittingsCost} />
       ) : null}
       <p className="text-[12px] leading-5 text-[var(--muted)]">
-        Здесь показана предварительная смета с фурнитурой. Калькулятор
-        распила считает плиты и обработку без стоимости фурнитуры.
-        Столешница, ХДФ и техника считаются отдельно.
+        Здесь показана предварительная смета с фурнитурой. Калькулятор распила
+        считает плиты и обработку без стоимости фурнитуры. Столешница, ХДФ и
+        техника считаются отдельно.
       </p>
       <SiteNotes notes={siteNotes} />
       <SiteQuestions questions={questions} />
@@ -1284,12 +1329,141 @@ export function KitchenConstructor({
           <X className="size-4" />
         </button>
       </div>
+      {block && drawer && (
+        <div
+          key={selectedModule.code}
+          className="grid min-w-0 gap-3 rounded-xl border border-[color:var(--line)] bg-[var(--surface)] p-3"
+        >
+          <h3 className="text-sm font-semibold">Ящики этой тумбы</h3>
+          <div className="grid grid-cols-2 gap-2">
+            <Field
+              label="Ширина тумбы, мм"
+              value={block.width}
+              onChange={(width) => patchBlock({ width })}
+            />
+            {block.type === "drawers" || block.type === "hob" ? (
+              <label className="grid gap-1 text-xs text-[var(--muted)]">
+                Количество ящиков
+                <select
+                  className={inputClass}
+                  value={drawer.count}
+                  onChange={(e) =>
+                    patchBlock({
+                      drawers: Number(e.target.value),
+                      boxHeight: undefined,
+                    })
+                  }
+                >
+                  {[1, 2, 3, 4, 5, 6].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <p className="self-center text-xs">
+                Ящиков под техникой · {drawer.count}
+              </p>
+            )}
+          </div>
+          <label className="grid min-w-0 gap-1 text-xs text-[var(--muted)]">
+            Направляющие
+            <select
+              className={inputClass}
+              value={block.drawerSystem ?? ""}
+              onChange={(e) =>
+                patchBlock({
+                  drawerSystem: (e.target.value || undefined) as
+                    | DrawerSystemId
+                    | undefined,
+                  slideLength: undefined,
+                })
+              }
+            >
+              <option value="">
+                По умолчанию · {drawerSystem(spec.hardware?.drawers).label}
+              </option>
+              {DRAWER_SYSTEM_ORDER.map((id) => (
+                <option key={id} value={id}>
+                  {DRAWER_SYSTEMS[id].label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="grid content-start gap-1 text-xs text-[var(--muted)]">
+              Длина, мм
+              <select
+                className={inputClass}
+                aria-label="Длина направляющей, мм"
+                value={block.slideLength ?? ""}
+                onChange={(e) =>
+                  patchBlock({
+                    slideLength: Number(e.target.value) || undefined,
+                  })
+                }
+              >
+                <option value="">Авто{maxSlide ? " · " + maxSlide : ""}</option>
+                {block.slideLength !== undefined &&
+                  !system.lengths.includes(block.slideLength) && (
+                    <option disabled value={block.slideLength}>
+                      {block.slideLength} · не подходит
+                    </option>
+                  )}
+                {system.lengths.map((n) => (
+                  <option key={n} value={n} disabled={n > maxSlide}>
+                    {n}
+                    {n > maxSlide ? " · не входит" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="grid min-w-0 content-start gap-1">
+              <Field
+                label="Высота короба, мм"
+                value={block.boxHeight ?? drawer.boxHeight}
+                onChange={(boxHeight) => patchBlock({ boxHeight })}
+              />
+              {block.boxHeight !== undefined && (
+                <button
+                  type="button"
+                  onClick={() => patchBlock({ boxHeight: undefined })}
+                  className="text-left text-xs underline"
+                >
+                  Высота по фасаду
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="text-xs leading-5 text-[var(--muted)] tabular-nums">
+            <p>
+              Фасад · {drawer.frontWidth} × {drawer.frontHeight} мм
+            </p>
+            {drawer.slide > 0 && drawer.boxHeight >= 60 && (
+              <p>
+                Короб · {drawer.boxWidth} × {drawer.boxLength} ×{" "}
+                {drawer.boxHeight} мм (Ш × Г × В)
+              </p>
+            )}
+            {drawer.slide > 0 && !availableLengths.includes(drawer.slide) && (
+              <p className="mt-1 text-amber-800">
+                В каталоге нет точного совпадения для {drawer.slide} мм.{" "}
+                {availableLengths.length
+                  ? `Найдены длины ${availableLengths.join(", ")} мм.`
+                  : "Выберите другую систему или уточните у менеджера."}
+              </p>
+            )}
+            {system.verify && <p>{system.verify}</p>}
+          </div>
+        </div>
+      )}
       {selectedProblems.length > 0 ? (
         <ul className="grid gap-1 rounded-xl border border-amber-200 bg-amber-50 p-2 text-[12px] leading-5 text-amber-900">
           {selectedProblems.map((problem) => (
             <li key={problem}>{problem}</li>
           ))}
-          {depthButtons(selectedProblems)}
+          {!block?.drawerSystem && depthButtons(selectedProblems)}
         </ul>
       ) : null}
       {selectedParts.length > 0 ? (

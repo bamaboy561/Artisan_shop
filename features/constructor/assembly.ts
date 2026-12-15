@@ -74,6 +74,8 @@ export type FittingLine = {
   unit?: "м";
   // Слова для поиска товара в каталоге фурнитуры.
   search: RegExp;
+  slideLength?: number;
+  requiredBrand?: string;
 };
 
 const BACK_NAIL_STEP = 150; // мм между гвоздями задней стенки
@@ -152,7 +154,7 @@ const FITTING_INFO: Record<
   slide: {
     label: "Направляющие шариковые",
     note: "полного выдвижения, пара на ящик",
-    search: /направляющ/i,
+    search: drawerSystem("ball").search,
   },
   drawerCatch: {
     label: "Фиксатор ящика к направляющей",
@@ -410,12 +412,20 @@ function hardwareInfo(
     case "slide": {
       const system = drawerSystem(hardware?.drawers);
       if (system.id === "ball") return {};
-      return { label: `Направляющие ${system.label}`, search: system.search };
+      return {
+        label: `Направляющие ${system.label}`,
+        search: system.search,
+        requiredBrand: system.brand,
+      };
     }
     case "drawerCatch": {
       const system = drawerSystem(hardware?.drawers);
       return system.catch
-        ? { label: system.catch.label, search: system.catch.search }
+        ? {
+            label: system.catch.label,
+            search: system.catch.search,
+            requiredBrand: system.brand,
+          }
         : {};
     }
     case "hinge": {
@@ -694,6 +704,9 @@ export function cabinetFittings(
       ...FITTING_INFO[key],
       ...hardwareInfo(key, spec.hardware),
       ...(notes[key] ? { note: notes[key] } : {}),
+      ...(key === "slide" && result.drawers
+        ? { slideLength: result.drawers.slide }
+        : {}),
       count: counts.get(key)!,
     })),
     spec.hardware,
@@ -1307,6 +1320,8 @@ export function kitchenFittings(
     : result.modules;
   const hardware = result.modules.find((item) => item.spec?.hardware)?.spec
     ?.hardware;
+  // Сохраняем уже подобранные под модуль стороны, систему и длину.
+  const runners = new Map<string, FittingLine>();
   const counts = new Map<FittingKey, number>();
   const notes = new Map<FittingKey, Map<string, number>>();
   const add = (key: FittingKey, count: number, note?: string) => {
@@ -1321,17 +1336,17 @@ export function kitchenFittings(
   for (const item of modules) {
     if (item.spec && item.result) {
       for (const line of cabinetFittings(item.spec, item.result, thickness)) {
-        // Правые строки соберём заново из общей суммы (splitHanded ниже).
-        if (line.key === "slideRight" || line.key === "drawerCatchRight") {
-          continue;
-        }
-        add(
-          line.key,
-          line.count,
-          line.key === "slide" && item.result.drawers
-            ? `${item.result.drawers.slide} мм`
-            : undefined,
-        );
+        if (
+          line.key === "slide" ||
+          line.key === "slideRight" ||
+          line.key === "drawerCatch" ||
+          line.key === "drawerCatchRight"
+        ) {
+          const id = JSON.stringify([line.key, line.label, line.note]);
+          const previous = runners.get(id);
+          if (previous) previous.count += line.count;
+          else runners.set(id, { ...line });
+        } else add(line.key, line.count);
       }
     }
     if (item.type === "lift" && item.row === "top") {
@@ -1378,32 +1393,23 @@ export function kitchenFittings(
   const noteFor = (key: FittingKey) => {
     const byNote = notes.get(key);
     if (!byNote) return null;
-    if (key === "slide") {
-      const lengths = [...byNote];
-      const kind = slideNoteFor(hardware);
-      return lengths.length === 1
-        ? `${lengths[0][0]}, ${kind}`
-        : `${kind}: ${lengths
-            .map(([length, count]) => `${length} — ${count}`)
-            .join(", ")}`;
-    }
     const all = [...byNote];
     return all.length > 0
       ? all.map(([note, count]) => `${note} (${count} шт.)`).join(", ")
       : null;
   };
-  return splitHanded(
-    FITTING_ORDER.filter((key) => counts.has(key)).map((key) => ({
-      key,
-      ...FITTING_INFO[key],
-      ...hardwareInfo(key, hardware),
-      ...(key === "kitchenLeg"
-        ? { note: `${result.legs} мм, под цоколь` }
-        : noteFor(key)
-          ? { note: noteFor(key)! }
-          : {}),
-      count: counts.get(key)!,
-    })),
-    hardware,
+  const common = FITTING_ORDER.filter((key) => counts.has(key)).map((key) => ({
+    key,
+    ...FITTING_INFO[key],
+    ...hardwareInfo(key, hardware),
+    ...(key === "kitchenLeg"
+      ? { note: `${result.legs} мм, под цоколь` }
+      : noteFor(key)
+        ? { note: noteFor(key)! }
+        : {}),
+    count: counts.get(key)!,
+  }));
+  return [...common, ...runners.values()].sort(
+    (a, b) => FITTING_ORDER.indexOf(a.key) - FITTING_ORDER.indexOf(b.key),
   );
 }
