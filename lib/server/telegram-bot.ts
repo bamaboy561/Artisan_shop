@@ -143,7 +143,7 @@ function getTelegramBotToken() {
   return process.env.TELEGRAM_BOT_TOKEN?.trim() ?? "";
 }
 
-function isTelegramBotConfigured() {
+export function isTelegramBotConfigured() {
   return Boolean(getTelegramBotToken());
 }
 
@@ -352,6 +352,47 @@ export async function sendBotMessage(
     ...(options.parseMode ? { parse_mode: options.parseMode } : {}),
     ...(options.replyMarkup ? { reply_markup: options.replyMarkup } : {}),
   });
+}
+
+// Файл в чат клиента (маршрутный лист, отчёт GibLab). Telegram принимает
+// документы до 50 МБ через multipart/form-data.
+export async function sendBotDocument(
+  chatId: string | number,
+  file: { bytes: Buffer; fileName: string; mimeType?: string | null },
+  caption?: string,
+) {
+  const token = getTelegramBotToken();
+
+  if (!token) {
+    throw new Error("TELEGRAM_BOT_TOKEN is not configured.");
+  }
+
+  const form = new FormData();
+  form.set("chat_id", String(chatId));
+  if (caption) form.set("caption", caption.slice(0, 1000));
+  form.set(
+    "document",
+    new Blob([new Uint8Array(file.bytes)], {
+      type: file.mimeType || "application/octet-stream",
+    }),
+    file.fileName,
+  );
+
+  const response = await fetch(
+    `https://api.telegram.org/bot${token}/sendDocument`,
+    { method: "POST", body: form, signal: AbortSignal.timeout(60_000) },
+  );
+  const json = (await response.json().catch(() => null)) as {
+    ok?: boolean;
+    description?: string;
+  } | null;
+
+  if (!response.ok || !json?.ok) {
+    throw new Error(
+      json?.description ??
+        `Telegram API sendDocument error: ${response.status}`,
+    );
+  }
 }
 
 function escapeTelegramHtml(value: string) {

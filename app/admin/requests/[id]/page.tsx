@@ -2,7 +2,7 @@ import { isModelFileName } from "@/features/bazis/model-file";
 import { formatPrice } from "@/lib/commerce";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Printer } from "lucide-react";
+import { Printer, Send } from "lucide-react";
 
 import {
   RequestFileKind,
@@ -34,6 +34,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { GibLabProjectCode } from "@/components/admin/giblab-project-code";
 import { GibLabProjectPanel } from "@/components/admin/giblab-project-panel";
 import { ClientTelegramConnect } from "@/components/admin/client-telegram-connect";
+import { SendRequestDocs } from "@/components/admin/send-request-docs";
+import { MAX_REQUEST_DOC_FILES } from "@/features/cutting/request-docs";
+import {
+  getTelegramChatIdForUser,
+  requestDocsPageUrl,
+} from "@/lib/server/request-docs";
 import { requireAdminSession } from "@/lib/auth/dal";
 import {
   canAccessRequestType,
@@ -231,6 +237,41 @@ export default async function AdminRequestDetailPage({
     (file) => file.kind === RequestFileKind.MANAGER_RESULT,
   );
   const managerNotes = request.managerNotes ?? [];
+  // «Отправить клиенту»: по умолчанию маршрутный лист и файлы результата,
+  // видимые клиенту, которые он может открыть (рабочие проекты GibLab/Базиса
+  // и внутренние файлы менеджер отмечает сам, если нужно).
+  const docFiles =
+    request.type === RequestType.CUTTING_SERVICE
+      ? resultFiles.map((file) => ({
+          id: file.id,
+          fileName: file.fileName,
+          fileUrl: file.fileUrl,
+          isInternal: !file.isVisibleToClient,
+          defaultChecked:
+            Boolean(file.isVisibleToClient) &&
+            !/\.(project|b3d|bpr|sto|skp)$/i.test(file.fileName),
+        }))
+      : [];
+  let docsUrl: string | null = null;
+  let docsTelegramLinked = false;
+
+  if (request.type === RequestType.CUTTING_SERVICE) {
+    try {
+      docsUrl = requestDocsPageUrl({
+        requestId: request.id,
+        fileIds: docFiles
+          .filter((file) => file.defaultChecked)
+          .map((file) => file.id)
+          .slice(0, MAX_REQUEST_DOC_FILES),
+        withRouteSheet: true,
+      });
+    } catch (error) {
+      console.error("[admin:request-docs-link]", error);
+    }
+    docsTelegramLinked = Boolean(
+      await getTelegramChatIdForUser(request.userId).catch(() => null),
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -273,6 +314,15 @@ export default async function AdminRequestDetailPage({
                 <Printer className="size-4" />
                 Маршрутный лист
               </Link>
+            ) : null}
+            {request.type === RequestType.CUTTING_SERVICE ? (
+              <a
+                href="#send-docs"
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-emerald-600 px-5 text-sm font-semibold text-white transition hover:bg-emerald-700"
+              >
+                <Send className="size-4" />
+                Отправить клиенту
+              </a>
             ) : null}
             <Link
               href={cuttingManager ? "/admin/cutting" : "/admin/requests"}
@@ -955,6 +1005,31 @@ export default async function AdminRequestDetailPage({
                     ) : null}
                   </div>
                 ))}
+              </div>
+            ) : null}
+
+            {request.type === RequestType.CUTTING_SERVICE ? (
+              <div
+                id="send-docs"
+                className="mt-6 border-t border-[color:var(--line)] pt-5"
+              >
+                <h3 className="text-base font-semibold text-[var(--foreground)]">
+                  Отправить клиенту
+                </h3>
+                <p className="mt-1 mb-4 text-sm text-[var(--muted)]">
+                  Маршрутный лист и отчёт GibLab в WhatsApp или Telegram.
+                </p>
+                <SendRequestDocs
+                  requestId={request.id}
+                  number={
+                    request.number ?? request.id.slice(0, 8).toUpperCase()
+                  }
+                  contactName={request.contactName}
+                  contactPhone={request.contactPhone}
+                  files={docFiles}
+                  initialUrl={docsUrl}
+                  telegramLinked={docsTelegramLinked}
+                />
               </div>
             ) : null}
           </section>
