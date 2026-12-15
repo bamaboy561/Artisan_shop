@@ -1324,6 +1324,7 @@ function drawerBoxParts(
 export function buildCabinet(
   spec: CabinetSpec,
   thickness: number,
+  facadeThickness?: number,
 ): CabinetResult {
   const t = thickness > 0 ? thickness : 16;
   if (spec.kind === "kupe") return buildKupe(spec, t);
@@ -1619,8 +1620,10 @@ export function buildCabinet(
 
   const hingeKind = hingeSystem(spec.hardware?.hinges);
   if (doors > 0 && !lift) {
-    const hingeProblem = hingeSystemProblem(hingeKind, t);
+    const hingeProblem = hingeSystemProblem(hingeKind, facadeThickness ?? t);
     if (hingeProblem) problems.push(hingeProblem);
+    else if ((facadeThickness ?? t) <= hingeKind.cupDepth)
+      problems.push(`Фасад слишком тонкий для чашки петли глубиной ${hingeKind.cupDepth} мм. Выберите более толстый фасад или другую петлю.`);
   }
   // Складные двери: створки вдвое уже двери, механизм (WingLine L или
   // аналог) держит створку 250–600 мм и высотой до 2400 мм.

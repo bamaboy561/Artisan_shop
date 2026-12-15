@@ -127,8 +127,6 @@ export function DecorGrid({
   );
 }
 
-// Шаг «Цвет»: один декор на всё или фасады другим цветом. Фасады режем
-// из плиты той же толщины, что и корпус: присадка считается по ней.
 export function DecorStep({
   decors,
   bodyId,
@@ -137,6 +135,7 @@ export function DecorStep({
   onFacade,
   hasFronts,
   facadeLabel = "Фасадов",
+  independent = false,
 }: {
   decors: ConstructorDecor[];
   bodyId: string;
@@ -145,16 +144,25 @@ export function DecorStep({
   onFacade: (id: string) => void;
   hasFronts: boolean;
   facadeLabel?: string;
+  independent?: boolean;
 }) {
   const [paintFacade, setPaintFacade] = useState(false);
   const body = decors.find((decor) => decor.id === bodyId);
   const thickness = body?.thickness ?? 16;
+  const facade = decors.find((d) => d.id === facadeId);
+  const choices = decors.filter(
+    (d) => d.id !== bodyId && (independent || d.thickness === thickness),
+  );
   const sameDecor = !hasFronts || !facadeId || facadeId === bodyId;
   return (
     <>
       <StepHead
         title="Цвет"
-        hint="Декоры ЛДСП, которые есть у нас на складе."
+        hint={
+          independent
+            ? "Для корпуса и фасадов можно выбрать разные материалы и толщину."
+            : "Декоры ЛДСП, которые есть у нас на складе."
+        }
       />
       {hasFronts ? (
         <Segmented
@@ -170,9 +178,10 @@ export function DecorStep({
               setPaintFacade(false);
               return;
             }
-            const other = decors.find(
-              (decor) => decor.thickness === thickness && decor.id !== bodyId,
-            );
+            const other =
+              decors.find(
+                (decor) => decor.thickness === thickness && decor.id !== bodyId,
+              ) ?? choices[0];
             if (other) {
               onFacade(other.id);
               setPaintFacade(true);
@@ -180,6 +189,13 @@ export function DecorStep({
           }}
         />
       ) : null}
+      {independent && (
+        <p className="text-[13px]">
+          Корпус · {body?.name} ({thickness} мм)
+          <br />
+          Фасады · {facade?.name} ({facade?.thickness} мм)
+        </p>
+      )}
       {!sameDecor ? (
         <Segmented
           label="Меняем цвет"
@@ -192,20 +208,49 @@ export function DecorStep({
         />
       ) : null}
       {!sameDecor && paintFacade ? (
-        <DecorGrid
-          decors={decors.filter((decor) => decor.thickness === thickness)}
-          value={facadeId}
-          onChange={onFacade}
-        />
+        <>
+          {independent && (
+            <label className="grid gap-1 text-sm">
+              Толщина фасадов
+              <select
+                className="rounded-xl border border-[var(--line)] p-2"
+                value={facade?.thickness}
+                onChange={(e) => {
+                  const next = choices.find(
+                    (d) => d.thickness === Number(e.target.value),
+                  );
+                  if (next) onFacade(next.id);
+                }}
+              >
+                {[...new Set(choices.map((d) => d.thickness))]
+                  .sort((a, b) => a - b)
+                  .map((t) => (
+                    <option key={t} value={t}>
+                      {t} мм
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
+          <DecorGrid
+            key={"facade-" + facade?.thickness}
+            decors={choices.filter(
+              (d) => !independent || d.thickness === facade?.thickness,
+            )}
+            value={facadeId}
+            onChange={onFacade}
+          />
+        </>
       ) : (
         <DecorGrid
           decors={decors}
           value={bodyId}
           onChange={(id) => {
-            // Другая толщина сбрасывает фасады на декор корпуса.
             const next = decors.find((decor) => decor.id === id);
-            const facade = decors.find((decor) => decor.id === facadeId);
-            if (sameDecor || facade?.thickness !== next?.thickness) {
+            if (
+              sameDecor ||
+              (!independent && facade?.thickness !== next?.thickness)
+            ) {
               onFacade(id);
             }
             onBody(id);

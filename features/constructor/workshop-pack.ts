@@ -28,6 +28,7 @@ import {
 import type { AssemblyStep, FittingLine } from "./assembly";
 
 export type WorkshopPart = {
+  manual?: string;
   name: string;
   length: number;
   width: number;
@@ -264,7 +265,7 @@ export function workshopPackHtml({
   const partRows = withHoles
     .map(
       ({ part, holes }, index) =>
-        `<tr><td class="n">${index + 1}</td><td>${escape(part.name)}<div class="m">${escape(part.material)}</div></td><td>${n(part.length)} × ${n(part.width)} × ${n(part.thickness)}</td><td>${escape(part.edgeText)}</td><td>${holes.length ? `${holes.length} отв.` : "—"}${millingText(part.milling) ? `<div class="m">${escape(millingText(part.milling))}</div>` : ""}</td><td class="n">${part.quantity}</td></tr>`,
+        `<tr><td class="n">${index + 1}</td><td>${escape(part.name)}<div class="m">${escape(part.material)}</div></td><td>${n(part.length)} × ${n(part.width)} × ${n(part.thickness)}</td><td>${escape(part.edgeText)}</td><td>${holes.length ? `${holes.length} отв.` : "—"}${part.manual ? `<div>${escape(part.manual)}</div>` : ""}${millingText(part.milling) ? `<div class="m">${escape(millingText(part.milling))}</div>` : ""}</td><td class="n">${part.quantity}</td></tr>`,
     )
     .join("");
   const sheetRows = sheets
@@ -285,7 +286,8 @@ export function workshopPackHtml({
 <h3>${index + 1}. ${escape(part.name)} <span class="m">— ${n(part.length)} × ${n(part.width)} × ${n(part.thickness)} мм, ${part.quantity} шт.</span></h3>
 <p class="m">${escape(part.material)} · кромка: ${escape(part.edgeText)}${part.fixedGrain ? " · текстура вдоль длины" : ""}${millingText(part.milling) ? ` · ${escape(millingText(part.milling))}` : ""}${holes.length ? ` · ${escape(holeSummary(holes, part.thickness))}` : ""}</p>
 ${partDrawingSvg(part, holes)}
-${holeTable(holes, part.thickness)}
+${part.manual ? `<p><strong>По месту</strong> · ${escape(part.manual)}</p>` : ""}
+${holes.length || !part.manual ? holeTable(holes, part.thickness) : ""}
 </section>`,
     )
     .join("");

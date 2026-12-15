@@ -459,6 +459,7 @@ export function FurnitureScene({
   framingKey,
   focus,
   onUnavailable,
+  onPlan,
   boxes,
   tones,
   handleTone,
@@ -481,6 +482,7 @@ export function FurnitureScene({
   framingKey?: string;
   focus?: number | null;
   onUnavailable?: () => void;
+  onPlan?: () => void;
   // Стена за мебелью (у кухни свои стены в модели).
   backWall?: boolean;
   // Габаритные размеры на макете: undefined — у изделия их нет (кухня),
@@ -1584,6 +1586,16 @@ export function FurnitureScene({
         >
           <MoveHorizontal className="size-4" /> <span className="max-sm:sr-only">Спереди</span>
         </button>
+        {onPlan && (
+          <button
+            type="button"
+            aria-label="2D-план с размерами"
+            onClick={onPlan}
+            className="inline-flex h-9 items-center rounded-full bg-white/90 px-3 text-[13px] font-medium shadow-sm"
+          >
+            2D<span className="max-sm:hidden">-план</span>
+          </button>
+        )}
         {showDimensions !== undefined ? (
           <button
             type="button"

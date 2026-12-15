@@ -9,6 +9,7 @@
 import type { InspectionBox } from "./inspection";
 import { mapDrilling } from "./cabinet-drilling";
 import {
+  isFacadePart,
   KUPE_PLINTH_SETBACK,
   KUPE_TRAY_BOX,
   sectionSuffix,
@@ -49,6 +50,7 @@ export type CabinetModelOptions = {
   kupeShift?: number[];
   bodyMaterial: string;
   facadeMaterial: string;
+  facadeThickness?: number;
 };
 
 const round = (value: number) => Math.round(value * 10) / 10;
@@ -75,7 +77,7 @@ function frontPose(options: CabinetModelOptions, type: string, index: number) {
   const motionKey = `${options.moduleKey ?? "0"}/${type}/${index}`;
   const value = options.frontOpen?.[motionKey] ?? options.doorOpen;
   const open = Math.max(0, Math.min(1, value));
-  return { motionKey, open, angle: open * OPEN_DOOR_ANGLE * Math.PI / 180 };
+  return { motionKey, open, angle: (open * OPEN_DOOR_ANGLE * Math.PI) / 180 };
 }
 
 function translate(x: number, y: number, z: number) {
@@ -136,7 +138,7 @@ export function buildCabinetModel(
       material,
       length: part.length,
       width: part.width,
-      thickness: t,
+      thickness: isFacadePart(part) ? frontT : t,
       edges: edgeDescription(part.edgedSides),
       textured: part.fixedGrain,
     };
@@ -144,6 +146,7 @@ export function buildCabinetModel(
 
   const body = options.bodyMaterial;
   const facade = options.facadeMaterial;
+  const frontT = options.facadeThickness ?? t;
 
   // Боковины на всю высоту.
   boxes.push(
@@ -266,9 +269,9 @@ export function buildCabinetModel(
   const drawers = kupe ? null : result.drawers;
   if (drawers) {
     const front = byTitle("фасад ящика");
-    const boxSide = byTitle("ящик боковина")??byTitle("ящик боковина левая");
-    const rightSide=byTitle("ящик боковина правая")??boxSide;
-    const rearWall=byTitle("ящик задняя стенка");
+    const boxSide = byTitle("ящик боковина") ?? byTitle("ящик боковина левая");
+    const rightSide = byTitle("ящик боковина правая") ?? boxSide;
+    const rearWall = byTitle("ящик задняя стенка");
     const boxWall = byTitle("ящик стенка");
     const system = drawerSystem(drawers.system);
     const left = t + (W - 2 * t - drawers.boxWidth) / 2;
@@ -285,7 +288,7 @@ export function buildCabinetModel(
             z,
             drawers.frontWidth,
             drawers.frontHeight,
-            t,
+            frontT,
             TONE_FACADE,
             info(front, "Фасад ящика", facade),
           ),
@@ -320,7 +323,7 @@ export function buildCabinetModel(
         ),
         brick(
           left + t,
-          y+h-boxWall.width,
+          y + h - boxWall.width,
           z - t,
           drawers.boxWidth - 2 * t,
           boxWall.width,
@@ -330,19 +333,23 @@ export function buildCabinetModel(
         ),
         brick(
           left + t,
-          y+h-boxWall.width,
+          y + h - boxWall.width,
           back,
           drawers.boxWidth - 2 * t,
           boxWall.width,
           t,
           TONE_BODY,
-          info(rearWall??boxWall, "Ящик", body),
+          info(rearWall ?? boxWall, "Ящик", body),
         ),
       );
       for (const right of [false, true]) {
         boxes[sideStart + Number(right)].runner = {
-          right, out, length: drawers.slide, name: system.label,
-          recess: system.box?.bottomRecess, line: system.screwLine ?? h / 2,
+          right,
+          out,
+          length: drawers.slide,
+          name: system.label,
+          recess: system.box?.bottomRecess,
+          line: system.screwLine ?? h / 2,
         };
       }
       // Под скрытые направляющие дно из плиты, поднято внутри короба;
@@ -510,7 +517,7 @@ export function buildCabinetModel(
         y: 0,
         sizeX: result.doorWidth,
         sizeY: result.doorHeight,
-        thickness: t,
+        thickness: frontT,
         matrix: [
           1,
           0,
@@ -541,7 +548,7 @@ export function buildCabinetModel(
         y: -result.doorHeight,
         sizeX: result.doorWidth,
         sizeY: result.doorHeight,
-        thickness: t,
+        thickness: frontT,
         motionKey,
         matrix: [1, 0, 0, left, 0, c, s, H, 0, -s, c, D],
         tone: TONE_FACADE,
@@ -551,12 +558,16 @@ export function buildCabinetModel(
     }
     boxes.push({
       motionKey,
-      hinge: { name: hingeSystem(spec.hardware?.hinges).label, angle: a, right: hingeOnRight },
+      hinge: {
+        name: hingeSystem(spec.hardware?.hinges).label,
+        angle: a,
+        right: hingeOnRight,
+      },
       x: hingeOnRight ? -result.doorWidth : 0,
       y: 0,
       sizeX: result.doorWidth,
       sizeY: result.doorHeight,
-      thickness: t,
+      thickness: frontT,
       matrix: [cos, 0, sin, hingeX, 0, 1, 0, doorBottom, -sin, 0, cos, D],
       tone: TONE_FACADE,
       info: info(door, "Дверь", facade),
@@ -593,7 +604,7 @@ export function buildCabinetModel(
         y: 0,
         sizeX: w,
         sizeY: result.doorHeight,
-        thickness: t,
+        thickness: frontT,
         matrix: [c, 0, s, x, 0, 1, 0, y, -s, 0, c, z],
         tone: TONE_FACADE,
         info: info(part, "Створка", facade),
@@ -628,7 +639,7 @@ export function buildCabinetModel(
         D,
         result.blindPanel.width,
         result.doorHeight,
-        t,
+        frontT,
         TONE_PLAIN,
         info(blindPart, "Заглушка", facade),
       ),
@@ -640,7 +651,7 @@ export function buildCabinetModel(
     if (!box.info) continue;
     const part = byName.get(box.info.name);
     if (!part?.hardware?.length) continue;
-    const holes = mapDrilling(box, part, t);
+    const holes = mapDrilling(box, part, box.info.thickness);
     box.info.drillHoles = holes;
     box.info.holes = holes.length || undefined;
   }
@@ -821,7 +832,7 @@ function kupeInterior(
     ) => {
       const boxSide = byTitle(`${kind} боковина${suffix}`);
       const boxWall = byTitle(`${kind} стенка${suffix}`);
-      const rearWall=byTitle(`${kind} задняя стенка${suffix}`);
+      const rearWall = byTitle(`${kind} задняя стенка${suffix}`);
       if (!boxSide || !boxWall) return;
       const back = z - drawers.boxLength;
       const sideStart = boxes.length;
@@ -850,7 +861,7 @@ function kupeInterior(
         ),
         brick(
           left + t,
-          y+h-boxWall.width,
+          y + h - boxWall.width,
           z - t,
           box.boxWidth - 2 * t,
           boxWall.width,
@@ -860,20 +871,24 @@ function kupeInterior(
         ),
         brick(
           left + t,
-          y+h-boxWall.width,
+          y + h - boxWall.width,
           back,
           box.boxWidth - 2 * t,
           boxWall.width,
           t,
           TONE_BODY,
-          info(rearWall??boxWall, label, body),
+          info(rearWall ?? boxWall, label, body),
         ),
       );
       const system = drawerSystem(drawers.system);
       for (const right of [false, true]) {
         boxes[sideStart + Number(right)].runner = {
-          right, out: extension, length: drawers.slide, name: system.label,
-          recess: system.box?.bottomRecess, line: system.screwLine ?? h / 2,
+          right,
+          out: extension,
+          length: drawers.slide,
+          name: system.label,
+          recess: system.box?.bottomRecess,
+          line: system.screwLine ?? h / 2,
         };
       }
       const undermount = system.box;
@@ -914,7 +929,11 @@ function kupeInterior(
     const front = byTitle(`фасад ящика${suffix}`);
     box.frontsAt.forEach((at, index) => {
       const first = boxes.length;
-      const { motionKey, open } = frontPose(options, `section-${section.index}`, index);
+      const { motionKey, open } = frontPose(
+        options,
+        `section-${section.index}`,
+        index,
+      );
       // В режиме инструкции сохраняем автоматическое выдвижение.
       const extension = options.frontOpen ? open * out : out;
       const z = closedZ + extension;
@@ -934,7 +953,8 @@ function kupeInterior(
       }
       boxAt(box.boxesAt[index], drawers.boxHeight, z, "ящик", extension);
       if (accessible) {
-        for (let i = first; i < boxes.length; i++) boxes[i].motionKey = motionKey;
+        for (let i = first; i < boxes.length; i++)
+          boxes[i].motionKey = motionKey;
       }
     });
     for (const at of box.traysAt) {
@@ -993,7 +1013,10 @@ function wardrobeSetModel(
 ): InspectionBox[] {
   return set.modules.flatMap((item, index) => {
     const outer = wallMatrix(item.wall, item.at, item.spec.width, set.length);
-    return buildCabinetModel(item.spec, t, item.result, { ...options, moduleKey: String(index) }).map((box) => ({
+    return buildCabinetModel(item.spec, t, item.result, {
+      ...options,
+      moduleKey: String(index),
+    }).map((box) => ({
       ...box,
       matrix: composeMatrix(outer, box.matrix),
     }));

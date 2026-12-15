@@ -283,7 +283,7 @@ function buildRequestSnapshot(
 
 // Состояние присадки строк: ошибка в фурнитуре (с текстами для заявки)
 // или «не нужна» — полка без отверстий.
-function drillingStateOf(details: DetailRow[], materialThickness: number) {
+function drillingStateOf(details: DetailRow[], thicknessById: Map<string, number>) {
   const status: Record<string, "error" | "none"> = {};
   const problemsById: Record<string, string[]> = {};
   for (const row of details) {
@@ -310,6 +310,7 @@ function drillingStateOf(details: DetailRow[], materialThickness: number) {
       continue;
     }
     if (!(length > 0 && width > 0)) continue;
+    const materialThickness = thicknessById.get(row.id) ?? 16;
     const problems = drillingWarnings(
       items,
       (id) =>
@@ -2903,9 +2904,20 @@ export function CutCalculator({
   // без отверстий). Иначе кнопка показывает отверстия или «+ Присадка».
   // Тексты ошибок идут в заявку, чтобы менеджер увидел их сразу.
   const materialThickness = material.thicknessMm ?? 16;
+  const thicknessById = useMemo(() => {
+    const byGroup = new Map(
+      materialGroups.groups.map((g) => [g.key, g.material.thicknessMm ?? 16]),
+    );
+    return new Map(
+      calculation.rows.map((row) => [
+        row.id,
+        byGroup.get(row.groupKey) ?? materialThickness,
+      ]),
+    );
+  }, [calculation.rows, materialGroups, materialThickness]);
   const { drillingStatus, drillingProblems } = useMemo(
-    () => drillingStateOf(details, materialThickness),
-    [details, materialThickness],
+    () => drillingStateOf(details, thicknessById),
+    [details, thicknessById],
   );
 
   const exportableRows = useMemo(
@@ -5175,6 +5187,7 @@ export function CutCalculator({
                     ]
                       .filter(Boolean)
                       .join("; ") || undefined,
+                  thickness: thicknessById.get(row.id),
                   status: drillingStatus[row.id],
                   problems: drillingProblems[row.id],
                 }))}

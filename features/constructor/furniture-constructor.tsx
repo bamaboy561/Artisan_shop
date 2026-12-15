@@ -237,7 +237,10 @@ export type CalculatorBatch = {
 // Базиса: черновик калькулятора. Детали, уже введённые в калькуляторе,
 // остаются: новые добавляются к ним, у каждой — свой материал. Та же
 // мебель, отправленная ещё раз, заменяет свои прежние детали.
-export function sendBatchesToCalculator(batches: CalculatorBatch[]) {
+export function sendBatchesToCalculator(
+  batches: CalculatorBatch[],
+  previousKeys: (string | undefined)[] = [],
+) {
   const saved = window.localStorage.getItem(CALCULATOR_DRAFT_KEY);
   let draft: {
     details?: unknown;
@@ -264,6 +267,7 @@ export function sendBatchesToCalculator(batches: CalculatorBatch[]) {
       ),
     ),
   );
+  for (const key of previousKeys) if (key) projectKeys.add(key);
   const kept = (Array.isArray(draft.details) ? draft.details : []).filter(
     (row: unknown) => {
       if (!row || typeof row !== "object") return false;
@@ -282,7 +286,12 @@ export function sendBatchesToCalculator(batches: CalculatorBatch[]) {
         return false;
       }
       // Пустая строка калькулятора — не деталь.
-      return Boolean(item.group || (item.width && item.height));
+      return Boolean(
+        item.group ||
+        item.width ||
+        item.height ||
+        (row as { title?: string }).title,
+      );
     },
   );
   const added = carryManualDrilling(
@@ -450,8 +459,12 @@ export function FurnitureConstructor({
   const [facadeId, setFacadeId] = useState(
     knownDecor(initial?.facadeId) ?? defaultDecor?.id ?? "",
   );
-  const { pose, target: frontTarget, setDoorsOpen, toggleFront } =
-    useFrontMotion(DOOR_ANIMATION_MS);
+  const {
+    pose,
+    target: frontTarget,
+    setDoorsOpen,
+    toggleFront,
+  } = useFrontMotion(DOOR_ANIMATION_MS);
   const [error, setError] = useState("");
 
   const bodyDecor = decors.find((decor) => decor.id === bodyId);
@@ -644,9 +657,15 @@ export function FurnitureConstructor({
       ),
     };
   }, [boxes, currentStep]);
-  const shownOpen = isKupe && step === null ? kupeOpen : boxes.some((box) =>
-    box.motionKey && (frontTarget.parts[box.motionKey] ?? frontTarget.all) > 0,
-  ) || (isKupe && Boolean(frontTarget.all));
+  const shownOpen =
+    isKupe && step === null
+      ? kupeOpen
+      : boxes.some(
+          (box) =>
+            box.motionKey &&
+            (frontTarget.parts[box.motionKey] ?? frontTarget.all) > 0,
+        ) ||
+        (isKupe && Boolean(frontTarget.all));
   // Нажатие на дверь-купе в макете сдвигает её. Двери-купе — детали
   // TONE_SLIDING, по порядку слева направо.
   const clickBox = (index: number) => {
@@ -1721,8 +1740,8 @@ export function FurnitureConstructor({
         <EstimateRows estimate={estimate} fittings={fittingsCost} />
       ) : null}
       <p className="text-[12px] leading-5 text-[var(--muted)]">
-        Здесь показана предварительная смета с фурнитурой. Калькулятор
-        распила считает плиты и обработку без стоимости фурнитуры.
+        Здесь показана предварительная смета с фурнитурой. Калькулятор распила
+        считает плиты и обработку без стоимости фурнитуры.
         {sameDecor
           ? ""
           : " Корпус и фасады раскроятся каждый на своём листе."}{" "}
@@ -1854,8 +1873,8 @@ export function FurnitureConstructor({
               : isKupe && step === null
                 ? "Сдвиньте дверь нажатием, затем нажмите на ящик"
                 : hasFronts && step === null
-                   ? "Нажмите на фасад или ящик, чтобы открыть или закрыть"
-                   : "Крутите пальцем или мышью"
+                  ? "Нажмите на фасад или ящик, чтобы открыть или закрыть"
+                  : "Крутите пальцем или мышью"
           }
           tones={tones}
           handleTone={TONE_FACADE}

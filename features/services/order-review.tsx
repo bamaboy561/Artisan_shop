@@ -24,6 +24,7 @@ import {
 import { hingeModel } from "./hinge-models";
 
 export type ReviewRow = {
+  thickness?: number;
   id: string;
   title: string;
   length: number;
@@ -282,6 +283,7 @@ export function OrderReview({
             {drilled
               .filter((row) => row.hardware.length > 0)
               .map((row) => {
+                const partThickness = row.thickness ?? thickness;
                 const table = holeTable(
                   row.hardware.map((item) => ({
                     label: itemName(item),
@@ -289,17 +291,17 @@ export function OrderReview({
                       [item],
                       row.length,
                       row.width,
-                      thickness,
+                      partThickness,
                     ),
                   })),
                   row.length,
                   row.width,
-                  thickness,
+                  partThickness,
                 );
                 return (
                   <div key={row.id} className="grid gap-1">
                     <p className="text-[12.5px] font-semibold">
-                      {row.title} · {row.length}×{row.width}×{thickness} ·{" "}
+                      {row.title} · {row.length}×{row.width}×{partThickness} ·{" "}
                       {row.quantity} шт.
                     </p>
                     <table className="w-full text-left text-[11.5px] tabular-nums">

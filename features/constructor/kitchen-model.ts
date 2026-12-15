@@ -103,11 +103,13 @@ export function buildKitchenModel(
     frontOpen?: Record<string, number>;
     bodyMaterial: string;
     facadeMaterial: string;
+    facadeThickness?: number;
     // Показать стены комнаты: блоки ставят к ним.
     walls?: boolean;
   },
 ): InspectionBox[] {
-  const t = thickness > 0 ? thickness : 16;
+  const bodyThickness = thickness > 0 ? thickness : 16;
+  const t = options.facadeThickness ?? bodyThickness;
   const boxes: InspectionBox[] = [];
   const backLength = spec.walls[0]?.length ?? 0;
   const name = spec.name.trim() || "Кухня";
@@ -159,10 +161,15 @@ export function buildKitchenModel(
     if (item.spec && item.result) {
       // Ключ блока — его код: двери и ящики соседних блоков открываются
       // каждый сам по себе, как у шкафа.
-      for (const box of buildCabinetModel(item.spec, t, item.result, {
-        ...options,
-        moduleKey: item.code,
-      })) {
+      for (const box of buildCabinetModel(
+        item.spec,
+        bodyThickness,
+        item.result,
+        {
+          ...options,
+          moduleKey: item.code,
+        },
+      )) {
         boxes.push({
           ...box,
           matrix: compose(compose(transform, offWall), box.matrix),
@@ -205,9 +212,18 @@ export function buildKitchenModel(
         sizeY: item.facade.height,
         thickness: t,
         matrix: compose(transform, [
-          1, 0, 0, DOOR_GAP / 2,
-          0, c, -s, DOOR_GAP + s * t,
-          0, s, c, item.depth + t - c * t,
+          1,
+          0,
+          0,
+          DOOR_GAP / 2,
+          0,
+          c,
+          -s,
+          DOOR_GAP + s * t,
+          0,
+          s,
+          c,
+          item.depth + t - c * t,
         ]),
         tone: TONE_FACADE,
         motionKey,

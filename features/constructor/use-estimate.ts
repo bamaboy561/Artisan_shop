@@ -45,7 +45,7 @@ export function useEstimate({
     const body = estimateParts(bodyParts, thickness, plate(bodyDecor), prices);
     const facade = estimateParts(
       facadeParts,
-      thickness,
+      facadeDecor?.thickness ?? thickness,
       plate(facadeDecor),
       prices,
     );

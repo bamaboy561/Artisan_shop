@@ -53,7 +53,15 @@ import type {
   ConstructorFittingProduct,
 } from "@/lib/server/constructor-decors";
 
-import { kitchenFittings } from "./assembly";
+import { KitchenPlan } from "./kitchen-plan";
+import { companyContacts } from "@/lib/site-config";
+import {
+  kitchenBatches,
+  kitchenHdf,
+  isKitchenFacade as isFacade,
+  moduleCode,
+} from "./kitchen-cut";
+import { kitchenFittings, needsHandle } from "./assembly";
 import {
   EstimateRows,
   More,
@@ -99,7 +107,7 @@ import {
   decorTone,
   grooveNote,
   partLabel,
-  sendToCalculator,
+  sendBatchesToCalculator,
   sizeFormatter,
 } from "./furniture-constructor";
 import type {
@@ -148,35 +156,14 @@ const KITCHEN_LABELS: Record<KitchenStep, string> = {
   summary: "Итог",
 };
 
-// Фасады кухни: двери, фасады ящиков, фасад посудомойки, заглушки углов
-// и цоколь — из декора фасадов.
-const isFacade = (part: CabinetPart) =>
-  /: (дверь|фасад ящика|фасад посудомойки|заглушка|цоколь|фальшпанель)/.test(
-    part.title,
-  );
+const handleNote =
+  "Отверстия под ручку сверлить по месту по шаблону выбранной ручки.";
 
-// Код модуля из названия детали: «Кухня, 2-Н3: боковина» → «2-Н3».
-const moduleCode = (name: string) =>
-  /, ((?:\d+-)?[НВ]\d+):/.exec(name)?.[1] ?? null;
-
-// Задние стенки и дно ящиков из ХДФ: размер листа и сколько штук.
 function hdfSheets(modules: KitchenPlaced[]) {
   const sheets = new Map<string, number>();
-  for (const item of modules) {
-    const cabinet = item.result;
-    if (!cabinet) continue;
-    const add = (length: number, width: number, count: number) => {
-      const key = `${sizeFormatter.format(length)} × ${sizeFormatter.format(width)}`;
-      sheets.set(key, (sheets.get(key) ?? 0) + count);
-    };
-    if (cabinet.back) add(cabinet.back.length, cabinet.back.width, 1);
-    if (cabinet.drawers?.slide) {
-      for (const bottom of cabinet.drawers.bottoms ?? [
-        { ...cabinet.drawers.bottom, count: cabinet.drawers.count },
-      ]) {
-        add(bottom.length, bottom.width, bottom.count);
-      }
-    }
+  for (const part of kitchenHdf(modules, "Кухня")) {
+    const key = `${sizeFormatter.format(part.length)} × ${sizeFormatter.format(part.width)}`;
+    sheets.set(key, (sheets.get(key) ?? 0) + part.quantity);
   }
   return [...sheets].map(([size, count]) => ({ size, count }));
 }
@@ -356,6 +343,7 @@ export function KitchenConstructor({
     decors.find((decor) => decor.id === facadeId) ?? bodyDecor;
   const sameDecor = !facadeDecor || facadeDecor.id === bodyDecor?.id;
   const thickness = bodyDecor?.thickness ?? 16;
+  const facadeThickness = facadeDecor?.thickness ?? thickness;
 
   // Детали проверяются по листу выбранных плит за вычетом торцовки.
   const sheets = useMemo(() => {
@@ -369,8 +357,8 @@ export function KitchenConstructor({
     return { body: size(bodyDecor), facade: size(facadeDecor) };
   }, [bodyDecor, facadeDecor]);
   const result = useMemo(
-    () => buildKitchen({ ...spec, sheets }, thickness),
-    [spec, sheets, thickness],
+    () => buildKitchen({ ...spec, sheets }, thickness, facadeThickness),
+    [spec, sheets, thickness, facadeThickness],
   );
   const walls = kitchenWalls(spec);
   const boxes = useMemo(
@@ -379,10 +367,11 @@ export function KitchenConstructor({
         doorOpen: pose.all,
         frontOpen: pose.parts,
         bodyMaterial: bodyDecor?.label ?? `ЛДСП ${thickness} мм`,
+        facadeThickness,
         facadeMaterial: facadeDecor?.label ?? `ЛДСП ${thickness} мм`,
         walls: true,
       }),
-    [spec, thickness, result, pose, bodyDecor, facadeDecor],
+    [spec, thickness, result, pose, bodyDecor, facadeDecor, facadeThickness],
   );
   const doorsOpen = boxes.some(
     (box) =>
@@ -478,7 +467,9 @@ export function KitchenConstructor({
         )
         .join(", ")}. ${kitchenCutoutNote(spec, result)}`.trim()
     : "";
-  const partCount = result.parts.reduce((sum, part) => sum + part.quantity, 0);
+  const partCount =
+    result.parts.reduce((sum, part) => sum + part.quantity, 0) +
+    hdf.reduce((sum, sheet) => sum + sheet.count, 0);
   const bodies = result.modules.filter((item) => item.spec).length;
 
   // В распил вся кухня или один блок («Н3»): у блока свои ХДФ и
@@ -494,7 +485,8 @@ export function KitchenConstructor({
   const incomplete = result.modules
     .filter((m) => m.result?.drawers?.drilling?.warning)
     .map((m) => m.code);
-  const send = (which: "all" | "body" | "facade", block?: string) => {
+  const send = (block?: string) => {
+    if (blocked || !result.parts.length) return;
     const kitchen = spec.name.trim() || "Кухня";
     const name = block ? `${kitchen}, блок ${block}` : kitchen;
     const sheets = block
@@ -507,38 +499,43 @@ export function KitchenConstructor({
     const fittingsNote = lines.length
       ? `Фурнитура: ${lines.map((item) => `${item.label.toLowerCase()} ${item.note} — ${item.count} ${item.unit ?? "шт."}`).join(", ")}.`
       : "";
-    const facadeNote =
-      which === "body" && facadeDecor
-        ? `Фасады — отдельный декор: ${facadeDecor.label}.`
-        : "";
-    const projectKey = projectKeyFor(`${which}:${block ?? ""}`);
+    const scope = block ?? "";
+    const projectKey = projectKeyFor(`all:${scope}`);
     const group = {
       id: `constructor-${crypto.randomUUID()}`,
-      label: which === "facade" ? `${name}, фасады` : name,
+      label: incomplete.some((code) => !block || block === code)
+        ? `Только расчёт · ${name} · без присадки направляющих`
+        : name,
       ...(projectKey ? { projectKey } : {}),
       note: [
-        ...(which === "facade" ? [] : runnerNotes(block)),
-        which === "facade" || block ? "" : countertopNote,
-        which === "facade" ? "" : hdfNote,
-        facadeNote,
-        which === "facade" ? "" : fittingsNote,
+        ...runnerNotes(block),
+        block
+          ? selectedCutout
+            ? kitchenCutoutNote(spec, { ...result, cutouts: [selectedCutout] })
+            : ""
+          : countertopNote,
+        hdfNote,
+        lines.some((line) => line.key === "handle") ? handleNote : "",
+        fittingsNote,
       ]
         .filter(Boolean)
         .join(" "),
     };
-    const parts = result.parts
-      .filter((part) => !block || moduleCode(part.title) === block)
-      .filter((part) =>
-        which === "all"
-          ? true
-          : which === "facade"
-            ? isFacade(part)
-            : !isFacade(part),
-      )
-      .map((part) => ({ ...part, group }));
     try {
-      if (parts.length === 0) return;
-      sendToCalculator(parts, which === "facade" ? facadeDecor : bodyDecor);
+      if (!projectKey) throw new Error("Project key unavailable");
+      const batches = kitchenBatches(
+        result,
+        kitchen,
+        group,
+        bodyDecor?.id,
+        facadeDecor?.id,
+        block,
+      );
+      if (!batches.length) return;
+      sendBatchesToCalculator(batches, [
+        projectKeyFor(`body:${scope}`),
+        projectKeyFor(`facade:${scope}`),
+      ]);
     } catch {
       setError(
         "Браузер не дал передать детали в калькулятор. Разрешите сохранение данных сайта или откройте страницу в другом браузере.",
@@ -556,7 +553,6 @@ export function KitchenConstructor({
     }
     const bodyName = bodyDecor?.name ?? `ЛДСП ${thickness} мм`;
     const facadeName = facadeDecor?.name ?? bodyName;
-    const facadeThickness = facadeDecor?.thickness ?? thickness;
     const html = workshopPackHtml({
       title: `${spec.name.trim() || "Кухня"}: ${KITCHEN_LAYOUTS[spec.layout].toLowerCase()}, ${walls
         .map((wall) => sizeFormatter.format(wall.length))
@@ -580,6 +576,7 @@ export function KitchenConstructor({
           thickness: facade ? facadeThickness : thickness,
           quantity: part.quantity,
           edgedSides: part.edgedSides,
+          manual: needsHandle(part.title) ? handleNote : undefined,
           edgeText: edgeDescription(part.edgedSides),
           material: facade ? facadeName : bodyName,
           hardware: part.hardware,
@@ -587,11 +584,13 @@ export function KitchenConstructor({
           fixedGrain: part.fixedGrain,
         };
       }),
-      sheets: hdf.map((sheet) => ({
-        name: "ХДФ: задние стенки и дно ящиков",
-        size: `${sheet.size} мм`,
-        count: sheet.count,
-      })),
+      sheets: kitchenHdf(result.modules, spec.name.trim() || "Кухня").map(
+        (part) => ({
+          name: `${moduleCode(part.title)} · ${partLabel(part.title)}, ХДФ 3 мм`,
+          size: `${sizeFormatter.format(part.length)} × ${sizeFormatter.format(part.width)} мм`,
+          count: part.quantity,
+        }),
+      ),
       fittings,
       steps: [],
       notes: [...runnerNotes(), ...(countertopNote ? [countertopNote] : [])],
@@ -743,6 +742,7 @@ export function KitchenConstructor({
           !buildKitchen(
             { ...spec, sheets, hardware: { ...spec.hardware, drawers: id } },
             thickness,
+            facadeThickness,
           ).problems.some(
             (p) =>
               p.includes(DRAWER_DEPTH_PROBLEM) ||
@@ -750,7 +750,7 @@ export function KitchenConstructor({
           ),
       )
       .slice(0, 3);
-  }, [result.problems, spec, sheets, thickness]);
+  }, [result.problems, spec, sheets, thickness, facadeThickness]);
   const depthButtons = (problems: string[]) =>
     depthFixes.length &&
     problems.some((p) => p.includes(DRAWER_DEPTH_PROBLEM)) ? (
@@ -771,7 +771,7 @@ export function KitchenConstructor({
   const wallLengths = walls.map((wall) => wall.length);
   const siteNotes = [
     ...kitchenSiteNotes(spec, result, wallLengths),
-    ...kitchenOpeningNotes(spec, result, wallLengths, thickness),
+    ...kitchenOpeningNotes(spec, result, wallLengths, facadeThickness),
   ];
   const baseTypes = new Set(
     result.modules
@@ -789,6 +789,7 @@ export function KitchenConstructor({
 
   // Шаги для человека: один на экране, цена всегда внизу.
   const wizard = KITCHEN_STEPS.filter((id) => id !== "decor" || decors.length);
+  const [plan, setPlan] = useState<"3d" | "2d" | "failed">("3d");
   const [view, setView] = useState(0);
   const viewId = wizard[Math.min(view, wizard.length - 1)];
   const layoutRef = useRef<HTMLDivElement | null>(null);
@@ -1118,6 +1119,7 @@ export function KitchenConstructor({
       onBody={setBodyId}
       onFacade={setFacadeId}
       hasFronts
+      independent
       facadeLabel="Фасадов и цоколя"
     />
   );
@@ -1140,6 +1142,25 @@ export function KitchenConstructor({
     </>
   );
 
+  const priceScope = "Предварительно: материалы, обработка и фурнитура";
+  const excluded = "Не входит: столешница, ХДФ, техника, сборка и доставка.";
+  const measurement = [
+    "Здравствуйте! Хочу получить расчёт кухни после замера.",
+    `${KITCHEN_LAYOUTS[spec.layout]} кухня, стены ${walls.map((w) => w.length).join(" + ")} мм.`,
+    ...walls.map(
+      (_, i) =>
+        `Стена ${i + 1} · ${result.modules
+          .filter((m) => m.wall === i)
+          .map((m) => m.code + " " + m.label + " " + m.width)
+          .join(", ")}`,
+    ),
+    bodyDecor && `Корпус · ${bodyDecor.name} ${thickness} мм`,
+    facadeDecor && `Фасады · ${facadeDecor.name} ${facadeThickness} мм`,
+    total !== null && `${priceScope} ≈ ${formatSom(total)}. ${excluded}`,
+    blocked && "Размеры требуют уточнения.",
+  ]
+    .filter(Boolean)
+    .join("\n");
   const summaryStep = (
     <>
       <StepHead
@@ -1149,12 +1170,33 @@ export function KitchenConstructor({
           .join(" + ")} мм, ${plural(bodies, ["блок", "блока", "блоков"])}`}
       />
       {estimate ? (
-        <EstimateRows estimate={estimate} fittings={fittingsCost} />
+        <EstimateRows
+          estimate={estimate}
+          fittings={fittingsCost}
+          scope={priceScope}
+          excluded={excluded}
+        />
       ) : null}
-      <p className="text-[12px] leading-5 text-[var(--muted)]">
-        Здесь показана предварительная смета с фурнитурой. Калькулятор распила
-        считает плиты и обработку без стоимости фурнитуры. Столешница, ХДФ и
-        техника считаются отдельно.
+      <div className="grid gap-1.5">
+        <a
+          className={secondaryButton}
+          href={
+            companyContacts.whatsapp +
+            "?text=" +
+            encodeURIComponent(measurement)
+          }
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Получить расчёт после замера
+        </a>
+        <p className="text-center text-xs text-[var(--muted)]">
+          Откроется WhatsApp с параметрами кухни
+        </p>
+      </div>
+      <p className="text-[13px] leading-5 text-[var(--muted)]">
+        В смету входит только фурнитура с ценой из каталога. В распиле к плитам
+        и обработке добавится ХДФ 3 мм. Фурнитуру заказывают отдельно.
       </p>
       <SiteNotes notes={siteNotes} />
       <SiteQuestions questions={questions} />
@@ -1195,22 +1237,10 @@ export function KitchenConstructor({
         basePrice={total}
         getImage={() => sceneApi.current?.snapshot({ labels: false }) ?? null}
       />
-      {!sameDecor ? (
-        <div className="grid gap-2 rounded-xl bg-[var(--surface)] p-3">
-          <p className="text-[13px] leading-5">
-            Корпуса и фасады разного цвета — это две заявки. Сначала отправьте
-            корпуса кнопкой внизу, потом вернитесь за фасадами.
-          </p>
-          <button
-            type="button"
-            disabled={blocked}
-            onClick={() => send("facade")}
-            className={secondaryButton}
-          >
-            Фасады и цоколь в распил
-          </button>
-        </div>
-      ) : null}
+      <p className="text-[13px] leading-5">
+        Одна заявка и общая сумма за распил. Для каждого материала своя карта.
+        Повторная передача заменит детали этой кухни и сохранит ручные строки.
+      </p>
       <div>
         {fittings.length > 0 ? (
           <More title="Фурнитура в корзину">
@@ -1673,37 +1703,15 @@ export function KitchenConstructor({
       ) : null}
       {selectedParts.length > 0 ? (
         <div className="grid gap-2 sm:grid-cols-2">
-          {sameDecor ? (
-            <button
-              type="button"
-              disabled={selectedProblems.length > 0}
-              onClick={() => send("all", selectedModule.code)}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-4 text-[13px] font-semibold text-[var(--accent-ink)] disabled:opacity-40 sm:col-span-2"
-            >
-              <Scissors className="size-4" />
-              Блок {selectedModule.code} в распил
-            </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                disabled={selectedProblems.length > 0}
-                onClick={() => send("body", selectedModule.code)}
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-4 text-[13px] font-semibold text-[var(--accent-ink)] disabled:opacity-40"
-              >
-                <Scissors className="size-4" />
-                Корпус {selectedModule.code} в распил
-              </button>
-              <button
-                type="button"
-                disabled={selectedProblems.length > 0}
-                onClick={() => send("facade", selectedModule.code)}
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-[color:var(--line-strong)] px-4 text-[13px] font-semibold disabled:opacity-40"
-              >
-                Фасады {selectedModule.code} в распил
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            disabled={blocked}
+            onClick={() => send(selectedModule.code)}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-4 text-[13px] font-semibold text-[var(--accent-ink)] disabled:opacity-40 sm:col-span-2"
+          >
+            <Scissors className="size-4" />
+            Блок {selectedModule.code} в распил
+          </button>
         </div>
       ) : null}
     </section>
@@ -1725,12 +1733,12 @@ export function KitchenConstructor({
   const next = last ? (
     <button
       type="button"
-      disabled={blocked}
-      onClick={() => send(sameDecor ? "all" : "body")}
-      className={primaryButton}
+      disabled={blocked || !result.parts.length}
+      onClick={() => send()}
+      className={cn(primaryButton, "px-3 text-[14px]")}
     >
       <Scissors className="size-4" />
-      {sameDecor ? "В распил" : "Корпуса в распил"}
+      Вся кухня в распил
     </button>
   ) : (
     <button
@@ -1750,85 +1758,106 @@ export function KitchenConstructor({
       style={{ scrollMarginTop: 12 }}
     >
       <div className={cn(styles.stage, styles.stageTall)}>
-        <FurnitureScene
-          backWall={false}
-          boxes={boxes}
-          highlight={highlight}
-          onBoxClick={clickBox}
-          inspection
-          // Открытые двери не должны отодвигать камеру: кадр по стенам.
-          framingKey={`${spec.layout}/${walls.map((wall) => wall.length).join("x")}/${spec.topBottom + spec.topHeight}`}
-          onScenePick={(pick) => {
-            if (armed) placeBlock(armed, pick);
-          }}
-          apiRef={sceneApi}
-          overlay={
-            <>
-              {selectedModule && !armed ? (
-                <BlockToolbar
-                  row={selectedModule.row}
-                  type={selectedModule.type}
-                  code={selectedModule.code}
-                  label={selectedModule.label}
-                  width={selectedModule.width}
-                  first={selectedModule.index === 0}
-                  last={selectedModule.index === selectedRowLength - 1}
-                  onMove={(by) =>
-                    editSelected((list, index) => {
-                      const next = [...list];
-                      const [moved] = next.splice(index, 1);
-                      next.splice(index + by, 0, moved);
-                      return next;
-                    }, selectedModule.index + by)
-                  }
-                  onWidth={(width) =>
-                    editSelected((list, index) =>
-                      list.map((item, at) =>
-                        at === index ? { ...item, width } : item,
-                      ),
-                    )
-                  }
-                  onRemove={() =>
-                    editSelected(
-                      (list, index) => list.filter((_, at) => at !== index),
-                      null,
-                    )
-                  }
-                  onClose={() => setSelected(null)}
-                />
-              ) : null}
-              <BlockTray
-                row={trayRow}
-                onRowChange={setTrayRow}
-                armed={armed}
-                onArm={setArmed}
-                onDrop={(type, x, y) =>
-                  placeBlock(type, sceneApi.current?.pickAt?.(x, y) ?? null)
-                }
-              />
-            </>
-          }
-          tones={tones}
-          handleTone={TONE_FACADE}
-          handlePlacement={kitchenHandlePlacement}
-          viewDirection={KITCHEN_VIEWS[spec.layout]}
-          className="h-full"
-        />
-        <button
-          type="button"
-          onClick={() => setDoorsOpen(!doorsOpen)}
-          aria-label={doorsOpen ? "Закрыть все двери" : "Открыть все двери"}
-          className="absolute top-3 right-14 inline-flex h-9 items-center gap-1.5 rounded-full bg-white/90 px-3 text-[13px] font-medium shadow-sm"
-        >
-          {doorsOpen ? (
-            <DoorClosed className="size-4" />
-          ) : (
-            <DoorOpen className="size-4" />
-          )}
-          <span className="max-sm:sr-only">
-            {doorsOpen ? "Закрыть всё" : "Открыть всё"}
-          </span>
-        </button>
+        {plan !== "3d" ? (
+          <KitchenPlan
+            walls={walls}
+            modules={result.modules}
+            selected={selected}
+            failed={plan === "failed"}
+            onReturn={() => setPlan("3d")}
+            onSelect={(code) => {
+              setSelected(code);
+              bodyRef.current?.scrollTo({ top: 0 });
+            }}
+          />
+        ) : (
+          <>
+            <FurnitureScene
+              onPlan={() => {
+                setArmed(null);
+                setPlan("2d");
+              }}
+              onUnavailable={() => setPlan("failed")}
+              backWall={false}
+              boxes={boxes}
+              highlight={highlight}
+              onBoxClick={clickBox}
+              inspection
+              // Открытые двери не должны отодвигать камеру: кадр по стенам.
+              framingKey={`${spec.layout}/${walls.map((wall) => wall.length).join("x")}/${spec.topBottom + spec.topHeight}`}
+              onScenePick={(pick) => {
+                if (armed) placeBlock(armed, pick);
+              }}
+              apiRef={sceneApi}
+              overlay={
+                <>
+                  {selectedModule && !armed ? (
+                    <BlockToolbar
+                      row={selectedModule.row}
+                      type={selectedModule.type}
+                      code={selectedModule.code}
+                      label={selectedModule.label}
+                      width={selectedModule.width}
+                      first={selectedModule.index === 0}
+                      last={selectedModule.index === selectedRowLength - 1}
+                      onMove={(by) =>
+                        editSelected((list, index) => {
+                          const next = [...list];
+                          const [moved] = next.splice(index, 1);
+                          next.splice(index + by, 0, moved);
+                          return next;
+                        }, selectedModule.index + by)
+                      }
+                      onWidth={(width) =>
+                        editSelected((list, index) =>
+                          list.map((item, at) =>
+                            at === index ? { ...item, width } : item,
+                          ),
+                        )
+                      }
+                      onRemove={() =>
+                        editSelected(
+                          (list, index) => list.filter((_, at) => at !== index),
+                          null,
+                        )
+                      }
+                      onClose={() => setSelected(null)}
+                    />
+                  ) : null}
+                  <BlockTray
+                    row={trayRow}
+                    onRowChange={setTrayRow}
+                    armed={armed}
+                    onArm={setArmed}
+                    onDrop={(type, x, y) =>
+                      placeBlock(type, sceneApi.current?.pickAt?.(x, y) ?? null)
+                    }
+                  />
+                </>
+              }
+              tones={tones}
+              handleTone={TONE_FACADE}
+              handlePlacement={kitchenHandlePlacement}
+              viewDirection={KITCHEN_VIEWS[spec.layout]}
+              className="h-full"
+            />
+            <button
+              type="button"
+              onClick={() => setDoorsOpen(!doorsOpen)}
+              aria-label={doorsOpen ? "Закрыть все двери" : "Открыть все двери"}
+              className="absolute top-3 right-14 inline-flex h-9 items-center gap-1.5 rounded-full bg-white/90 px-3 text-[13px] font-medium shadow-sm"
+            >
+              {doorsOpen ? (
+                <DoorClosed className="size-4" />
+              ) : (
+                <DoorOpen className="size-4" />
+              )}
+              <span className="max-sm:sr-only">
+                {doorsOpen ? "Закрыть всё" : "Открыть всё"}
+              </span>
+            </button>
+          </>
+        )}
       </div>
 
       <div className={styles.panel}>
@@ -1837,7 +1866,7 @@ export function KitchenConstructor({
           current={view}
           onStep={go}
         />
-        <div ref={bodyRef} className={styles.body}>
+        <div ref={bodyRef} className={cn(styles.body, styles.kitchenBody)}>
           {blocked && !selectedModule ? (
             <ul className="grid gap-1 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[13px] leading-5 text-amber-900">
               {result.problems.map((problem) => (
@@ -1854,6 +1883,8 @@ export function KitchenConstructor({
           {stepContent}
         </div>
         <PriceBar
+          scope={estimate ? priceScope : undefined}
+          excluded={estimate ? excluded : undefined}
           price={total !== null ? `≈ ${formatSom(total)}` : "Цена в распиле"}
           meta={[
             estimate

@@ -85,8 +85,9 @@ export async function getConstructorDecors(): Promise<ConstructorDecor[]> {
     const thickness = thicknessById.get(preset.materialId) ?? null;
     // Корпус и фасады — из плиты от 10 мм; ХДФ и тонкие плиты не подходят.
     if (!thickness || thickness < 10) return [];
-    if (seen.has(preset.label)) return [];
-    seen.add(preset.label);
+    const key = JSON.stringify([preset.label, thickness, preset.sheetPresetId]);
+    if (seen.has(key)) return [];
+    seen.add(key);
     const isCatalog = !preset.id.startsWith("manual:");
     const extra = images.get(preset.id);
     return [

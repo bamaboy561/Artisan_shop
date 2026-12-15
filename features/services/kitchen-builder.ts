@@ -21,7 +21,7 @@ import {
   type CabinetSpec,
   type CabinetSheets,
 } from "./cabinet-builder";
-import { FALLBACK_SHEET, usableSheet } from "./sheet-fit";
+import { FALLBACK_SHEET, fitsSheet, usableSheet } from "./sheet-fit";
 import {
   liftSystemProblem,
   type CabinetHardware,
@@ -449,8 +449,10 @@ export function kitchenWalls(spec: KitchenSpec): KitchenWall[] {
 export function buildKitchen(
   spec: KitchenSpec,
   thickness: number,
+  facadeThickness?: number,
 ): KitchenResult {
-  const t = thickness > 0 ? thickness : 16;
+  const bodyThickness = thickness > 0 ? thickness : 16;
+  const t = facadeThickness ?? bodyThickness;
   const walls = kitchenWalls(spec);
   const problems: string[] = [];
   const modules: KitchenPlaced[] = [];
@@ -603,7 +605,9 @@ export function buildKitchen(
         cabinetSpec.youthSetup = item.youthSetup;
         cabinetSpec.boxHeight = item.boxHeight;
       }
-      const result = cabinetSpec ? buildCabinet(cabinetSpec, t) : null;
+      const result = cabinetSpec
+        ? buildCabinet(cabinetSpec, bodyThickness, t)
+        : null;
       if (result) {
         for (const problem of result.problems)
           problems.push(`${code}: ${problem}`);
@@ -730,7 +734,9 @@ export function buildKitchen(
         default:
           break;
       }
-      const result = cabinetSpec ? buildCabinet(cabinetSpec, t) : null;
+      const result = cabinetSpec
+        ? buildCabinet(cabinetSpec, bodyThickness, t)
+        : null;
       if (result) {
         for (const problem of result.problems)
           problems.push(`${code}: ${problem}`);
@@ -929,7 +935,8 @@ export function buildKitchen(
     while (rest > 0.5) {
       const length = Math.min(
         rest,
-        usableSheet(spec.sheets?.body ?? FALLBACK_SHEET).length - 50,
+        usableSheet(spec.sheets?.facade ?? spec.sheets?.body ?? FALLBACK_SHEET)
+          .length - 50,
       );
       plinthPieces.set(
         round(length),
@@ -951,6 +958,16 @@ export function buildKitchen(
     }
   }
 
+  for (const p of parts) {
+    if (!/: (фасад посудомойки|фальшпанель|цоколь)/.test(p.title)) continue;
+    if (
+      !fitsSheet(
+        { ...p, grain: p.fixedGrain ? "fixed" : "free" },
+        spec.sheets?.facade ?? spec.sheets?.body ?? FALLBACK_SHEET,
+      )
+    )
+      problems.push(`${p.title} не помещается на лист фасадов.`);
+  }
   return {
     modules,
     parts: mergeParts(parts),

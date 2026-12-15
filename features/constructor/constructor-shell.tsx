@@ -115,11 +115,15 @@ function useBottomDockOffset() {
 // прилипает к низу экрана над нижним меню сайта.
 export function PriceBar({
   price,
+  scope,
+  excluded,
   meta,
   onBack,
   next,
 }: {
   price: string;
+  scope?: string;
+  excluded?: string;
   meta: string;
   onBack?: () => void;
   next: ReactNode;
@@ -127,7 +131,16 @@ export function PriceBar({
   const barRef = useBottomDockOffset();
   return (
     <div ref={barRef} className={styles.bar}>
-      <div className={cn(styles.barInner, "flex flex-wrap items-center gap-3")}>
+      <div
+        className={cn(
+          styles.barInner,
+          "flex flex-wrap items-center",
+          scope ? "gap-2" : "gap-3",
+        )}
+      >
+        {scope && (
+          <p className="w-full text-[12px] leading-4 font-medium">{scope}</p>
+        )}
         {onBack ? (
           <button
             type="button"
@@ -149,6 +162,11 @@ export function PriceBar({
           </p>
         </div>
         <div className="ml-auto shrink-0">{next}</div>
+        {excluded && (
+          <p className="w-full text-[12px] leading-4 text-[var(--muted)]">
+            {excluded}
+          </p>
+        )}
       </div>
     </div>
   );
@@ -461,8 +479,12 @@ const meters = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
 export function EstimateRows({
   estimate,
   fittings,
+  scope,
+  excluded,
 }: {
   estimate: Estimate;
+  scope?: string;
+  excluded?: string;
   fittings: number;
 }) {
   return (
@@ -488,11 +510,21 @@ export function EstimateRows({
       {fittings > 0 ? (
         <CostRow label="Фурнитура" value={formatSom(fittings)} />
       ) : null}
-      <CostRow
-        label="Итого"
-        value={formatSom(estimate.total + fittings)}
-        strong
-      />
+      {scope ? (
+        <div className="mt-3 border-t border-[var(--line)] pt-3">
+          <p className="text-[14px] font-medium">{scope}</p>
+          <p className="my-1 text-2xl font-semibold">
+            {formatSom(estimate.total + fittings)}
+          </p>
+          <p className="text-[13px] leading-5">{excluded}</p>
+        </div>
+      ) : (
+        <CostRow
+          label="Итого"
+          value={formatSom(estimate.total + fittings)}
+          strong
+        />
+      )}
     </div>
   );
 }

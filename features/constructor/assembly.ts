@@ -329,6 +329,8 @@ const bottomNails = (result: CabinetResult) =>
     0,
   );
 const isDrawerFront = (title: string) => /: фасад ящика/.test(title);
+export const needsHandle = (title: string) =>
+  hasHandle(title) || isDrawerFront(title) || /: фасад посудомойки/.test(title);
 
 const FITTING_ORDER: FittingKey[] = [
   "confirmat",

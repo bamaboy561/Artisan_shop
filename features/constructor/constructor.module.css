@@ -88,6 +88,9 @@
 
 @media (max-width: 1023px) {
   /* --dock — высота нижнего меню сайта, если оно сейчас видно. */
+  .body.kitchenBody {
+    padding-bottom: 230px;
+  }
   .bar {
     position: fixed;
     right: 0;
