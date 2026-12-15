@@ -39,6 +39,7 @@ export type FittingKey =
   | "ledStrip"
   | "slide"
   | "slideScrew"
+  | "runnerScrew"
   | "slideRight"
   | "drawerCatch"
   | "drawerCatchRight"
@@ -75,6 +76,7 @@ export type FittingLine = {
   // Слова для поиска товара в каталоге фурнитуры.
   search: RegExp;
   slideLength?: number;
+  runnerId?: import("../services/hardware-systems").DrawerSystemId;
   requiredBrand?: string;
 };
 
@@ -170,6 +172,11 @@ const FITTING_INFO: Record<
     label: "Направляющая, правая",
     note: "по одной на ящик",
     search: /направляющ.*прав/i,
+  },
+  runnerScrew: {
+    label: "Саморез для направляющих Hettich",
+    note: "4×16 мм",
+    search: /саморез/i,
   },
   slideScrew: {
     label: "Саморез для направляющих",
@@ -338,6 +345,7 @@ const FITTING_ORDER: FittingKey[] = [
   "drawerCatch",
   "drawerCatchRight",
   "slideScrew",
+  "runnerScrew",
   "spacerScrew",
   "frontScrew",
   "handle",
@@ -469,6 +477,8 @@ function splitHanded(
     const handed =
       (line.key === "slide" && system.handed) ||
       (line.key === "drawerCatch" && system.catch);
+    if (line.key === "slide" || line.key === "drawerCatch")
+      line = { ...line, runnerId: system.id };
     if (!handed) return [line];
     const right: FittingKey =
       line.key === "slide" ? "slideRight" : "drawerCatchRight";
@@ -561,7 +571,18 @@ export function cabinetFittings(
   if (result.drawers && result.drawers.slide > 0) {
     const { count: drawers } = result.drawers;
     add("slide", drawers);
-    add("slideScrew", drawers * 12);
+    const plan = result.drawers.drilling;
+    if (plan && !plan.warning) {
+      const hettich = result.drawers.system.startsWith("hettich-");
+      add(
+        hettich ? "runnerScrew" : "slideScrew",
+        drawers * 2 * plan.cabinet.length,
+      );
+      add(
+        "slideScrew",
+        drawers * 2 * (plan.side.length + (plan.catches?.x.length ?? 0)),
+      );
+    } else add("slideScrew", drawers * 12);
     add("frontScrew", drawers * 4);
     add("backNail", bottomNails(result));
     // Выдвижные полки купе на тех же направляющих.
@@ -704,7 +725,7 @@ export function cabinetFittings(
       ...FITTING_INFO[key],
       ...hardwareInfo(key, spec.hardware),
       ...(notes[key] ? { note: notes[key] } : {}),
-      ...(key === "slide" && result.drawers
+      ...((key === "slide" || key === "drawerCatch") && result.drawers
         ? { slideLength: result.drawers.slide }
         : {}),
       count: counts.get(key)!,
@@ -841,6 +862,8 @@ export function cabinetAssembly(
     .filter((part) =>
       [
         "ящик стенка",
+        "ящик задняя стенка",
+        "выдвижная полка задняя стенка",
         "выдвижная полка стенка",
         "ящик дно",
         "выдвижная полка дно",
@@ -1075,13 +1098,16 @@ export function cabinetAssembly(
   const drawers = result.drawers;
   const trays = drawers?.trays ?? 0;
   const boxSideKinds = kindsWhere(
-    (kind) => kind === "ящик боковина" || kind === "выдвижная полка боковина",
+    (kind) =>
+      kind.startsWith("ящик боковина") || kind === "выдвижная полка боковина",
   );
   const boxKinds = [
     ...boxSideKinds,
     ...kindsWhere(
       (kind) =>
         kind === "ящик стенка" ||
+        kind === "ящик задняя стенка" ||
+        kind === "выдвижная полка задняя стенка" ||
         kind === "выдвижная полка стенка" ||
         kind === "ящик дно" ||
         kind === "выдвижная полка дно",
@@ -1109,7 +1135,7 @@ export function cabinetAssembly(
       title: "Соберите короба ящиков",
       text: `Соберите ${boxes} ${boxes === 1 ? "короб" : boxes < 5 ? "короба" : "коробов"}: стенки между боковинами на конфирматах через отверстия Ø7. ${
         undermount && system.box
-          ? `Под ${system.label} дно из плиты корпуса: вставьте его между боковинами и стенками на ${system.box.bottomRecess} мм выше низа короба (там пройдёт направляющая) и закрутите конфирматы через нижние отверстия Ø7 боковин. В заднем торце каждой боковины — отверстие Ø${system.box.hook.diameter} под крючок направляющей (второе такое же — в переднем торце, оно уйдёт под фасад). Фиксаторы прикрутите снизу дна у передних углов.${system.verify ? ` ${system.verify}` : ""}`
+          ? `Дно и обе стенки поднимите на ${system.box.bottomRecess} мм от низа боковин. Дно закрепите через нижние отверстия Ø7. Крючки входят снаружи в заднюю стенку. Фиксаторы ставятся снизу передней стенки. ${drawers.drilling?.warning ?? (kupe ? "Вкладная установка требует отдельной разметки по шаблону." : "")}`
           : `Проверьте диагонали и прибейте снизу дно ХДФ ${bottoms}.`
       }${trays > 0 ? ` Низкие короба по ${KUPE_TRAY_BOX} мм — выдвижные полки без фасада.` : ""}`,
       shown: boxKinds,
@@ -1147,18 +1173,23 @@ export function cabinetAssembly(
     steps.push({
       title: "Поставьте ящики на направляющие",
       text: undermount
-        ? `Прикрутите направляющие ${drawers.slide} мм к ${kupe ? "стенкам секции (или проставкам) по разметке" : "боковинам корпуса по кернениям (первое в 37 мм от переднего края)"}, низ направляющей на уровне низа короба: ${[
-            ...new Set(boxBottoms.map((at) => Math.round(at))),
+        ? `Направляющие ${drawers.slide} мм. ${kupe ? "Вкладной монтаж по шаблону на стенках секции или проставках." : "От переднего края по схеме выбранной длины."} Высота осей от низа корпуса — ${[
+            ...new Set(
+              boxBottoms.map((at) =>
+                Number((at + (system.screwLine ?? 0)).toFixed(1)),
+              ),
+            ),
           ]
             .sort((a, b) => a - b)
             .join(
               ", ",
-            )} мм от пола (снизу вверх). Прикрутите фиксаторы снизу короба спереди, положите короб на выдвинутые направляющие и задвиньте до щелчка.`
-        : `Разделите направляющие ${drawers.slide} мм на половины. Узкие прикрутите к боковинам коробов по центру высоты, широкие — к ${kupe ? "стенкам секции (или проставкам) по разметке" : "боковинам корпуса по кернениям (первое в 37 мм от переднего края)"}, центр направляющей от пола: ${[
+            )} мм (снизу вверх). Прикрутите фиксаторы снизу короба спереди, положите короб на выдвинутые направляющие и задвиньте до щелчка.`
+        : (drawers.drilling?.warning ??
+          `Разделите направляющие ${drawers.slide} мм на половины. Узкие прикрутите к боковинам коробов по центру высоты, широкие — к ${kupe ? "стенкам секции (или проставкам) по разметке" : "боковинам корпуса по кернениям"}, центр направляющей от пола: ${[
             ...new Set(centers.map((at) => Math.round(at))),
           ]
             .sort((a, b) => a - b)
-            .join(", ")} мм (снизу вверх). Вставьте короба до щелчка.`,
+            .join(", ")} мм (снизу вверх). Вставьте короба до щелчка.`),
       shown: [...withShelves, ...spacerKinds, ...boxKinds],
       added: boxKinds,
       fittings: [
@@ -1167,6 +1198,7 @@ export function cabinetAssembly(
         ...item("drawerCatch", count("drawerCatch")),
         ...item("drawerCatchRight", count("drawerCatchRight")),
         ...item("slideScrew", count("slideScrew")),
+        ...item("runnerScrew", count("runnerScrew")),
       ],
     });
     if (frontKinds.length > 0) {

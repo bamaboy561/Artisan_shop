@@ -37,7 +37,8 @@ export function mapDrilling(box: InspectionBox, part: CabinetPart, t: number) {
   } else if (fits(w, l, t) && /: (дверь|фасад)/.test(part.title)) {
     project = (x, y, z) => [y, x, z];
   } else if (fits(l, w, t)) {
-    project = (x, y, z) => [x, y, z];
+    const front = /: (ящик|выдвижная полка) стенка/.test(part.title);
+    project = (x, y, z) => [x, y, front ? t - z : z];
   } else return []; // Не угадываем положение сверлений на сборных деталях.
 
   return hardwareHoles(part.hardware, l, w, t).map((hole): BazisHole => {

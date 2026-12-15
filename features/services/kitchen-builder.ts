@@ -1,3 +1,4 @@
+import type { RunnerTools, YouthSetup } from "./runner-drilling";
 // Кухня целиком: прямая, угловая или П-образная. Вдоль каждой стены ряд
 // нижних модулей (тумбы и пеналы) и ряд верхних (навесные шкафы). Каждый
 // модуль с корпусом собирается конструктором корпуса (buildCabinet), так
@@ -153,6 +154,8 @@ export type DrawerOptions = {
   drawers?: number;
   drawerSystem?: DrawerSystemId;
   slideLength?: number;
+  runnerTools?: RunnerTools;
+  youthSetup?: YouthSetup;
   boxHeight?: number;
 };
 export type KitchenModule<T> = { type: T; width: number } & DrawerOptions;
@@ -596,6 +599,8 @@ export function buildKitchen(
             drawers: item.drawerSystem,
           };
         cabinetSpec.slideLength = item.slideLength;
+        cabinetSpec.runnerTools = item.runnerTools;
+        cabinetSpec.youthSetup = item.youthSetup;
         cabinetSpec.boxHeight = item.boxHeight;
       }
       const result = cabinetSpec ? buildCabinet(cabinetSpec, t) : null;

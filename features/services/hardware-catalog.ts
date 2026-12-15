@@ -20,6 +20,7 @@ import {
   type HardwareItem,
   type PartSide,
 } from "./drilling-hardware";
+import { runnerPlan, punch } from "./runner-drilling";
 import { connectorModel } from "./connector-models";
 import { minifixPlaces } from "./drilling-templates";
 import { hingeModel, type HingeMount } from "./hinge-models";
@@ -222,25 +223,25 @@ const nominalLength = (name: string) => {
   return match ? Number(match[1]) : null;
 };
 
-// Hettich eShop, «Hole spacing b1»: Quadro V6 YOU M и Quadro 25 YOU S,
-// 300 → 160, 350/400 → 224, 450/500 → 256 мм (артикулы 9256856–9256917,
-// 9318634–9318642). Первое кернение — на линии 37 мм от переднего края.
-const QUADRO_B1: Record<number, number> = {
-  270: 160,
-  300: 160,
-  350: 224,
-  400: 224,
-  450: 256,
-  500: 256,
-  550: 256,
-  600: 256,
-};
-
-function slideMake(length: number | null, b1?: number): CatalogMake {
+function slideMake(name: string): CatalogMake | null {
+  const length = nominalLength(name);
+  if (!length) return null;
+  const system = /actro you l/i.test(name)
+    ? "hettich-actro-you"
+    : /quadro v6/i.test(name)
+      ? "hettich-quadro-v6-you"
+      : /quadro 25/i.test(name)
+        ? "hettich-quadro-25-you"
+        : /so-class/i.test(name)
+          ? "samet-so-class"
+          : "samet-smart";
+  const plan = runnerPlan(system, length);
+  if (plan.warning || !plan.cabinet.length) return null;
   return (side, _t, variant) => ({
     ...createHardware("slide", variant === "side" ? "top" : side),
-    ...(length ? { spacing: length } : {}),
-    ...(b1 ? { depths: [37, 37 + b1] } : {}),
+    spacing: length,
+    depths: plan.cabinet,
+    holes: [{ ...punch }],
   });
 }
 
@@ -611,38 +612,33 @@ export const CATALOG_FAMILIES: CatalogFamily[] = [
   {
     id: "slide-quadro",
     group: "Направляющие и ящики",
-    title: "Hettich Quadro YOU (V6 YOU M, 25 YOU S)",
+    title: "Hettich Actro YOU L и Quadro YOU Silent System",
     status: "maker",
-    note: "На боковину: два кернения на высоте ящика — 37 мм от переднего края и 37 + b1 (300 мм → 160, 350–400 → 224, 450–500 → 256).",
-    source: `${HETTICH_SHOP}: Hole spacing b1`,
-    make: (name) => {
-      const length = nominalLength(name);
-      return slideMake(length, length ? QUADRO_B1[length] : undefined);
-    },
-    match: /quadro (v6 )?(25 )?you/i,
-  },
-  {
-    id: "slide-hettich-other",
-    group: "Направляющие и ящики",
-    title: "Hettich Actro YOU, Quadro V6 470, КА 5740",
-    status: "typical",
-    note: "На боковину: кернения на высоте ящика — 37 мм от переднего края и дальше по сетке 32 мм в пределах длины.",
-    source:
-      "сетка 37/32; расстояние b1 для этих артикулов Hettich в карточке не даёт",
-    make: (name) => slideMake(nominalLength(name)),
-    match: /actro you l|quadro v6 (silent|push)|КА 5740, номинальная/i,
-  },
-  {
-    id: "slide-samet-nuomi",
-    group: "Направляющие и ящики",
-    title:
-      "Направляющие Samet и Nuomi (SMART, PUSH OPEN, SO-CLASS, FLOWBOX, MEHR, YOUTH)",
-    status: "typical",
-    note: "На боковину: кернения на высоте ящика — 37 мм от переднего края и дальше по сетке 32 мм. Samet и Nuomi своих расстояний не публикуют.",
-    source: "сетка 37/32",
-    make: (name) => slideMake(nominalLength(name)),
+    note: "Боковина корпуса. Задайте высоту оси от низа боковины. Глубины кернений от передней кромки зависят от модели и длины. Только накладной фасад.",
+    source: "Hettich Runner systems for wooden drawers, стр. 9 и 26",
+    make: slideMake,
     match:
-      /направляющ[а-яё]* (smart|для ящиков|nuomi)|направляющие nuomi|so-class|flowbox/i,
+      /actro you l .*40\s*кг.*silent system|quadro (v6 you m|25 you s).*silent system/i,
+  },
+  {
+    id: "slide-samet",
+    group: "Направляющие и ящики",
+    title: "Samet SMART Full Lock-Fix и SO-CLASS Soft Close 46",
+    status: "maker",
+    note: "Боковина корпуса. Задайте высоту оси от низа боковины. Кернения от передней кромки для выбранной длины.",
+    source: "Samet 84312140, стр. 8 и каталог Samet, стр. 80",
+    make: slideMake,
+    match: /направляющая smart полного выдвижения|so-class.*soft close 46-/i,
+  },
+  {
+    id: "slide-other",
+    group: "Направляющие и ящики",
+    title: "Другие направляющие",
+    status: "unknown",
+    note: "Для этой модификации требуется отдельная схема производителя.",
+    source: "—",
+    match:
+      /quadro (v6 )?(25 )?you|actro you l|quadro v6 (silent|push)|КА 5740, номинальная|направляющ[а-яё]* (smart|для ящиков|nuomi)|направляющие nuomi|so-class|flowbox/i,
   },
   {
     id: "drawer-box",

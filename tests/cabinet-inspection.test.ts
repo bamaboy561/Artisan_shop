@@ -36,7 +36,7 @@ test("чашки у оси петель, направляющие под под�
   const boxes = model();
   const runners = boxes.filter((b) => b.runner);
   assert.equal(runners.length, 4);
-  assert.ok(runners.every((b) => b.runner?.recess === 13));
+  assert.ok(runners.every((b) => b.runner?.recess === 12));
   const shelf = boxes.find((b) => b.info?.name.endsWith(": полка над ящиками"));
   assert.equal(shelf?.matrix[7], result.drawers!.shelfAt);
   assert.ok(shelf && shelf.matrix[7] >= result.drawers!.boxesAt[1] + result.drawers!.boxHeight);

@@ -266,7 +266,9 @@ export function buildCabinetModel(
   const drawers = kupe ? null : result.drawers;
   if (drawers) {
     const front = byTitle("фасад ящика");
-    const boxSide = byTitle("ящик боковина");
+    const boxSide = byTitle("ящик боковина")??byTitle("ящик боковина левая");
+    const rightSide=byTitle("ящик боковина правая")??boxSide;
+    const rearWall=byTitle("ящик задняя стенка");
     const boxWall = byTitle("ящик стенка");
     const system = drawerSystem(drawers.system);
     const left = t + (W - 2 * t - drawers.boxWidth) / 2;
@@ -290,7 +292,7 @@ export function buildCabinetModel(
         );
       }
       if (front) boxes[first].motionKey = motionKey;
-      if (!boxSide || !boxWall) return;
+      if (!boxSide || !boxWall || !rightSide) return;
       const sideStart = boxes.length;
       const y = drawers.boxesAt[index];
       const h = drawers.boxHeight;
@@ -314,27 +316,27 @@ export function buildCabinetModel(
           h,
           drawers.boxLength,
           TONE_BODY,
-          info(boxSide, "Ящик", body),
+          info(rightSide, "Ящик", body),
         ),
         brick(
           left + t,
-          y,
+          y+h-boxWall.width,
           z - t,
           drawers.boxWidth - 2 * t,
-          h,
+          boxWall.width,
           t,
           TONE_BODY,
           info(boxWall, "Ящик", body),
         ),
         brick(
           left + t,
-          y,
+          y+h-boxWall.width,
           back,
           drawers.boxWidth - 2 * t,
-          h,
+          boxWall.width,
           t,
           TONE_BODY,
-          info(boxWall, "Ящик", body),
+          info(rearWall??boxWall, "Ящик", body),
         ),
       );
       for (const right of [false, true]) {
@@ -819,6 +821,7 @@ function kupeInterior(
     ) => {
       const boxSide = byTitle(`${kind} боковина${suffix}`);
       const boxWall = byTitle(`${kind} стенка${suffix}`);
+      const rearWall=byTitle(`${kind} задняя стенка${suffix}`);
       if (!boxSide || !boxWall) return;
       const back = z - drawers.boxLength;
       const sideStart = boxes.length;
@@ -847,23 +850,23 @@ function kupeInterior(
         ),
         brick(
           left + t,
-          y,
+          y+h-boxWall.width,
           z - t,
           box.boxWidth - 2 * t,
-          h,
+          boxWall.width,
           t,
           TONE_BODY,
           info(boxWall, label, body),
         ),
         brick(
           left + t,
-          y,
+          y+h-boxWall.width,
           back,
           box.boxWidth - 2 * t,
-          h,
+          boxWall.width,
           t,
           TONE_BODY,
-          info(boxWall, label, body),
+          info(rearWall??boxWall, label, body),
         ),
       );
       const system = drawerSystem(drawers.system);

@@ -280,21 +280,19 @@ test("hinges: each brand drills its own fixing pattern next to the cup", () => {
 test("drawer runners are drilled on the cabinet sides by system", () => {
   const side = (spec: CabinetSpec) =>
     holesOf(partOf(spec, ": боковина левая")).filter(
-      (hole) => hole.kind === "face" && hole.diameter === 3,
-    ) as Array<{ x: number; y: number }>;
-  const ball = buildCabinet(base, 16);
-  const ballHoles = side(base);
-  // По 3 кернения на ящик: 37 мм от переднего торца, середина, конец.
-  assert.equal(ballHoles.length, 9);
-  const first = ball.drawers!;
-  const ballLine = first.boxesAt[0] + first.boxHeight / 2;
-  assert.ok(ballHoles.some((hole) => Math.abs(hole.x - ballLine) < 0.1));
-  assert.ok(ballHoles.every((hole) => (560 - hole.y - 37) % 32 === 0));
-  // Скрытые: линия саморезов в 9 мм над низом короба.
+      (h) => h.kind === "face" && h.diameter === 2,
+    );
+  assert.equal(side(base).length, 0);
+  assert.match(buildCabinet(base, 16).drawers!.drilling!.warning!, /расчёт/);
   const smart = { ...base, hardware: { drawers: "samet-smart" as const } };
   const under = buildCabinet(smart, 16).drawers!;
-  assert.ok(
-    side(smart).some((hole) => Math.abs(hole.x - (under.boxesAt[0] + 9)) < 0.1),
+  assert.equal(side(smart).length, 15);
+  assert.equal(under.boxesAt[0] + 24, 57);
+  assert.deepEqual(
+    side(smart).flatMap((h) =>
+      h.kind === "face" && h.x === 57 ? [560 - h.y] : [],
+    ),
+    [37, 69, 165, 261, 293],
   );
 });
 
@@ -309,15 +307,28 @@ test("undermount box: raised board bottom on confirmats, hook holes, no ХДФ",
   assert.equal(bottom.width, box.boxLength - 32);
   const side = sides(spec);
   const holes = holesOf(side);
-  const hooks = holes.filter(
-    (hole) => hole.kind === "edge" && hole.diameter === 6,
-  ) as Array<{ side: string; position: number; z?: number; depth: number }>;
-  assert.equal(hooks.length, 2);
+  assert.ok(!holes.some((h) => h.diameter === 6));
+  const rear = partOf(spec, "ящик задняя стенка");
+  assert.equal(rear.width, box.boxHeight - 13);
+  assert.equal(rear.quantity, 3);
   assert.deepEqual(
-    hooks.map((hook) => [hook.side, hook.position, hook.z, hook.depth]),
+    holesOf(rear).flatMap((h) =>
+      h.kind === "face" && h.diameter === 6 ? [[h.x, h.y, h.depth]] : [],
+    ),
     [
-      ["left", 11, 7, 10],
-      ["right", 11, 9, 10],
+      [7, 11, 10],
+      [519, 11, 10],
+    ],
+  );
+  assert.deepEqual(
+    holesOf(walls(spec)).flatMap((h) =>
+      h.kind === "edge" && h.side === "bottom" ? [[h.position, h.z]] : [],
+    ),
+    [
+      [9.5, 7.5],
+      [55.5, 7.5],
+      [516.5, 7.5],
+      [470.5, 7.5],
     ],
   );
   // Конфирматы дна: Ø7 насквозь на 13 + 8 мм от низа боковины.

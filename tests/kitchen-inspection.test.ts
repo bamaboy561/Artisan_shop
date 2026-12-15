@@ -35,5 +35,5 @@ test("кухня: присадка, петли и направляющие ви�
   const holes = boxes.reduce((sum, b) => sum + (b.info?.drillHoles?.length ?? 0), 0);
   assert.ok(holes > 0);
   assert.ok(boxes.some((b) => b.hinge));
-  assert.ok(boxes.some((b) => b.runner?.recess === 13));
+  assert.ok(boxes.some((b) => b.runner?.recess === 12));
 });

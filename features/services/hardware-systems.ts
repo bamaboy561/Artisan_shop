@@ -41,39 +41,11 @@ export type DrawerSystem = {
   // низа короба, мм. Шариковая — по центру высоты короба (null),
   // скрытая — у низа: направляющая под дном короба.
   screwLine: number | null;
-  // Короб под скрытые направляющие: дно из плиты корпуса поднято на
-  // bottomRecess над низом боковин (там идёт направляющая), в заднем
-  // торце боковин — отверстие под крючок направляющей.
-  box?: UndermountBox;
-  // Цифры не из чертежа производителя этой системы — сверить по шаблону.
-  verify?: string;
+  box?: { bottomRecess: number; minAxis: number };
 };
 
-export type UndermountBox = {
-  bottomRecess: number;
-  hook: {
-    diameter: number;
-    depth: number;
-    fromOuter: number;
-    fromBottom: number;
-  };
-};
-
-// Деревянный короб под скрытые направляющие (Samet Smart Slide, чертёж
-// 14691085063488: крючок «Ø6x10mm bore for hook», 7 и 11 мм; Hettich
-// BlueJig Actro YOU: сверло 6 мм под крючок C и 2,5 мм под фиксаторы):
-// дно поднято на 13 мм, крючок — Ø6 × 10 в заднем торце боковины, 7 мм от
-// наружной пласти, 11 мм от низа.
-export const UNDERMOUNT_BOX: UndermountBox = {
-  bottomRecess: 13,
-  hook: { diameter: 6, depth: 10, fromOuter: 7, fromBottom: 11 },
-};
-
-// Саморезы скрытой направляющей в боковину корпуса: 9 мм над её низом
-// (Samet Smart Slide, размер «9» на чертеже крепления), по системе 32
-// от 37 мм.
-export const UNDERMOUNT_SCREW_LINE = 9;
-
+// У скрытых систем ось крепления задана от нижней пласти поднятого дна.
+// Выбранный подъём 13 из диапазона 12–13 Hettich, 12 из 10–12 Samet.
 // Поиск левой или правой детали: и название системы, и сторона.
 export function handedSearch(base: RegExp, side: "left" | "right") {
   // «L» / «R» только в конце названия: в «Actro YOU L» буква — модель.
@@ -104,10 +76,8 @@ const ball = {
 const hettichYou = {
   brand: "Hettich",
   kind: "undermount" as const,
-  screwLine: UNDERMOUNT_SCREW_LINE,
-  box: UNDERMOUNT_BOX,
-  verify:
-    "Крючок и высота саморезов — как у Samet Smart Slide; для Hettich сверьте по кондуктору BlueJig Actro YOU.",
+  screwLine: 13 + 9.5,
+  box: { bottomRecess: 13, minAxis: 38 },
   depthReserve: 3,
   boxWidth: (opening: number, t: number) => round(opening - 42 + 2 * t),
   boxLength: (slide: number) => slide - 10,
@@ -119,6 +89,10 @@ const hettichYou = {
   },
 };
 
+const quadroCatch = {
+  label: "Фиксатор Quadro YOU для деревянных ящиков",
+  search: /фиксатор.*quadro\s+you|^фиксаторы,\s*(левый|правый)$/i,
+};
 export const DRAWER_SYSTEMS: Record<DrawerSystemId, DrawerSystem> = {
   ball: {
     id: "ball",
@@ -135,6 +109,7 @@ export const DRAWER_SYSTEMS: Record<DrawerSystemId, DrawerSystem> = {
     label: "Samet SO-CLASS, шариковые с доводчиком",
     hint: "Шариковые 46 мм, сбоку короба, по 13 мм с каждой стороны.",
     ...ball,
+    depthReserve: 3,
     lengths: [350, 400, 450, 500],
     search: /so-?class/i,
   },
@@ -157,31 +132,33 @@ export const DRAWER_SYSTEMS: Record<DrawerSystemId, DrawerSystem> = {
   },
   "hettich-quadro-v6-you": {
     id: "hettich-quadro-v6-you",
-    label: "Hettich Quadro V6 YOU M, скрытые 30 кг",
+    label: "Hettich Quadro V6 YOU M, скрытые 30 кг, Silent System",
     hint: "Под дном, не видно сбоку. Короб уже проёма на 42 мм внутри, короче направляющей на 10 мм.",
     ...hettichYou,
+    catch: quadroCatch,
     lengths: [250, 300, 350, 400, 450, 500],
-    search: /quadro\s+v6\s+you/i,
+    search: /^(?!.*push).*quadro\s+v6\s+you/i,
   },
   "hettich-quadro-25-you": {
     id: "hettich-quadro-25-you",
     label: "Hettich Quadro 25 YOU S, скрытые 25 кг",
     hint: "Под дном, с доводчиком, нагрузка до 25 кг. Короб уже проёма на 42 мм внутри.",
     ...hettichYou,
+    catch: quadroCatch,
     lengths: [400, 450, 500],
     search: /quadro\s+25\s+you/i,
   },
   // Samet Smart Slide: внутренняя ширина ящика = проём − 45, при плите
   // 19 мм − 46 (брошюра Smart Full 84312140). Длина короба NL − 10 —
-  // как у других скрытых направляющих; в тексте брошюры её нет.
+  // размер DD на стр. 6.
   "samet-smart": {
     id: "samet-smart",
     brand: "Samet",
     label: "Samet SMART, скрытые полного выдвижения",
     hint: "Под дном, не видно сбоку. Короб уже проёма на 45 мм внутри.",
     kind: "undermount",
-    screwLine: UNDERMOUNT_SCREW_LINE,
-    box: UNDERMOUNT_BOX,
+    screwLine: 12 + 12,
+    box: { bottomRecess: 12, minAxis: 41 },
     depthReserve: 3,
     boxWidth: (opening, t) => round(opening - (t >= 19 ? 46 : 45) + 2 * t),
     boxLength: (slide) => slide - 10,

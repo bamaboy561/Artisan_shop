@@ -1,3 +1,11 @@
+import {
+  runnerPlan,
+  punch,
+  toolProblem,
+  type RunnerTools,
+  type YouthSetup,
+  type RunnerPlan,
+} from "./runner-drilling";
 // Конструктор корпуса: шкаф, тумба или навесной шкаф по габаритам.
 // Собирает детали с кромкой и присадкой для калькулятора распила.
 //
@@ -421,6 +429,8 @@ export type CabinetSpec = {
   // фасады ящиков занимают всю высоту.
   drawers?: number;
   slideLength?: number;
+  runnerTools?: RunnerTools;
+  youthSetup?: YouthSetup;
   boxHeight?: number;
   // Шкаф-купе: раздвижные двери перед корпусом, по секции на дверь.
   slidingDoors?: 2 | 3 | 4;
@@ -729,6 +739,8 @@ export type CabinetDrawers = {
   // Направляющая (длина, мм) и система. Короб: длина боковин, высота,
   // ширина снаружи; низы коробов от пола.
   slide: number;
+  drilling?: RunnerPlan;
+  tools?: RunnerTools;
   system: DrawerSystemId;
   boxLength: number;
   boxHeight: number;
@@ -1170,11 +1182,7 @@ export function bodyJoints(
 //
 // Под скрытые направляющие (system.box) дно — из плиты корпуса, между
 // боковинами и стенками, поднято на bottomRecess над низом короба (там
-// идёт направляющая) и стоит на конфирматах через боковины. В заднем
-// торце боковины — отверстие под крючок направляющей. Боковины в паре
-// зеркальные, а деталь одна: крючок сверлим в обоих торцах по диагонали
-// (у левой боковины сзади окажется один, у правой — другой; второй
-// уходит под фасад).
+// идёт направляющая). Крючки входят в наружную пласть задней стенки.
 function drawerBoxParts(
   name: string,
   length: number,
@@ -1185,61 +1193,100 @@ function drawerBoxParts(
   suffix = "",
   kind = "ящик",
   system?: DrawerSystem,
+  plan?: RunnerPlan,
+  tool = punch,
 ): CabinetPart[] {
+  const bottomLength = round(boxWidth - 2 * t);
+  const bottomWidth = round(length - 2 * t);
+  const undermount = system?.box;
+  const rise = undermount?.bottomRecess ?? 0;
+  const wallHeight = round(boxHeight - rise);
+  // Привязки под конфирматы общие для сопряжённых деталей. Уводим ось
+  // от крючков (11 мм) и избегаем совпадения отверстий на низкой стенке.
+  const off = Math.min(
+    DRAWER_CONFIRMAT_OFFSET,
+    Math.floor((wallHeight - 12) / 2),
+  );
   const boxScrews = (side: "left" | "right") => ({
     ...createHardware("faceRow", side),
     count: 2,
-    offset: DRAWER_CONFIRMAT_OFFSET,
+    offset: off,
+    places: [rise + off, boxHeight - off],
     indent: round(t / 2),
     holes: [{ diameter: 7, depth: 0 }],
   });
-  const box = system?.box;
-  const bottomLength = round(boxWidth - 2 * t);
-  const bottomWidth = round(length - 2 * t);
-  const undermount =
-    box &&
-    bottomLength > 50 &&
-    bottomWidth > 50 &&
-    boxHeight > box.bottomRecess + t + 20
-      ? box
-      : null;
-  const hook = (side: "left" | "right", z: number): HardwareItem => ({
-    ...createHardware("hole", side),
-    edge: true,
-    count: 1,
-    offset: undermount!.hook.fromBottom,
-    indent: 0,
-    z,
-    holes: [
-      { diameter: undermount!.hook.diameter, depth: undermount!.hook.depth },
-    ],
-  });
+  const wallScrews = {
+    ...createHardware("confirmatEdge", "left"),
+    count: 2,
+    offset: off,
+    mirror: true,
+  };
+  const catches = plan?.catches;
+  const catchHoles: HardwareItem[] = catches
+    ? [
+        {
+          ...createHardware("hole", "bottom"),
+          edge: true,
+          z: catches.z,
+          count: 4,
+          places: [
+            ...catches.x,
+            ...catches.x.map((x) => round(bottomLength - x)),
+          ],
+          holes: [{ ...tool }],
+        },
+      ]
+    : [];
+  const hooks: HardwareItem[] = catches
+    ? [
+        {
+          ...createHardware("faceRow", "bottom"),
+          count: 2,
+          offset: 7,
+          indent: 11,
+          holes: [{ diameter: 6, depth: 10 }],
+        },
+      ]
+    : [];
   return [
-    {
-      title: `${name}: ${kind} боковина${suffix}`,
-      length,
-      width: boxHeight,
-      quantity: 2 * count,
-      edgedSides: ["top"],
-      fixedGrain: true,
-      hardware: [
-        boxScrews("left"),
-        boxScrews("right"),
-        ...(undermount
-          ? [
-              {
-                ...createHardware("faceRow", "bottom"),
-                count: 2,
-                offset: DRAWER_BOTTOM_SCREW,
-                indent: round(undermount.bottomRecess + t / 2),
-                holes: [{ diameter: 7, depth: 0 }],
-              },
-              hook("left", undermount.hook.fromOuter),
-              hook("right", round(t - undermount.hook.fromOuter)),
-            ]
-          : []),
-      ],
-    },
+    ...[false, ...(plan?.side.length ? [true] : [])].map(
+      (left): CabinetPart => ({
+        title: `${name}: ${kind} боковина${plan?.side.length ? (left ? " левая" : " правая") : ""}${suffix}`,
+        length,
+        width: boxHeight,
+        quantity: plan?.side.length ? count : 2 * count,
+        edgedSides: ["top"],
+        fixedGrain: true,
+        hardware: [
+          boxScrews("left"),
+          boxScrews("right"),
+          ...(undermount
+            ? [
+                {
+                  ...createHardware("faceRow", "bottom"),
+                  count: 2,
+                  offset: DRAWER_BOTTOM_SCREW,
+                  indent: round(undermount.bottomRecess + t / 2),
+                  holes: [{ diameter: 7, depth: 0 }],
+                },
+              ]
+            : []),
+          ...(plan?.side.length
+            ? [
+                {
+                  ...createHardware("faceRow", "bottom"),
+                  places: left
+                    ? plan.side.map((x) => round(length - x))
+                    : plan.side,
+                  count: plan.side.length,
+                  indent: round(boxHeight / 2),
+                  holes: [{ ...tool }],
+                },
+              ]
+            : []),
+        ],
+      }),
+    ),
     ...(undermount
       ? [
           {
@@ -1260,22 +1307,17 @@ function drawerBoxParts(
           },
         ]
       : []),
-    {
-      title: `${name}: ${kind} стенка${suffix}`,
-      length: round(boxWidth - 2 * t),
-      width: boxHeight,
-      quantity: 2 * count,
-      edgedSides: ["top"],
-      fixedGrain: true,
-      hardware: [
-        {
-          ...createHardware("confirmatEdge", "left"),
-          count: 2,
-          offset: DRAWER_CONFIRMAT_OFFSET,
-          mirror: true,
-        },
-      ],
-    },
+    ...[false, ...(undermount ? [true] : [])].map(
+      (rear): CabinetPart => ({
+        title: `${name}: ${kind} ${rear ? "задняя стенка" : "стенка"}${suffix}`,
+        length: bottomLength,
+        width: wallHeight,
+        quantity: undermount ? count : 2 * count,
+        edgedSides: ["top"],
+        fixedGrain: true,
+        hardware: [{ ...wallScrews }, ...(rear ? hooks : catchHoles)],
+      }),
+    ),
   ];
 }
 
@@ -1689,7 +1731,30 @@ export function buildCabinet(
         `Направляющая ${spec.slideLength} мм не подходит. Выберите другую длину до ${longest} мм или автоматический подбор.`,
       );
     const boxLength = slide > 0 ? system.boxLength(slide) : 0;
-    const maxHeight = Math.floor(frontHeight - t - DRAWER_TOP_GAP);
+    const lift = system.box
+      ? system.box.minAxis - system.screwLine!
+      : DRAWER_LIFT;
+    const maxHeight = Math.floor(
+      frontHeight -
+        t -
+        Math.max(
+          DRAWER_TOP_GAP,
+          system.box && drawerCount === 1 ? lift + t + 7 : lift + 7,
+        ),
+    );
+    const plan = runnerPlan(system.id, slide, spec.youthSetup);
+    const issue = toolProblem(spec.runnerTools, t, system.id);
+    if (issue) problems.push(issue);
+    const tools = spec.runnerTools ?? { cabinet: punch, drawer: punch };
+    if (
+      system.box &&
+      (t < 12 ||
+        system.box.bottomRecess + 50 >
+          (spec.boxHeight ?? Math.floor(maxHeight / 10) * 10))
+    )
+      problems.push(
+        "Для скрытых направляющих проверьте толщину плиты (от 12 мм) и высоту стенки над низом дна (от 50 мм).",
+      );
     const autoHeight = Math.floor(maxHeight / 10) * 10;
     const validHeight =
       spec.boxHeight === undefined ||
@@ -1711,9 +1776,31 @@ export function buildCabinet(
       round(plinth + DOOR_GAP + index * (frontHeight + DOOR_GAP)),
     );
     const boxesAt = frontsAt.map((at, index) =>
-      round(Math.max(at, index === 0 ? bottomTop : at) + DRAWER_LIFT),
+      round(Math.max(at, index === 0 ? bottomTop : at) + lift),
     );
+    if (system.box && boxWidth - 2 * t < 150)
+      problems.push(
+        "Между боковинами ящика нужно минимум 150 мм под фиксаторы.",
+      );
+    const active =
+      slide > 0 &&
+      !issue &&
+      !plan.warning &&
+      !systemProblem &&
+      boxHeight >= 60 &&
+      t >= 12 &&
+      boxWidth - 2 * t >= 150 &&
+      validHeight &&
+      (!system.box || boxHeight - system.box.bottomRecess >= 50);
     drawers = {
+      drilling: active
+        ? plan
+        : {
+            ...plan,
+            warning:
+              plan.warning ?? "Проверьте параметры ящика. Присадка отключена.",
+          },
+      tools,
       count: drawerCount,
       frontWidth: round(W - 2 * DOOR_GAP),
       frontHeight,
@@ -1729,13 +1816,12 @@ export function buildCabinet(
       // Под скрытые направляющие дно из плиты корпуса — ХДФ нет.
       ...(system.box ? { bottoms: [] } : {}),
     };
-    // Направляющие на боковинах корпуса: кернения по системе 32 от 37 мм
-    // в пределах длины направляющей, на высоте линии её саморезов —
-    // шариковая по центру короба, скрытая у его низа.
-    if (slide > 0 && boxHeight >= 60) {
-      const runners = boxesAt.map((at) =>
-        slideItem(round(at + (system.screwLine ?? boxHeight / 2)), slide),
-      );
+    if (active && plan.cabinet.length) {
+      const runners = boxesAt.map((at) => ({
+        ...slideItem(round(at + (system.screwLine ?? boxHeight / 2)), slide),
+        depths: plan.cabinet,
+        holes: [{ ...tools.cabinet }],
+      }));
       for (const part of parts) {
         if (/: боковина (левая|правая)$/.test(part.title)) {
           part.hardware = [...(part.hardware ?? []), ...runners];
@@ -1754,6 +1840,8 @@ export function buildCabinet(
           "",
           "ящик",
           system,
+          active ? plan : undefined,
+          active ? tools.drawer : undefined,
         ),
       );
     }

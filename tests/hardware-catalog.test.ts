@@ -110,7 +110,7 @@ test("стяжки: в полку корпус, в боковину ответ",
   );
 });
 
-test("Quadro YOU: кернения 37 и 37 + b1 по Hettich", () => {
+test("Quadro YOU: две пары кернений по Hettich", () => {
   const slide = make(
     "Quadro V6 YOU M (30 кг) с демпфер Silent System, 450 мм, левый",
     "side",
@@ -118,7 +118,7 @@ test("Quadro YOU: кернения 37 и 37 + b1 по Hettich", () => {
   assert.equal(slide.kind, "slide");
   assert.equal(slide.side, "top");
   assert.equal(slide.spacing, 450);
-  assert.deepEqual(slide.depths, [37, 293]);
+  assert.deepEqual(slide.depths, [37, 69, 261, 293]);
   const holes = hardwareHoles([slide], 560, 720, 16);
   assert.deepEqual(
     [
@@ -126,14 +126,21 @@ test("Quadro YOU: кернения 37 и 37 + b1 по Hettich", () => {
         holes.map((hole) => (hole.kind === "face" ? 720 - hole.y : -1)),
       ),
     ],
-    [37, 293],
+    [37, 69, 261, 293],
   );
   const smart = make(
     "МЕБЕЛЬНАЯ НАПРАВЛЯЮЩАЯ SMART ПОЛНОГО ВЫДВИЖЕНИЯ 500 MM",
     "side",
   );
   assert.equal(smart.spacing, 500);
-  assert.equal(smart.depths, undefined);
+  assert.deepEqual(smart.depths, [37, 69, 165, 261, 293]);
+  for (const name of [
+    "МЕБЕЛЬНАЯ НАПРАВЛЯЮЩАЯ SMART НЕПОЛНОГО ВЫДВИЖЕНИЯ 500 MM",
+    "Направляющие Nuomi YOUTH 450 мм",
+    "Quadro V6 YOU M Push to open 450 мм",
+    "Quadro V6 YOU M Silent System 600 мм",
+  ])
+    assert.equal(catalogStatus(name), "unknown");
 });
 
 test("ручки: межосевое из названия", () => {

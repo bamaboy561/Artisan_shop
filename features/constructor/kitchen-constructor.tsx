@@ -1,4 +1,5 @@
 "use client";
+import { runnerSummary, punch } from "../services/runner-drilling";
 
 import { kitchenOpeningNotes } from "@/features/services/opening-check";
 import {
@@ -483,6 +484,16 @@ export function KitchenConstructor({
   // В распил вся кухня или один блок («Н3»): у блока свои ХДФ и
   // фурнитура, столешница — только у всей кухни.
   const projectKeyFor = useProjectKey("kitchen");
+  const runnerNotes = (block?: string) =>
+    result.modules.flatMap((m) => {
+      const d = m.result?.drawers;
+      return (!block || m.code === block) && d?.drilling
+        ? [`${m.code} · ${runnerSummary(d)}`]
+        : [];
+    });
+  const incomplete = result.modules
+    .filter((m) => m.result?.drawers?.drilling?.warning)
+    .map((m) => m.code);
   const send = (which: "all" | "body" | "facade", block?: string) => {
     const kitchen = spec.name.trim() || "Кухня";
     const name = block ? `${kitchen}, блок ${block}` : kitchen;
@@ -502,10 +513,11 @@ export function KitchenConstructor({
         : "";
     const projectKey = projectKeyFor(`${which}:${block ?? ""}`);
     const group = {
-      id: `constructor-${Math.random().toString(36).slice(2, 9)}`,
+      id: `constructor-${crypto.randomUUID()}`,
       label: which === "facade" ? `${name}, фасады` : name,
       ...(projectKey ? { projectKey } : {}),
       note: [
+        ...(which === "facade" ? [] : runnerNotes(block)),
         which === "facade" || block ? "" : countertopNote,
         which === "facade" ? "" : hdfNote,
         facadeNote,
@@ -550,6 +562,9 @@ export function KitchenConstructor({
         .map((wall) => sizeFormatter.format(wall.length))
         .join(" + ")} мм`,
       subtitle: [
+        incomplete.length
+          ? `Только расчёт · без присадки направляющих в блоках ${incomplete.join(", ")}`
+          : "",
         `Корпуса: ${bodyName}`,
         sameDecor ? "" : `Фасады: ${facadeName}`,
       ]
@@ -579,7 +594,7 @@ export function KitchenConstructor({
       })),
       fittings,
       steps: [],
-      notes: countertopNote ? [countertopNote] : [],
+      notes: [...runnerNotes(), ...(countertopNote ? [countertopNote] : [])],
     });
     tab.document.open();
     tab.document.write(html);
@@ -1203,6 +1218,12 @@ export function KitchenConstructor({
           </More>
         ) : null}
         <div className="border-t border-[color:var(--line)] py-3">
+          {incomplete.length > 0 && (
+            <p className="mb-2 text-xs leading-5 text-amber-800">
+              Без присадки направляющих · {incomplete.join(", ")}. В этих блоках
+              выберите систему с размерной схемой.
+            </p>
+          )}
           <button
             type="button"
             disabled={blocked}
@@ -1210,7 +1231,9 @@ export function KitchenConstructor({
             className={secondaryButton}
           >
             <FileText className="size-4" />
-            Комплект для цеха: чертежи и присадка
+            {incomplete.length
+              ? "Распечатать предварительный расчёт"
+              : "Комплект для цеха · чертежи и присадка"}
           </button>
         </div>
         <More
@@ -1377,6 +1400,8 @@ export function KitchenConstructor({
                   drawerSystem: (e.target.value || undefined) as
                     | DrawerSystemId
                     | undefined,
+                  runnerTools: undefined,
+                  youthSetup: undefined,
                   slideLength: undefined,
                 })
               }
@@ -1400,6 +1425,7 @@ export function KitchenConstructor({
                 value={block.slideLength ?? ""}
                 onChange={(e) =>
                   patchBlock({
+                    youthSetup: undefined,
                     slideLength: Number(e.target.value) || undefined,
                   })
                 }
@@ -1454,7 +1480,128 @@ export function KitchenConstructor({
                   : "Выберите другую систему или уточните у менеджера."}
               </p>
             )}
-            {system.verify && <p>{system.verify}</p>}
+            {drawer.drilling && (
+              <div className="mt-2 border-t border-[color:var(--line)] pt-2">
+                {drawer.drilling.warning && (
+                  <p className="text-amber-800">{drawer.drilling.warning}</p>
+                )}
+                {drawer.drilling.youth && (
+                  <div className="my-2 grid gap-2">
+                    <Field
+                      label="Отступ обеих шин от передней кромки, мм"
+                      value={drawer.drilling.youth.offset}
+                      onChange={(offset) =>
+                        patchBlock({ youthSetup: { offset } })
+                      }
+                    />
+                    {drawer.drilling.youth.valid && (
+                      <>
+                        <p>
+                          Проверка YOUTH · {drawer.drilling.skus.join(" / ")}.
+                          От передней кромки детали, мм. Корпус —{" "}
+                          {drawer.drilling.cabinet.join(", ")}. Ящик —{" "}
+                          {drawer.drilling.side.join(", ")}. Под демпфером не
+                          сверлим.
+                        </p>
+                        <label className="flex items-start gap-2 text-[var(--foreground)]">
+                          <input
+                            type="checkbox"
+                            className="mt-1"
+                            checked={
+                              drawer.drilling.youth.key ===
+                              block.youthSetup?.checked
+                            }
+                            onChange={(e) =>
+                              patchBlock({
+                                youthSetup: {
+                                  offset: drawer.drilling?.youth?.offset ?? 0,
+                                  checked: e.target.checked
+                                    ? drawer.drilling?.youth?.key
+                                    : undefined,
+                                },
+                              })
+                            }
+                          />
+                          Сверил отступ, зазор 13 мм и центры с обеими шинами{" "}
+                          {drawer.slide} мм
+                        </label>
+                      </>
+                    )}
+                  </div>
+                )}
+                {!drawer.drilling.warning && <p>{runnerSummary(drawer)}</p>}
+                {drawer.drilling.source && (
+                  <a
+                    href={drawer.drilling.source}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline"
+                  >
+                    Схема производителя ↗
+                  </a>
+                )}
+                {!!drawer.drilling.cabinet.length && drawer.tools && (
+                  <details className="mt-2">
+                    <summary className="cursor-pointer font-medium text-[var(--foreground)]">
+                      Под саморезы ·{" "}
+                      {block.runnerTools
+                        ? "глухие отверстия"
+                        : "кернение Ø2 × 2"}
+                    </summary>
+                    <p>
+                      Настройки цеха в мм. Сверьте с крепежом до запуска.{" "}
+                      {drawer.system === "samet-smart"
+                        ? "Для фиксатора SMART нужен Ø2."
+                        : ""}
+                    </p>
+                    {(["cabinet", "drawer"] as const).map((target) => {
+                      const tool = drawer.tools?.[target] ?? punch;
+                      const title =
+                        target === "cabinet"
+                          ? "Корпус"
+                          : drawer.drilling?.catches
+                            ? "Фиксатор"
+                            : "Ящик";
+                      return (
+                        <div
+                          key={target}
+                          className="mt-2 grid grid-cols-2 gap-2"
+                        >
+                          {(["diameter", "depth"] as const).map((prop) => (
+                            <Field
+                              key={prop}
+                              label={
+                                title +
+                                (prop === "diameter" ? " · Ø" : " · глубина")
+                              }
+                              value={tool[prop]}
+                              onChange={(v) =>
+                                patchBlock({
+                                  runnerTools: {
+                                    cabinet: drawer.tools?.cabinet ?? punch,
+                                    drawer: drawer.tools?.drawer ?? punch,
+                                    [target]: { ...tool, [prop]: v },
+                                  },
+                                })
+                              }
+                            />
+                          ))}
+                        </div>
+                      );
+                    })}
+                    {block.runnerTools && (
+                      <button
+                        type="button"
+                        onClick={() => patchBlock({ runnerTools: undefined })}
+                        className="mt-2 underline"
+                      >
+                        Вернуть кернение Ø2 × 2
+                      </button>
+                    )}
+                  </details>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

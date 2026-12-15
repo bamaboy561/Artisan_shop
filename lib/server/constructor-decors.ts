@@ -115,6 +115,7 @@ export async function getConstructorDecors(): Promise<ConstructorDecor[]> {
 
 // Товар фурнитуры для подбора к списку конструктора.
 export type ConstructorFittingProduct = {
+  sku?: string | null;
   slug: string;
   name: string;
   // Название категории: по нему тоже ищем («Петли» у товара «Hettich Sensys»).
@@ -140,6 +141,7 @@ export async function getConstructorFittingProducts(): Promise<
       take: 1500,
       select: {
         slug: true,
+        sku: true,
         name: true,
         price: true,
         category: { select: { name: true } },
@@ -153,6 +155,7 @@ export async function getConstructorFittingProducts(): Promise<
     });
     return rows.map((row) => ({
       slug: row.slug,
+      sku: row.sku,
       name: row.name,
       category: row.category.name,
       brand: row.brand?.name.trim() || null,

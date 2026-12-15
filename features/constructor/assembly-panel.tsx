@@ -1,4 +1,5 @@
 "use client";
+import { runnerPlan } from "../services/runner-drilling";
 
 import { useMemo, useState } from "react";
 import { Check, ShoppingCart } from "lucide-react";
@@ -57,6 +58,29 @@ export function fittingBrands(products: ConstructorFittingProduct[]) {
 // Категория не гарантирует назначение конкретного товара. Для размерных
 // позиций отсутствие подтверждённого размера оставляем без автоподбора.
 function matches(line: FittingLine, product: ConstructorFittingProduct) {
+  if (
+    line.runnerId &&
+    line.runnerId !== "ball" &&
+    ["slide", "slideRight", "drawerCatch", "drawerCatchRight"].includes(
+      line.key,
+    )
+  ) {
+    const plan = runnerPlan(line.runnerId, line.slideLength ?? 0);
+    const ids = line.key.startsWith("drawerCatch")
+      ? plan.catches?.skus
+      : plan.skus;
+    const required =
+      line.runnerId.startsWith("hettich-") || line.key.startsWith("drawerCatch")
+        ? ids?.[line.key.endsWith("Right") ? 1 : 0]
+        : undefined;
+    if (
+      product.sku !== undefined &&
+      (!product.sku ||
+        !ids?.includes(product.sku) ||
+        (required && product.sku !== required))
+    )
+      return false;
+  }
   const name = product.name;
   if (!line.search.test(name)) return false;
   if (
@@ -110,6 +134,7 @@ function matches(line: FittingLine, product: ConstructorFittingProduct) {
       );
     case "frontScrew":
     case "rodScrew":
+    case "runnerScrew":
     case "slideScrew":
     case "hingeScrew":
     case "backNail":
