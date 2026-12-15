@@ -73,7 +73,7 @@ function browserRecognition(): (new () => BrowserRecognition) | null {
 const LANGUAGES: Array<{ value: VoiceLanguage; label: string; code: string }> =
   [
     { value: "ru", label: "Русский", code: "ru-RU" },
-    { value: "ky", label: "Кыргызча", code: "ky-KG" },
+    { value: "ky", label: "Кыргызский", code: "ky-KG" },
   ];
 
 const LANGUAGE_KEY = "artisan:cut-voice:language";
