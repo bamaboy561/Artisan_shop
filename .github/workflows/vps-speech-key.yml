@@ -1,0 +1,52 @@
+name: "Сервер: ключ распознавания речи"
+
+# Записывает ключ ElevenLabs (секрет ELEVENLABS_API_KEY) в
+# /srv/artisan/shared/.env и перезапускает сайт. Нужен для диктовки кроя на
+# кыргызском. Остальные переменные сайта не трогает. Значение в лог не
+# попадает. Пустой секрет — ключ убирается, кыргызская диктовка выключается.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: vps-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  key:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: SSH к серверу
+        uses: ./.github/actions/vps-ssh
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+
+      - name: Записать ключ
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+        run: |
+          umask 077
+          KEY="$(printf '%s' "$ELEVENLABS_API_KEY" | tr -d '[:space:]')"
+          case "$KEY" in
+            *[!A-Za-z0-9_-]*) echo "В ключе лишние символы. Скопируйте его из ElevenLabs заново."; exit 1 ;;
+          esac
+          ssh vps 'cat /srv/artisan/shared/.env' | grep -v '^ELEVENLABS_API_KEY=' > server.env
+          if [ -n "$KEY" ]; then
+            printf 'ELEVENLABS_API_KEY=%s\n' "$KEY" >> server.env
+            echo "Ключ записан."
+          else
+            echo "Секрет ELEVENLABS_API_KEY пустой: ключ убран."
+          fi
+          ssh vps 'umask 077; cat > /srv/artisan/shared/.env.new && mv /srv/artisan/shared/.env.new /srv/artisan/shared/.env' < server.env
+          rm -f server.env
+          ssh vps 'sudo /usr/local/sbin/artisan-admin restart'
+
+      - name: Убрать ключ
+        if: always()
+        run: rm -f ~/.ssh/id_ed25519 server.env
