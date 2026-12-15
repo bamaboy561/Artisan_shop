@@ -1077,3 +1077,45 @@ export async function getCatalogMetrics() {
     },
   );
 }
+
+// Фурнитура сайта для поиска в окне присадки калькулятора: только
+// название, артикул и бренд — правила присадки живут в
+// features/services/hardware-catalog.ts.
+export const HARDWARE_CATEGORY_SLUGS = [
+  "furnitura",
+  "nuomi",
+  "organizaciya-kuhni",
+  "ruchki",
+  "nozhki",
+];
+
+export async function getPublicHardwareList(): Promise<
+  { name: string; slug: string; sku: string; brand: string | null }[]
+> {
+  return withPublicDbFallback("getPublicHardwareList", [], async () => {
+    const db = getDb();
+    const products = await db.product.findMany({
+      where: {
+        status: ProductStatus.ACTIVE,
+        OR: [
+          { category: { slug: { in: HARDWARE_CATEGORY_SLUGS } } },
+          { category: { parent: { slug: { in: HARDWARE_CATEGORY_SLUGS } } } },
+          { category: { kind: "FITTINGS" } },
+        ],
+      },
+      orderBy: { name: "asc" },
+      select: {
+        name: true,
+        slug: true,
+        sku: true,
+        brand: { select: { name: true } },
+      },
+    });
+    return products.map((product) => ({
+      name: product.name,
+      slug: product.slug,
+      sku: product.sku,
+      brand: product.brand?.name ?? null,
+    }));
+  });
+}

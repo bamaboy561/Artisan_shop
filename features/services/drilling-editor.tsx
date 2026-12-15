@@ -663,6 +663,15 @@ function patchItem(
   ) {
     delete next.places;
   }
+  // Кернения направляющей из каталога — для её длины и первого отступа:
+  // поменяли длину или отступ — снова по сетке 32 мм.
+  if (
+    !("depths" in patch) &&
+    ("spacing" in patch || "indent" in patch) &&
+    next.depths
+  ) {
+    delete next.depths;
+  }
   return next;
 }
 

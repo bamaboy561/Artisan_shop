@@ -75,6 +75,10 @@ export type HardwareItem = {
   // Модель из каталога: у петли (hinge-models.ts) к чашке добавляются
   // отверстия под крепёж, у эксцентрика (connector-models.ts) — его размеры.
   model?: string;
+  // Только у направляющих: где кернения по глубине, мм от переднего края,
+  // по каталогу производителя (Hettich Quadro: 37 и 37 + b1). Нет —
+  // 37 и дальше по сетке 32 мм в пределах длины.
+  depths?: number[];
 };
 
 export type PartHole =
@@ -534,6 +538,7 @@ function holesForSide(
  * (до конца направляющей не меньше 13 мм).
  */
 export function slideHoleDepths(item: HardwareItem) {
+  if (item.depths?.length) return item.depths.slice();
   const first = item.indent;
   const steps = Math.floor((item.spacing - first - 13) / 32);
   if (!(steps > 0)) return [first];
@@ -732,6 +737,15 @@ export function sanitizeHardware(value: unknown): HardwareItem[] | undefined {
         typeof item.linkShift === "number" &&
         Number.isFinite(item.linkShift)
           ? { linkShift: item.linkShift }
+          : {}),
+        ...(kind === "slide" &&
+        Array.isArray(item.depths) &&
+        item.depths.length > 0 &&
+        item.depths.length <= 20 &&
+        item.depths.every(
+          (depth) => typeof depth === "number" && Number.isFinite(depth),
+        )
+          ? { depths: (item.depths as number[]).slice() }
           : {}),
         ...(typeof item.model === "string" &&
         ((kind === "hinge" && hingeModel(item.model)) ||
