@@ -59,6 +59,18 @@ jobs:
 
       - run: npx prisma generate
 
+      # Изменения, которые db push без --accept-data-loss не делает сам
+      # (например, уникальный индекс на новой пустой колонке). Каждый файл
+      # должен быть безопасен при повторе (IF NOT EXISTS).
+      - name: Подготовка схемы (prisma/sql/pre-push)
+        if: github.event_name == 'push' || inputs.db_push
+        run: |
+          for f in prisma/sql/pre-push/*.sql; do
+            [ -e "$f" ] || continue
+            echo "$f"
+            npx prisma db execute --file "$f"
+          done
+
       - name: Схема базы (prisma db push)
         if: github.event_name == 'push' || inputs.db_push
         run: npx prisma db push
