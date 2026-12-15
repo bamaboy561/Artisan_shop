@@ -2,6 +2,7 @@
 // стене, столешница, цоколь и места под технику.
 
 import type { BazisViewerBox } from "@/components/bazis/bazis-viewer";
+import type { InspectionBox } from "./inspection";
 import {
   KITCHEN_BACK,
   PLINTH_SETBACK,
@@ -98,14 +99,16 @@ export function buildKitchenModel(
   result: KitchenResult,
   options: {
     doorOpen: number;
+    // Отдельно открытые фасады: ключ «код блока/вид/номер» → 0…1.
+    frontOpen?: Record<string, number>;
     bodyMaterial: string;
     facadeMaterial: string;
     // Показать стены комнаты: блоки ставят к ним.
     walls?: boolean;
   },
-): BazisViewerBox[] {
+): InspectionBox[] {
   const t = thickness > 0 ? thickness : 16;
-  const boxes: BazisViewerBox[] = [];
+  const boxes: InspectionBox[] = [];
   const backLength = spec.walls[0]?.length ?? 0;
   const name = spec.name.trim() || "Кухня";
 
@@ -154,7 +157,12 @@ export function buildKitchenModel(
       backLength,
     );
     if (item.spec && item.result) {
-      for (const box of buildCabinetModel(item.spec, t, item.result, options)) {
+      // Ключ блока — его код: двери и ящики соседних блоков открываются
+      // каждый сам по себе, как у шкафа.
+      for (const box of buildCabinetModel(item.spec, t, item.result, {
+        ...options,
+        moduleKey: item.code,
+      })) {
         boxes.push({
           ...box,
           matrix: compose(compose(transform, offWall), box.matrix),
@@ -180,24 +188,37 @@ export function buildKitchenModel(
             thickness: item.depth,
           },
         ),
-        block(
-          transform,
-          DOOR_GAP / 2,
-          DOOR_GAP,
-          item.depth,
-          item.facade.width,
-          item.facade.height,
-          t,
-          TONE_FACADE,
-          {
-            name: `${name}, ${item.code}: фасад посудомойки`,
-            material: options.facadeMaterial,
-            length: item.facade.height,
-            width: item.facade.width,
-            thickness: t,
-          },
-        ),
       );
+      // Фасад посудомойки откидывается вниз на нижней кромке.
+      const motionKey = `${item.code}/dishwasher/0`;
+      const open = Math.max(
+        0,
+        Math.min(1, options.frontOpen?.[motionKey] ?? options.doorOpen),
+      );
+      const angle = (open * 80 * Math.PI) / 180;
+      const c = Math.cos(angle);
+      const s = Math.sin(angle);
+      boxes.push({
+        x: 0,
+        y: 0,
+        sizeX: item.facade.width,
+        sizeY: item.facade.height,
+        thickness: t,
+        matrix: compose(transform, [
+          1, 0, 0, DOOR_GAP / 2,
+          0, c, -s, DOOR_GAP + s * t,
+          0, s, c, item.depth + t - c * t,
+        ]),
+        tone: TONE_FACADE,
+        motionKey,
+        info: {
+          name: `${name}, ${item.code}: фасад посудомойки`,
+          material: options.facadeMaterial,
+          length: item.facade.height,
+          width: item.facade.width,
+          thickness: t,
+        },
+      });
     }
     if (item.type === "appliance" || item.type === "fridge") {
       const fridge = item.type === "fridge";
