@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 import {
@@ -15,6 +15,14 @@ import {
 } from "./drilling-templates";
 import { connectorModel } from "./connector-models";
 import type { PartMilling } from "./part-milling";
+import {
+  CATALOG_STATUS_LABELS,
+  catalogMatch,
+  catalogStatus,
+  searchCatalog,
+  type CatalogProduct,
+  type CatalogStatus,
+} from "./hardware-catalog";
 
 // Выбор фурнитуры карточками: что это и для чего, по группам. Крепёж
 // («Эксцентрик», «Конфирмат», «Шкант») сам встаёт как надо: на боковине —
@@ -442,6 +450,214 @@ const GROUPS: { title: string; picks: Pick[] }[] = [
   },
 ];
 
+// Поиск по ассортименту сайта: мебельщик пишет, что купил («Sensys
+// 8645», «Quadro 450», «AKS:128»), и ставит присадку этого изделия.
+let catalogCache: Promise<CatalogProduct[]> | null = null;
+
+function loadCatalog() {
+  catalogCache ??= fetch("/api/catalog/hardware")
+    .then((response) => (response.ok ? response.json() : { products: [] }))
+    .then((data: { products?: CatalogProduct[] }) => data.products ?? [])
+    .catch(() => {
+      catalogCache = null;
+      return [];
+    });
+  return catalogCache;
+}
+
+const STATUS_STYLE: Record<CatalogStatus, string> = {
+  maker: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  shop: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  typical: "bg-amber-50 text-amber-800 border-amber-200",
+  noDrill: "bg-stone-100 text-stone-600 border-stone-200",
+  unknown: "bg-rose-50 text-rose-800 border-rose-200",
+};
+
+const STATUS_MARK: Record<CatalogStatus, string> = {
+  maker: "✓",
+  shop: "✓",
+  typical: "!",
+  noDrill: "—",
+  unknown: "?",
+};
+
+function StatusBadge({ status }: { status: CatalogStatus }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10.5px] leading-none font-semibold",
+        STATUS_STYLE[status],
+      )}
+    >
+      {STATUS_MARK[status]} {CATALOG_STATUS_LABELS[status]}
+    </span>
+  );
+}
+
+function CatalogSearch({
+  variant,
+  side,
+  thickness,
+  edge,
+  onPick,
+}: {
+  variant: Variant | null;
+  side: PartSide;
+  thickness: number;
+  edge: number;
+  onPick: (item: HardwareItem) => void;
+}) {
+  const [products, setProducts] = useState<CatalogProduct[] | null>(null);
+  const [query, setQuery] = useState("");
+  const [chosen, setChosen] = useState<CatalogProduct | null>(null);
+  const [added, setAdded] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!query.trim() || products) return;
+    let alive = true;
+    void loadCatalog().then((list) => {
+      if (alive) setProducts(list);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [query, products]);
+
+  const results = useMemo(
+    () => (products ? searchCatalog(products, query) : []),
+    [products, query],
+  );
+  const match = chosen ? catalogMatch(chosen.name) : null;
+  const status = chosen ? catalogStatus(chosen.name) : null;
+  const make = match?.make ?? null;
+
+  const add = (value: Variant) => {
+    if (!make || !chosen) return;
+    onPick(make(side, thickness, value, edge));
+    setAdded(chosen.name);
+  };
+
+  return (
+    <div className="grid gap-1.5 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] p-2">
+      <label className="grid gap-1">
+        <span className="text-[10.5px] font-bold tracking-[0.06em] text-[var(--muted)] uppercase">
+          Фурнитура с нашего сайта
+        </span>
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setChosen(null);
+            setAdded(null);
+          }}
+          placeholder="Например: Sensys 8645, Quadro 450, Rastex, AKS:128"
+          className="w-full rounded-lg border border-[color:var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-[13px] outline-none focus:border-[var(--accent)]"
+        />
+      </label>
+      {query.trim() && !chosen ? (
+        products === null ? (
+          <p className="text-[11.5px] text-[var(--muted)]">Ищем в каталоге…</p>
+        ) : results.length ? (
+          <ul className="grid gap-1">
+            {results.map((product) => {
+              const productStatus = catalogStatus(product.name);
+              return (
+                <li key={product.slug}>
+                  <button
+                    type="button"
+                    onClick={() => setChosen(product)}
+                    className="grid w-full gap-1 rounded-lg border border-[color:var(--line)] px-2 py-1.5 text-left hover:border-[var(--accent)]"
+                  >
+                    <span className="text-[12.5px] leading-tight text-[var(--foreground)]">
+                      {product.name}
+                    </span>
+                    <StatusBadge status={productStatus} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="text-[11.5px] text-[var(--muted)]">
+            Такого товара в разделе «Фурнитура» нет. Попробуйте одно слово:
+            серию или артикул.
+          </p>
+        )
+      ) : null}
+      {chosen && status ? (
+        <div className="grid gap-1.5 rounded-lg border border-[color:var(--line)] bg-[var(--surface)] p-2">
+          <p className="text-[12.5px] leading-tight font-semibold text-[var(--foreground)]">
+            {chosen.name}
+          </p>
+          <StatusBadge status={status} />
+          {match ? (
+            <>
+              <p className="text-[12px] leading-5 text-[var(--foreground)]">
+                {match.family.note}
+              </p>
+              {match.family.source !== "—" ? (
+                <p className="text-[10.5px] leading-4 text-[var(--muted)]">
+                  Откуда: {match.family.source}
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <p className="text-[12px] leading-5 text-[var(--foreground)]">
+              Для этого товара схемы пока нет. Поставьте отверстия вручную или
+              спросите технолога.
+            </p>
+          )}
+          {make ? (
+            match?.family.joint && !variant ? (
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    ["side", "на боковину"],
+                    ["roof", "на крышу, дно, полку"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => add(value)}
+                    className="rounded-full border border-[var(--accent)] px-2.5 py-1 text-[12px] font-semibold text-[var(--accent)]"
+                  >
+                    + {label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => add(variant ?? "roof")}
+                className="justify-self-start rounded-full bg-[var(--accent)] px-3 py-1 text-[12px] font-semibold text-white"
+              >
+                + Поставить на деталь
+              </button>
+            )
+          ) : null}
+          {added ? (
+            <p className="text-[11.5px] text-emerald-700">
+              Добавлено. Места и отступы поправьте в карточке ниже.
+            </p>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => {
+              setChosen(null);
+              setAdded(null);
+            }}
+            className="justify-self-start text-[11.5px] text-[var(--muted)] underline underline-offset-2"
+          >
+            ← к списку
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function roleVariant(role: PartRole | undefined): Variant | null {
   if (role === "side") return "side";
   if (role === "roof" || role === "shelf") return "roof";
@@ -475,6 +691,13 @@ export function HardwarePicker({
 
   return (
     <div className={cn("grid content-start gap-1.5", className)}>
+      <CatalogSearch
+        variant={variant}
+        side={side}
+        thickness={thickness}
+        edge={edge}
+        onPick={onPick}
+      />
       {GROUPS.map((group) => (
         <div key={group.title} className="grid gap-1.5">
           <p className="mt-1 text-[10.5px] font-bold tracking-[0.06em] text-[var(--muted)] uppercase">
