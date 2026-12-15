@@ -11,6 +11,7 @@ import {
   getCustomerOrderWhere,
   type CustomerOrderIdentity,
 } from "@/lib/server/customer-order-scope";
+import { attachGuestSubmissionsByPhone } from "@/lib/server/guest-client-link";
 import { getClientOperationEvents } from "@/lib/server/operation-events";
 import { ensureProductBundleItemsTable } from "@/lib/server/product-bundle-schema";
 
@@ -35,7 +36,7 @@ const activeRequestStatuses = [
 export async function getAccountUser() {
   const db = getDb();
   const session = await verifySession("/login?next=/account");
-  return db.user.findUnique({
+  const user = await db.user.findUnique({
     where: { id: session.userId },
     select: {
       id: true,
@@ -64,6 +65,9 @@ export async function getAccountUser() {
       },
     },
   });
+  // Заявки и заказы, отправленные без входа с его номером, — в кабинет.
+  if (user) await attachGuestSubmissionsByPhone(user);
+  return user;
 }
 
 export async function getAccountSummary(user: CustomerOrderIdentity) {
