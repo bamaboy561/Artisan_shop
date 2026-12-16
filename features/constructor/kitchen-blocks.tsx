@@ -7,7 +7,16 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, ArrowRight, Minus, Plus, Trash2, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  BookmarkPlus,
+  Check,
+  Minus,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
 
 import {
   KITCHEN_BASE_TYPES,
@@ -16,6 +25,8 @@ import {
   type KitchenTopType,
 } from "@/features/services/kitchen-builder";
 import { cn } from "@/lib/utils";
+
+import { MY_BLOCK_PREFIX, type MyBlock } from "./my-blocks";
 
 // Картинки блоков для каталога: вид спереди, линии — фасады.
 const BODY = { x: 8, w: 32 };
@@ -425,6 +436,7 @@ export function BlockTray({
   armed,
   onArm,
   onDrop,
+  mine = [],
 }: {
   row: "base" | "top";
   onRowChange: (row: "base" | "top") => void;
@@ -432,9 +444,28 @@ export function BlockTray({
   onArm: (type: string | null) => void;
   // Блок отпущен в точке экрана.
   onDrop: (type: string, clientX: number, clientY: number) => void;
+  // «Мои модели» этого ряда: ключ на полке — my:<id>.
+  mine?: MyBlock[];
 }) {
-  const types: Record<string, { label: string; width: number }> =
+  const catalog: Record<string, { label: string; width: number }> =
     row === "base" ? KITCHEN_BASE_TYPES : KITCHEN_TOP_TYPES;
+  const own = mine.filter((block) => block.row === row);
+  // Что показать на полке: ключ, картинка (тип блока) и подпись.
+  const types: Record<string, { label: string; icon: string; mine?: boolean }> =
+    {
+      ...Object.fromEntries(
+        Object.entries(catalog).map(([type, value]) => [
+          type,
+          { label: value.label, icon: type },
+        ]),
+      ),
+      ...Object.fromEntries(
+        own.map((block) => [
+          MY_BLOCK_PREFIX + block.id,
+          { label: block.name, icon: block.item.type, mine: true },
+        ]),
+      ),
+    };
   const [ghost, setGhost] = useState<{
     type: string;
     x: number;
@@ -528,8 +559,9 @@ export function BlockTray({
                 : "border-[color:var(--line)] hover:border-[var(--accent)]",
             )}
           >
-            <BlockIcon row={row} type={type} className="size-9" />
+            <BlockIcon row={row} type={types[type].icon} className="size-9" />
             <span className="line-clamp-2 text-[10px] leading-[12px]">
+              {types[type].mine ? "★ " : ""}
               {types[type].label}
             </span>
           </button>
@@ -542,7 +574,11 @@ export function BlockTray({
               className="pointer-events-none fixed z-[90] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-[var(--accent)] bg-white/95 p-1 shadow-lg"
               style={{ left: ghost.x, top: ghost.y }}
             >
-              <BlockIcon row={row} type={ghost.type} className="size-12" />
+              <BlockIcon
+                row={row}
+                type={types[ghost.type]?.icon ?? ghost.type}
+                className="size-12"
+              />
             </div>,
             document.body,
           )
@@ -564,6 +600,7 @@ export function BlockToolbar({
   onWidth,
   onRemove,
   onClose,
+  onSave,
 }: {
   row: "base" | "top";
   type: string;
@@ -576,9 +613,13 @@ export function BlockToolbar({
   onWidth: (width: number) => void;
   onRemove: () => void;
   onClose: () => void;
+  // Сохранить блок в «Мои модели».
+  onSave?: () => void;
 }) {
   const button =
     "inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-[color:var(--line)] bg-white disabled:opacity-30";
+  const [saved, setSaved] = useState("");
+  const savedNow = saved === `${code}/${type}/${width}`;
   return (
     <div className="mx-2 mb-2 flex flex-wrap items-center gap-1.5 rounded-xl bg-white/95 p-1.5 shadow-sm">
       <div className="flex min-w-0 basis-full items-center gap-1.5 sm:flex-1 sm:basis-auto">
@@ -626,6 +667,28 @@ export function BlockToolbar({
         >
           <Plus className="size-4" />
         </button>
+        {onSave ? (
+          <button
+            type="button"
+            className={cn(
+              button,
+              savedNow && "border-[var(--accent)] text-[var(--accent)]",
+            )}
+            disabled={savedNow}
+            onClick={() => {
+              onSave();
+              setSaved(`${code}/${type}/${width}`);
+            }}
+            aria-label="Сохранить в мои модели"
+            title={savedNow ? "Сохранено в «Мои модели»" : "В мои модели"}
+          >
+            {savedNow ? (
+              <Check className="size-4" />
+            ) : (
+              <BookmarkPlus className="size-4" />
+            )}
+          </button>
+        ) : null}
         <button
           type="button"
           className={button}
@@ -643,6 +706,58 @@ export function BlockToolbar({
           <X className="size-4" />
         </button>
       </div>
+    </div>
+  );
+}
+
+// «Мои модели» в каталоге ряда: нажали — блок встал в конец ряда.
+export function MyBlockList({
+  row,
+  blocks,
+  onPick,
+  onRemove,
+}: {
+  row: "base" | "top";
+  blocks: MyBlock[];
+  onPick: (block: MyBlock) => void;
+  onRemove: (id: string) => void;
+}) {
+  const own = blocks.filter((block) => block.row === row);
+  return (
+    <div className="grid gap-1.5">
+      <p className="text-[12px] font-medium">Мои модели</p>
+      {own.length ? (
+        <div className="grid grid-cols-3 gap-1.5">
+          {own.map((block) => (
+            <div key={block.id} className="relative">
+              <button
+                type="button"
+                onClick={() => onPick(block)}
+                title={block.name}
+                className="grid w-full justify-items-center gap-1 rounded-xl border border-[color:var(--line)] p-2 text-center hover:border-[var(--accent)]"
+              >
+                <BlockIcon row={row} type={block.item.type} className="size-12" />
+                <span className="line-clamp-2 text-[11px] leading-[14px]">
+                  {block.name}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onRemove(block.id)}
+                aria-label={`Удалить «${block.name}» из моих моделей`}
+                className="absolute top-1 right-1 inline-flex size-6 items-center justify-center rounded-md bg-white/90 text-[var(--muted)] hover:text-red-700"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-[12px] leading-4 text-[var(--muted)]">
+          Пусто. Выберите блок в макете и нажмите закладку — он сохранится
+          здесь с шириной, ящиками и направляющими для следующих проектов.
+        </p>
+      )}
     </div>
   );
 }

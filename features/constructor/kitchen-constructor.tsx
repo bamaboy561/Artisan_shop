@@ -92,10 +92,17 @@ import { HardwarePicker } from "./hardware-picker";
 import { useEstimate } from "./use-estimate";
 import { useFrontMotion } from "./use-front-motion";
 import {
+  findMyBlock,
+  removeMyBlock,
+  saveMyBlock,
+  useMyBlocks,
+} from "./my-blocks";
+import {
   BlockCatalog,
   BlockIcon,
   BlockToolbar,
   BlockTray,
+  MyBlockList,
 } from "./kitchen-blocks";
 import { FittingsPanel, matchFittings } from "./assembly-panel";
 import {
@@ -340,6 +347,7 @@ export function KitchenConstructor({
   // Полка блоков в макете: ряд и блок, который сейчас ставят.
   const [trayRow, setTrayRow] = useState<"base" | "top">("base");
   const [armed, setArmed] = useState<string | null>(null);
+  const myBlocks = useMyBlocks();
   const sceneApi = useRef<FurnitureSceneApi | null>(null);
   const blockCard = useRef<HTMLElement>(null);
   const [error, setError] = useState("");
@@ -615,8 +623,10 @@ export function KitchenConstructor({
   };
 
   // Блок с полки ставится в точку макета: к стене и между соседями.
-  const placeBlock = (type: string, pick: ScenePick | null) => {
+  const placeBlock = (key: string, pick: ScenePick | null) => {
     if (!pick?.point) return;
+    const mine = findMyBlock(key);
+    const type = mine ? mine.item.type : key;
     const hitCode =
       pick.index === null
         ? null
@@ -631,7 +641,10 @@ export function KitchenConstructor({
       type,
     );
     const types = row === "base" ? KITCHEN_BASE_TYPES : KITCHEN_TOP_TYPES;
-    const item = { type, width: types[type as keyof typeof types].width };
+    if (mine ? mine.row !== row : !(type in types)) return;
+    const item = mine
+      ? { ...mine.item }
+      : { type, width: types[type as keyof typeof types].width };
     const list = row === "base" ? walls[wall].base : walls[wall].top;
     const next = [...list.slice(0, index), item, ...list.slice(index)];
     setWall(
@@ -1120,6 +1133,22 @@ export function KitchenConstructor({
                             }}
                           />
                         )}
+                        <MyBlockList
+                          row={row}
+                          blocks={myBlocks}
+                          onRemove={removeMyBlock}
+                          onPick={(block) => {
+                            const length =
+                              row === "base"
+                                ? wall.base.length
+                                : wall.top.length;
+                            update([
+                              ...(row === "base" ? wall.base : wall.top),
+                              { ...block.item },
+                            ] as typeof list);
+                            setSelected(blockCode(w, row, length));
+                          }}
+                        />
                       </div>
                     ) : (
                       <button
@@ -1168,6 +1197,21 @@ export function KitchenConstructor({
           hinges={result.modules.some((item) => (item.spec?.doors ?? 0) > 0)}
           lift={result.modules.some((item) => item.type === "lift")}
         />
+        <Segmented
+          label="Подсветка под навесными"
+          value={spec.topLed ? 1 : 0}
+          options={[
+            { value: 0, label: "Без паза" },
+            { value: 1, label: "Паз на весь ряд" },
+          ]}
+          onChange={(on) => set({ topLed: on === 1 })}
+        />
+        {spec.topLed ? (
+          <p className="-mt-2 text-[13px] leading-5 text-[var(--muted)]">
+            Паз 10×10 в дне каждого навесного, в 30 мм от переднего края,
+            снаружи. Кроме шкафа над вытяжкой. Профиль и лента — в фурнитуре.
+          </p>
+        ) : null}
       </div>
     </>
   );
@@ -1854,6 +1898,22 @@ export function KitchenConstructor({
                         )
                       }
                       onClose={() => setSelected(null)}
+                      onSave={() => {
+                        const { wall, row, index } = selectedModule;
+                        const item =
+                          row === "base"
+                            ? walls[wall].base[index]
+                            : walls[wall].top[index];
+                        if (!item) return;
+                        const runners = item.drawerSystem
+                          ? `, ${drawerSystem(item.drawerSystem).label}`
+                          : "";
+                        saveMyBlock(
+                          row,
+                          item,
+                          `${selectedModule.label} ${item.width}${runners}`,
+                        );
+                      }}
                     />
                   ) : null}
                   <BlockTray
@@ -1861,6 +1921,7 @@ export function KitchenConstructor({
                     onRowChange={setTrayRow}
                     armed={armed}
                     onArm={setArmed}
+                    mine={myBlocks}
                     onDrop={(type, x, y) =>
                       placeBlock(type, sceneApi.current?.pickAt?.(x, y) ?? null)
                     }

@@ -431,6 +431,23 @@ export function buildCabinetModel(
       ),
     );
   }
+  // Под дном навесного: полоса снизу у переднего края.
+  const bottomPart = byTitle("дно");
+  const bottomGroove = grooveOf(bottomPart);
+  if (bottomPart && bottomGroove) {
+    boxes.push(
+      brick(
+        t,
+        plinth - LED_PROUD,
+        D - bottomGroove.indent - bottomGroove.width,
+        W - 2 * t,
+        LED_PROUD,
+        bottomGroove.width,
+        TONE_LED,
+        ledInfo(W - 2 * t),
+      ),
+    );
+  }
   const shelfGroove = grooveOf(shelf);
   if (shelf && shelfGroove) {
     for (const at of result.shelvesAt) {

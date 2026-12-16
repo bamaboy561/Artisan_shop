@@ -372,7 +372,7 @@ export type KupeSection = {
 export type CabinetJoint = "minifix" | "confirmat" | "confirmatDowel";
 
 // Подсветка: паз под LED-профиль 10 × 10.
-export type CabinetLed = "none" | "sides" | "shelves";
+export type CabinetLed = "none" | "sides" | "shelves" | "bottom";
 
 export const CABINET_LEDS: Record<CabinetLed, { label: string; hint: string }> =
   {
@@ -385,6 +385,10 @@ export const CABINET_LEDS: Record<CabinetLed, { label: string; hint: string }> =
       label: "Под полками",
       hint: "Паз 10×10 вдоль переднего края каждой полки. Полку ставят пазом вниз.",
     },
+    bottom: {
+      label: "Под дном",
+      hint: "Паз 10×10 вдоль переднего края дна, снаружи: свет на столешницу под навесными.",
+    },
   };
 
 // Паз под профиль: от переднего торца. В боковине при дверях — за
@@ -392,6 +396,8 @@ export const CABINET_LEDS: Record<CabinetLed, { label: string; hint: string }> =
 const LED_SIDE_INDENT = 20;
 const LED_SIDE_INDENT_DOORS = 70;
 const LED_SHELF_INDENT = 30;
+// Под дном навесного: профиль за фасадом, свет падает на столешницу.
+const LED_BOTTOM_INDENT = 30;
 
 export const CABINET_JOINTS: Record<
   CabinetJoint,
@@ -1574,6 +1580,7 @@ export function buildCabinet(
     edgedSides: ["top"],
     fixedGrain: true,
     hardware: roofHardware(),
+    ...(led === "bottom" ? { milling: ledMilling(LED_BOTTOM_INDENT) } : {}),
   });
 
   if (fixedShelfAt !== null) {

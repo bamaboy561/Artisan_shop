@@ -1529,7 +1529,9 @@ export function FurnitureConstructor({
         <OptionList
           label="Паз под LED-профиль 10×10"
           value={spec.led ?? "none"}
-          options={(Object.keys(CABINET_LEDS) as CabinetLed[]).map((led) => ({
+          options={(Object.keys(CABINET_LEDS) as CabinetLed[])
+            .filter((led) => led !== "bottom")
+            .map((led) => ({
             value: led,
             label: CABINET_LEDS[led].label,
             hint: CABINET_LEDS[led].hint || undefined,
@@ -1586,7 +1588,9 @@ export function FurnitureConstructor({
         <OptionList
           label="Паз под LED-профиль 10×10"
           value={spec.led ?? "none"}
-          options={(Object.keys(CABINET_LEDS) as CabinetLed[]).map((led) => ({
+          options={(Object.keys(CABINET_LEDS) as CabinetLed[])
+            .filter((led) => led !== "bottom" || spec.kind === "wall")
+            .map((led) => ({
             value: led,
             label: CABINET_LEDS[led].label,
             hint: CABINET_LEDS[led].hint || undefined,

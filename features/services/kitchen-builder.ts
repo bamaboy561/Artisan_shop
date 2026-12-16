@@ -196,6 +196,9 @@ export type KitchenSpec = {
   hoodHeight: number;
   // Системы фурнитуры на все модули: направляющие, петли, подъёмник.
   hardware?: CabinetHardware;
+  // Паз под LED-профиль в дне всех навесных (кроме шкафа над вытяжкой):
+  // свет на столешницу, включается сразу на весь верхний ряд.
+  topLed?: boolean;
   // Листы выбранных плит корпуса и фасадов: проверка деталей и длина
   // кусков цоколя.
   sheets?: CabinetSheets;
@@ -741,6 +744,9 @@ export function buildKitchen(
           break;
         default:
           break;
+      }
+      if (cabinetSpec && spec.topLed && item.type !== "hood") {
+        cabinetSpec.led = "bottom";
       }
       const result = cabinetSpec
         ? buildCabinet(cabinetSpec, bodyThickness, t)
