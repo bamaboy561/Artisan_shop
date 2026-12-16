@@ -110,7 +110,7 @@ export default async function GibLabPartPage({
 
   if (found && found !== "expired" && found !== "no-bazis") {
     const token = createBazisPartToken(found);
-    redirect(`/sborka/${token}${found.whole ? "?all=1" : ""}`);
+    redirect(`/sborka/${token}${found.whole ? "?all=1&find=1" : ""}`);
   }
 
   return <PartPageView found={found} />;

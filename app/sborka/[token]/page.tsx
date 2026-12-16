@@ -24,7 +24,8 @@ type AssemblyPageProps = {
   params: Promise<{ token: string }>;
   // ?all=1 — ссылка на весь заказ (из кабинета или админки): деталь не
   // выбрана, видно всё изделие.
-  searchParams: Promise<{ all?: string }>;
+  // ?find=1 — пришли с этикетки без номера детали: подсказка найти её.
+  searchParams: Promise<{ all?: string; find?: string }>;
 };
 
 type Loaded =
@@ -73,7 +74,8 @@ export default async function AssemblyPage({
   searchParams,
 }: AssemblyPageProps) {
   const { token } = await params;
-  const wholeOrder = (await searchParams).all === "1";
+  const query = await searchParams;
+  const wholeOrder = query.all === "1";
   let found: Loaded = null;
 
   try {
@@ -106,6 +108,7 @@ export default async function AssemblyPage({
       initialPanel={wholeOrder ? null : found.panelIndex}
       storageKey={found.storageKey}
       whatsapp={companyContacts.whatsapp}
+      findHint={wholeOrder && query.find === "1"}
     />
   );
 }
