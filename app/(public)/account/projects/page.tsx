@@ -6,7 +6,12 @@ import { SectionHeading } from "@/components/ui/section-heading";
 import { DataTable } from "@/components/ui/table";
 import { PRODUCT_LABELS } from "@/features/constructor/project-data";
 import { hasDatabaseUrl } from "@/lib/db";
-import { getAccountUser } from "@/lib/server/account-data";
+import { requestStatusLabels } from "@/features/admin/operations-filters";
+import { isModelFileName } from "@/features/bazis/model-file";
+import {
+  getAccountProjectFiles,
+  getAccountUser,
+} from "@/lib/server/account-data";
 import { listConstructorProjects } from "@/lib/server/constructor-projects";
 import { getConstructorOffersEnabled } from "@/lib/server/constructor-offer-settings";
 import { listConstructorOffers } from "@/lib/server/constructor-offers";
@@ -56,9 +61,13 @@ export default async function AccountProjectsPage() {
     return null;
   }
 
-  const [projects, offersEnabled] = await Promise.all([
+  const [projects, offersEnabled, projectFiles] = await Promise.all([
     listConstructorProjects(user.id),
     getConstructorOffersEnabled(),
+    getAccountProjectFiles(user.id).catch((error) => {
+      console.error("[account:project-files]", error);
+      return [];
+    }),
   ]);
   const offers = offersEnabled
     ? await listConstructorOffers(user.id).catch(() => [])
@@ -186,12 +195,78 @@ export default async function AccountProjectsPage() {
     };
   });
 
+  // Проекты, приложенные к заявкам: Базис открывается макетом и сборкой,
+  // SketchUp/PRO100 — 3D-моделью, остальное — скачать.
+  const fileRows = projectFiles.map((file) => {
+    const requestLabel = file.request.number ?? file.request.id.slice(0, 8);
+    const isBazis = /\.b3d$/i.test(file.fileName);
+    const isModel = isModelFileName(file.fileName);
+    const viewHref = isBazis
+      ? `/account/requests/${file.request.id}/bazis/${file.id}`
+      : isModel
+        ? `/account/requests/${file.request.id}/model/${file.id}`
+        : null;
+    return {
+      project: (
+        <div className="space-y-1">
+          {viewHref ? (
+            <Link
+              href={viewHref}
+              className="font-semibold [overflow-wrap:anywhere] text-[var(--foreground)] transition hover:text-[var(--accent)]"
+            >
+              {file.fileName}
+            </Link>
+          ) : (
+            <p className="font-semibold [overflow-wrap:anywhere] text-[var(--foreground)]">
+              {file.fileName}
+            </p>
+          )}
+          <p className="text-xs text-[var(--muted)]">
+            {isBazis
+              ? "Проект Базиса"
+              : isModel
+                ? "3D-модель (SketchUp, PRO100 и др.)"
+                : /\.sto$/i.test(file.fileName)
+                  ? "Проект PRO100"
+                  : "Проект GibLab"}
+          </p>
+        </div>
+      ),
+      request: (
+        <div className="space-y-1">
+          <p className="font-medium">Заявка {requestLabel}</p>
+          <p className="text-xs text-[var(--muted)]">
+            {requestStatusLabels[file.request.status]}
+          </p>
+        </div>
+      ),
+      updated: dateFormatter.format(file.createdAt),
+      actions: (
+        <div className="flex flex-wrap items-center gap-2">
+          {viewHref ? (
+            <Link href={viewHref} className={actionButton}>
+              {isBazis ? "Макет и сборка" : "Посмотреть 3D"}
+            </Link>
+          ) : null}
+          <a
+            href={file.fileUrl}
+            target="_blank"
+            rel="noreferrer"
+            className={actionButton}
+          >
+            Скачать
+          </a>
+        </div>
+      ),
+    };
+  });
+
   return (
     <div className="space-y-4">
       <section className="surface-glow rounded-[24px] border border-[color:var(--line)] bg-[var(--surface-strong)] p-6 sm:p-8">
         <SectionHeading
           title="Мои проекты"
-          description="Шкафы и кухни, сохранённые в конструкторе. Откройте проект, чтобы продолжить, поправить размеры или отправить в распил. «Копия» — чтобы сделать похожий заказ, не трогая первый."
+          description="Все ваши проекты в одном месте: шкафы и кухни из конструктора и файлы Базиса, SketchUp и PRO100 из ваших заявок — в том числе отправленных без входа с вашим номером телефона или почтой."
           titleClassName="text-2xl sm:text-3xl"
           descriptionClassName="max-w-2xl text-sm leading-7"
         />
@@ -207,6 +282,18 @@ export default async function AccountProjectsPage() {
         rows={rows}
         caption="Проекты конструктора"
         emptyMessage="Пока нет сохранённых проектов. Соберите шкаф или кухню в конструкторе и на шаге «Итог» нажмите «Сохранить в мои проекты»."
+      />
+
+      <DataTable
+        columns={[
+          { key: "project", label: "Проект из заявки" },
+          { key: "request", label: "Заявка" },
+          { key: "updated", label: "Загружен" },
+          { key: "actions", label: "" },
+        ]}
+        rows={fileRows}
+        caption="Проекты из заявок"
+        emptyMessage="Здесь появятся проекты Базиса, SketchUp и PRO100, которые вы прикладываете к заявкам на распил."
       />
 
       {offersEnabled && offerRows.length > 0 ? (

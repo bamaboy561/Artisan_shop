@@ -34,7 +34,7 @@ export const accountNavigation: NavItem[] = [
   {
     href: "/account/projects",
     label: "Проекты",
-    description: "Шкафы и кухни из конструктора.",
+    description: "Конструктор, Базис, SketchUp и PRO100.",
   },
   {
     href: "/account/favorites",

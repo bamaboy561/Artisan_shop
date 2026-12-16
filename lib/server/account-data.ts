@@ -394,3 +394,59 @@ export async function getAccountFavorites(userId: string) {
     },
   }));
 }
+
+// Файлы проектов клиента из всех его заявок: Базис, SketchUp/PRO100 и
+// другие 3D-модели, проекты GibLab. Для раздела «Мои проекты».
+const PROJECT_FILE = /\.(b3d|skp|obj|dae|3ds|fbx|glb|gltf|sto|project)$/i;
+// Файл GibLab, который калькулятор сам прикладывает к заявке, — для цеха.
+const AUTO_GIBLAB_FILE = /(^artisan-giblab-.*|-giblab)\.project$/i;
+
+export async function getAccountProjectFiles(userId: string) {
+  const requests = await getDb().request.findMany({
+    where: {
+      userId,
+      files: {
+        some: {
+          kind: RequestFileKind.CLIENT_UPLOAD,
+          isVisibleToClient: true,
+        },
+      },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 200,
+    select: {
+      id: true,
+      number: true,
+      subject: true,
+      status: true,
+      createdAt: true,
+      files: {
+        where: {
+          kind: RequestFileKind.CLIENT_UPLOAD,
+          isVisibleToClient: true,
+        },
+        orderBy: { createdAt: "asc" },
+        select: { id: true, fileName: true, fileUrl: true, createdAt: true },
+      },
+    },
+  });
+
+  return requests.flatMap((request) =>
+    request.files
+      .filter(
+        (file) =>
+          PROJECT_FILE.test(file.fileName) &&
+          !AUTO_GIBLAB_FILE.test(file.fileName),
+      )
+      .map((file) => ({
+        ...file,
+        request: {
+          id: request.id,
+          number: request.number,
+          subject: request.subject,
+          status: request.status,
+          createdAt: request.createdAt,
+        },
+      })),
+  );
+}
