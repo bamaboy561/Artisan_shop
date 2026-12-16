@@ -1,6 +1,7 @@
 import "server-only";
 
 import { RoleCode } from "@/generated/prisma";
+import { ADMIN_CREATED_REQUEST_MARKER } from "@/features/admin/request-origin";
 import {
   isTechnicalClientEmail,
   normalizeClientPhone,
@@ -125,11 +126,15 @@ export async function attachGuestSubmissionsByPhone(user: {
   }
 }
 
-// Файлы, которые пришли вместе с заявкой (клиент приложил на сайте или
-// менеджер — при заведении распила), скрыты от клиента, если в тот момент
-// заявка не была привязана к кабинету. Когда заявка уже его, показываем
-// ему эти исходные файлы. Файлы, добавленные менеджером позже со своей
-// галочкой «видно клиенту», не трогаем.
+// Файлы, которые пришли вместе с заявкой, скрыты от клиента, если в тот
+// момент заявка не была привязана к кабинету. Когда заявка уже его,
+// показываем ему эти исходные файлы:
+// - приложенные на сайте без входа (загрузил не сотрудник — uploadedByUserId
+//   пуст; гость позже файлы добавить не может);
+// - приложенные менеджером при заведении распила в админке (заявка с
+//   пометкой ADMIN_CREATED_REQUEST_MARKER, файл сохранён вместе с ней).
+// Файлы, которые менеджер добавил к заявке потом со своей галочкой «видно
+// клиенту», не трогаем.
 async function revealClientProjectFiles(userId: string) {
   await getDb().$executeRaw`
     UPDATE "RequestFile" AS f SET "isVisibleToClient" = true
@@ -138,6 +143,13 @@ async function revealClientProjectFiles(userId: string) {
       AND r."userId" = ${userId}
       AND f."kind" = 'CLIENT_UPLOAD'
       AND f."isVisibleToClient" = false
-      AND f."createdAt" <= r."createdAt" + interval '10 minutes'
+      AND (
+        f."uploadedByUserId" IS NULL
+        OR (
+          r."message" LIKE ${ADMIN_CREATED_REQUEST_MARKER + "%"}
+          AND f."uploadedByUserId" = r."managerId"
+          AND f."createdAt" <= r."createdAt" + interval '2 minutes'
+        )
+      )
   `;
 }
