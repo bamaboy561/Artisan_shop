@@ -1898,13 +1898,25 @@ export function KitchenConstructor({
                         )
                       }
                       onClose={() => setSelected(null)}
+                      saveKey={JSON.stringify(
+                        selectedModule.row === "base"
+                          ? walls[selectedModule.wall].base[selectedModule.index]
+                          : walls[selectedModule.wall].top[selectedModule.index],
+                      )}
                       onSave={() => {
                         const { wall, row, index } = selectedModule;
-                        const item =
+                        const raw =
                           row === "base"
                             ? walls[wall].base[index]
                             : walls[wall].top[index];
-                        if (!item) return;
+                        if (!raw) return;
+                        // Направляющие «как у всей кухни» запоминаем явно:
+                        // в другом проекте общая система может быть другой.
+                        const effective = selectedModule.result?.drawers?.system;
+                        const item =
+                          !raw.drawerSystem && effective
+                            ? { ...raw, drawerSystem: effective }
+                            : raw;
                         const runners = item.drawerSystem
                           ? `, ${drawerSystem(item.drawerSystem).label}`
                           : "";

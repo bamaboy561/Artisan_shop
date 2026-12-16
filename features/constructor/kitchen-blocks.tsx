@@ -601,6 +601,7 @@ export function BlockToolbar({
   onRemove,
   onClose,
   onSave,
+  saveKey,
 }: {
   row: "base" | "top";
   type: string;
@@ -613,13 +614,16 @@ export function BlockToolbar({
   onWidth: (width: number) => void;
   onRemove: () => void;
   onClose: () => void;
-  // Сохранить блок в «Мои модели».
+  // Сохранить блок в «Мои модели»; saveKey — вся настройка блока, чтобы
+  // после правки ящиков или направляющих снова можно было сохранить.
   onSave?: () => void;
+  saveKey?: string;
 }) {
   const button =
     "inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-[color:var(--line)] bg-white disabled:opacity-30";
   const [saved, setSaved] = useState("");
-  const savedNow = saved === `${code}/${type}/${width}`;
+  const current = `${code}/${type}/${width}/${saveKey ?? ""}`;
+  const savedNow = saved === current;
   return (
     <div className="mx-2 mb-2 flex flex-wrap items-center gap-1.5 rounded-xl bg-white/95 p-1.5 shadow-sm">
       <div className="flex min-w-0 basis-full items-center gap-1.5 sm:flex-1 sm:basis-auto">
@@ -677,7 +681,7 @@ export function BlockToolbar({
             disabled={savedNow}
             onClick={() => {
               onSave();
-              setSaved(`${code}/${type}/${width}`);
+              setSaved(current);
             }}
             aria-label="Сохранить в мои модели"
             title={savedNow ? "Сохранено в «Мои модели»" : "В мои модели"}

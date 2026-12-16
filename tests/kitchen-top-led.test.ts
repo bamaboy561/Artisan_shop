@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { kitchenFittings } from "../features/constructor/assembly";
+import {
+  cabinetAssembly,
+  cabinetFittings,
+  kitchenFittings,
+} from "../features/constructor/assembly";
 import { buildKitchenModel } from "../features/constructor/kitchen-model";
 import { TONE_LED } from "../features/constructor/cabinet-model";
 import {
@@ -44,4 +48,17 @@ test("кухня: паз под подсветку сразу во всех на
     buildKitchenModel(spec, 16, result, options).filter((b) => b.tone === TONE_LED).length;
   assert.equal(glow(KITCHEN_DEFAULTS, plain), 0);
   assert.equal(glow({ ...KITCHEN_DEFAULTS, topLed: true }, lit), bottoms.length - 1);
+});
+
+test("навесной шкаф с подсветкой под дном: шаг сборки про дно, а не про боковины", () => {
+  const top = buildKitchen({ ...KITCHEN_DEFAULTS, topLed: true }, 16).modules.find(
+    (m) => m.row === "top" && m.type === "doors",
+  )!;
+  assert.equal(top.spec!.led, "bottom");
+  const fittings = cabinetFittings(top.spec!, top.result!, 16);
+  const step = cabinetAssembly(top.spec!, top.result!, fittings).find(
+    (s) => s.title === "Поставьте подсветку",
+  );
+  assert.ok(step);
+  assert.match(step!.text, /снизу дна/);
 });
