@@ -12,6 +12,7 @@ import { getRequestDetailById } from "@/lib/server/request-inbox";
 export type PartPageResult =
   | { project: BazisViewProject; panelIndex: number }
   | "expired"
+  | "no-bazis"
   | null;
 
 export async function loadBazisViewProject(requestId: string, fileId: string) {
@@ -46,6 +47,11 @@ export function PartPageView({ found }: { found: PartPageResult }) {
           <Notice
             title="Срок действия кода истёк"
             text="Код на этикетке работает месяц. Попросите менеджера выдать новый код проекта и напечатать этикетки заново."
+          />
+        ) : found === "no-bazis" ? (
+          <Notice
+            title="В заказе нет проекта Базиса"
+            text="Сборка по QR показывает детали из файла Базиса (.b3d). В этой заявке такого файла нет, поэтому показать место детали нельзя. Обратитесь к менеджеру."
           />
         ) : found ? (
           <PartLocator project={found.project} panelIndex={found.panelIndex} />
