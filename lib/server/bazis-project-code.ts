@@ -3,6 +3,10 @@ import "server-only";
 import crypto from "node:crypto";
 
 import { getDb, hasDatabaseUrl } from "@/lib/db";
+import {
+  orderedBazisFiles,
+  parseGibLabProjectName,
+} from "@/features/production/giblab-orders";
 import { BAZIS_PART_LINK_DAYS } from "@/lib/server/bazis-part-link";
 
 // Короткий код проекта для этикеток GibLab. Оператор вписывает его в
@@ -169,4 +173,52 @@ export async function resolveBazisProjectCode(text: string, now = new Date()) {
   }
 
   return null;
+}
+
+// Сколько дней после заявки её проект открывается по номеру и телефону.
+const ORDER_LOOKUP_DAYS = 90;
+
+// Запасной путь для этикеток без кода: «R-2381 Ivan 0770921970». Заявку
+// ищем по номеру и открываем, только если телефон в названии совпал с
+// телефоном клиента: одного номера заявки мало, их легко перебрать.
+// "no-bazis" — заявка есть, но файла Базиса в ней нет, сборку не показать.
+export async function resolveBazisProjectByOrder(
+  text: string,
+  now = new Date(),
+) {
+  const parsed = parseGibLabProjectName(text);
+
+  if (!parsed || !hasDatabaseUrl()) {
+    return null;
+  }
+
+  const request = await getDb().request.findUnique({
+    where: { number: parsed.number },
+    select: {
+      id: true,
+      contactPhone: true,
+      createdAt: true,
+      files: { select: { id: true, fileName: true, createdAt: true } },
+    },
+  });
+
+  if (
+    !request ||
+    request.contactPhone.replace(/\D/g, "").slice(-9) !== parsed.phone
+  ) {
+    return null;
+  }
+
+  if (
+    now.getTime() - request.createdAt.getTime() >
+    ORDER_LOOKUP_DAYS * 24 * 60 * 60 * 1000
+  ) {
+    return "expired" as const;
+  }
+
+  const fileIds = orderedBazisFiles(request.files).map((file) => file.id);
+
+  return fileIds.length > 0
+    ? { requestId: request.id, fileId: fileIds[0], fileIds }
+    : ("no-bazis" as const);
 }

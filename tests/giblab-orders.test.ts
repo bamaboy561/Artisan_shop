@@ -9,6 +9,7 @@ import {
   orderedBazisFiles,
   parseGibLabOrderSettings,
   parseGibLabPartPosition,
+  parseGibLabProjectName,
 } from "../features/production/giblab-orders";
 
 test("order folder follows the operator's year\\month\\DD-MM layout in Bishkek time", () => {
@@ -128,4 +129,18 @@ test("part position carries the file number only when there are several files", 
     fileIndex: 0,
     position: "9-5",
   });
+});
+
+test("project name without a site code still gives request number and phone", () => {
+  const expected = { number: "R-2381", phone: "770921970" };
+  assert.deepEqual(parseGibLabProjectName("R-2381 Ivan 0770921970"), expected);
+  // Этикетка программы раскроя: пробелы заменены на «_».
+  assert.deepEqual(parseGibLabProjectName("R-2381_Ivan_0770921970"), expected);
+  assert.deepEqual(
+    parseGibLabProjectName("R-2381 Иван +996770921970 K7M2XQ9P"),
+    expected,
+  );
+  assert.deepEqual(parseGibLabProjectName("r2381 0770921970"), expected);
+  assert.equal(parseGibLabProjectName("R-2381 Ivan"), null);
+  assert.equal(parseGibLabProjectName("Ivan 0770921970"), null);
 });

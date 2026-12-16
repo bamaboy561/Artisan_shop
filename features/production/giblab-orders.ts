@@ -187,3 +187,18 @@ export function emptyGibLabProject(name: string, comment?: string | null) {
 export function isGibLabProjectFile(fileName: string) {
   return /\.project$/i.test(fileName);
 }
+
+// Номер заявки и телефон из названия проекта GibLab: «R-2381 Ivan
+// 0770921970». Нужны, когда кода сайта в названии нет: проект завели
+// в GibLab вручную или до того, как сайт начал дописывать код. Телефон —
+// последние 9 цифр, чтобы «0770…» и «+996 770…» совпадали.
+export function parseGibLabProjectName(text: string) {
+  const number = /(?:^|[^A-Za-z0-9])R-?(\d{1,6})(?![0-9])/i.exec(text);
+  const phone = /(?<![\d-])\+?(\d{9,12})(?!\d)/.exec(text)?.[1];
+  return number && phone
+    ? {
+        number: `R-${number[1].padStart(4, "0")}`,
+        phone: phone.slice(-9),
+      }
+    : null;
+}
