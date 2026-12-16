@@ -342,7 +342,11 @@ export function AssemblyView({
   const shownGroups = useMemo(() => {
     const parsed = parsePartQuery(query);
 
-    if (parsed.numbers.length === 0 && parsed.words.length === 0) {
+    if (
+      parsed.numbers.length === 0 &&
+      parsed.words.length === 0 &&
+      parsed.positions.length === 0
+    ) {
       return groups;
     }
 
