@@ -454,7 +454,8 @@ export async function submitCheckoutAction(
   // Без входа: заказ попадает в кабинет клиента с этим номером (бонусы
   // при этом не начисляются и не списываются — только для вошедших).
   const ownerId =
-    user?.id ?? (await findClientIdForGuestPhone(parsed.data.phone));
+    user?.id ??
+    (await findClientIdForGuestPhone(parsed.data.phone, parsed.data.email));
   let createdOrderForSync: { id: string; number: string | null } | null = null;
 
   try {

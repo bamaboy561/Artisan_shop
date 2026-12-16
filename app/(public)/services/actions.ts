@@ -173,7 +173,10 @@ export async function submitServiceRequestAction(
   // Без входа: заявка попадает в кабинет клиента с этим номером.
   const ownerId =
     session?.userId ??
-    (await findClientIdForGuestPhone(validated.data.contactPhone));
+    (await findClientIdForGuestPhone(
+      validated.data.contactPhone,
+      validated.data.contactEmail,
+    ));
   const contactEmail = normalizeOptionalText(validated.data.contactEmail);
   const messengerType = normalizeOptionalText(validated.data.messengerType);
   const messengerHandle = normalizeOptionalText(validated.data.messengerHandle);

@@ -187,7 +187,8 @@ export async function submitCuttingRequestAction(
     const session = await getOptionalSession();
     // Без входа: заявка попадает в кабинет клиента с этим номером.
     const ownerId =
-      session?.userId ?? (await findClientIdForGuestPhone(contactPhone));
+      session?.userId ??
+      (await findClientIdForGuestPhone(contactPhone, contactEmail));
     const createdRequest = await createCuttingRequest({
       subject,
       message,
