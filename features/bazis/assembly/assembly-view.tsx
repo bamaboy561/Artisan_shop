@@ -19,6 +19,8 @@ import {
   MessageCircle,
   Package,
   ScanLine,
+  Search,
+  X,
 } from "lucide-react";
 
 import { BazisViewer } from "@/components/bazis/bazis-viewer";
@@ -30,6 +32,7 @@ import {
   getPartGroupKey,
 } from "@/features/bazis/part-groups";
 import { planAssemblySteps } from "@/features/bazis/assembly/steps";
+import { parsePartQuery, partMatchesQuery } from "@/features/bazis/part-search";
 import { PartSheet, PartThumb, edgeShort } from "@/features/bazis/part-sheet";
 import {
   type BazisViewPanel,
@@ -218,6 +221,7 @@ export function AssemblyView({
   whatsapp,
   embedded = false,
   tone = "walnut",
+  findHint = false,
 }: {
   original?: Object3D;
   project: BazisViewProject;
@@ -230,11 +234,16 @@ export function AssemblyView({
   // walnut — тёмный цех (страница сборки по QR); studio — светлый вид
   // витрины для калькулятора распила.
   tone?: "walnut" | "studio";
+  // Открыто с этикетки без номера детали: подсказываем найти её по
+  // названию или размерам.
+  findHint?: boolean;
 }) {
   const studio = tone === "studio";
   const panels = project.panels;
   const [selected, setSelected] = useState<number | null>(initialPanel);
   const [tab, setTab] = useState<"parts" | "hardware">("parts");
+  // Поиск детали по названию, размерам или позиции с этикетки.
+  const [query, setQuery] = useState("");
   // «По шагам»: номер текущего шага; null — обычный просмотр изделия.
   const [stepIndex, setStepIndex] = useState<number | null>(null);
   // Куда листали шаги: карточка въезжает с этой стороны.
@@ -329,6 +338,27 @@ export function AssemblyView({
       (a, b) => (order.get(a.key) ?? Infinity) - (order.get(b.key) ?? Infinity),
     );
   }, [panels, plan]);
+
+  const shownGroups = useMemo(() => {
+    const parsed = parsePartQuery(query);
+
+    if (
+      parsed.numbers.length === 0 &&
+      parsed.words.length === 0 &&
+      parsed.positions.length === 0
+    ) {
+      return groups;
+    }
+
+    return groups
+      .map((group) => ({
+        ...group,
+        rows: group.rows.filter((row) =>
+          row.indexes.some((index) => partMatchesQuery(panels[index], parsed)),
+        ),
+      }))
+      .filter((group) => group.rows.length > 0);
+  }, [groups, panels, query]);
   const step = stepIndex !== null ? plan.steps[stepIndex] : null;
   const stepOfPanel = useMemo(() => {
     const map = new Map<number, number>();
@@ -829,7 +859,10 @@ export function AssemblyView({
                   type="button"
                   className={chip(mode === "parts")}
                   aria-pressed={mode === "parts"}
-                  onClick={() => { setMode("parts"); setExploded(false); }}
+                  onClick={() => {
+                    setMode("parts");
+                    setExploded(false);
+                  }}
                 >
                   Детали 3D
                 </button>
@@ -994,9 +1027,11 @@ export function AssemblyView({
           ) : (
             <p className="flex items-center gap-2 px-4 pt-3 pb-4 text-[13.5px] text-[var(--muted)] sm:px-6">
               <ScanLine className="size-4 shrink-0" />
-              {embedded
-                ? "Нажмите на деталь на макете или в списке — покажем её место и размеры."
-                : "Нажмите на деталь на макете или в списке, чтобы увидеть её место и размеры. Отсканируйте QR на детали, чтобы сразу открыть её."}
+              {findHint
+                ? "На этикетке нет номера детали. Найдите её в списке ниже: введите название или размеры с этикетки."
+                : embedded
+                  ? "Нажмите на деталь на макете или в списке — покажем её место и размеры."
+                  : "Нажмите на деталь на макете или в списке, чтобы увидеть её место и размеры. Отсканируйте QR на детали, чтобы сразу открыть её."}
             </p>
           )}
         </main>
@@ -1042,7 +1077,47 @@ export function AssemblyView({
 
           {tab === "parts" ? (
             <div className="px-4 pb-8 lg:px-5">
-              {groups.map((group) => {
+              <label className="mt-3 flex h-11 items-center gap-2 rounded-xl border border-[color:var(--line-strong)] bg-[var(--surface-strong)] px-3">
+                <Search className="size-4 shrink-0 text-[var(--muted)]" />
+                <input
+                  type="text"
+                  enterKeyHint="search"
+                  value={query}
+                  autoFocus={findHint}
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    const first = shownGroups[0]?.rows[0];
+
+                    if (event.key === "Enter" && first) {
+                      event.preventDefault();
+                      select(
+                        first.indexes.find((index) => !done.has(index)) ??
+                          first.indexes[0],
+                      );
+                    }
+                  }}
+                  placeholder="Найти деталь: название, размер, №"
+                  aria-label="Найти деталь по названию, размерам или номеру"
+                  className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-[var(--muted)]"
+                />
+                {query ? (
+                  <button
+                    type="button"
+                    onClick={() => setQuery("")}
+                    aria-label="Очистить поиск"
+                    className="grid size-7 place-items-center rounded-lg text-[var(--muted)]"
+                  >
+                    <X className="size-4" />
+                  </button>
+                ) : null}
+              </label>
+              {query && shownGroups.length === 0 ? (
+                <p className="mt-3 text-sm text-[var(--muted)]">
+                  Такой детали нет. Проверьте размеры или напишите только
+                  название.
+                </p>
+              ) : null}
+              {shownGroups.map((group) => {
                 const groupDone = group.rows.reduce(
                   (sum, row) =>
                     sum + row.indexes.filter((index) => done.has(index)).length,
