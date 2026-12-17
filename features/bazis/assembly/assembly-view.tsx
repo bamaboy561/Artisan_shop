@@ -213,6 +213,10 @@ export type AssemblyOrderFile = {
     length: number;
     width: number;
     thickness: number;
+    // Название материала и кромка: одинаковыми считаем детали, как в списке.
+    material: string;
+    edgedLengthSides: number;
+    edgedWidthSides: number;
   }[];
 };
 
@@ -411,7 +415,7 @@ export function AssemblyView({
             return;
           }
 
-          const key = `${file.href}|${part.name}|${part.length}|${part.width}|${part.thickness}`;
+          const key = `${file.href}|${getPartGroupKey(part)}`;
           const row = seen.get(key);
 
           if (row) {

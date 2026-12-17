@@ -74,6 +74,9 @@ async function load(token: string): Promise<Loaded> {
             requestId: ref.requestId,
             fileId: file.id,
             panelIndex: 0,
+            // Срок как у открытой ссылки: переход в другой файл его не
+            // продлевает.
+            expiresDay: ref.expiresDay,
           });
 
           return {
@@ -82,6 +85,9 @@ async function load(token: string): Promise<Loaded> {
             href: `/sborka/${token}`,
             current: file.id === ref.fileId,
             parts: (file.project?.panels ?? []).map((panel) => ({
+              material: file.project?.materials[panel.material] ?? "",
+              edgedLengthSides: panel.edgedLengthSides,
+              edgedWidthSides: panel.edgedWidthSides,
               name: panel.name,
               position: panel.position,
               length: panel.length,

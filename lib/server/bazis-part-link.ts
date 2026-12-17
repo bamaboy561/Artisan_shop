@@ -34,11 +34,17 @@ export type BazisPartRef = {
   requestId: string;
   fileId: string;
   panelIndex: number;
+  // Последний день действия. Задан — ссылка живёт не дольше (ссылки на
+  // другие файлы заказа со страницы сборки не продлевают срок).
+  expiresDay?: number;
 };
 
 export function createBazisPartToken(ref: BazisPartRef, now = new Date()) {
   // Срок храним номером дня: так код короче.
-  const expiresDay = Math.floor(now.getTime() / DAY_MS) + BAZIS_PART_LINK_DAYS;
+  const expiresDay = Math.min(
+    ref.expiresDay ?? Infinity,
+    Math.floor(now.getTime() / DAY_MS) + BAZIS_PART_LINK_DAYS,
+  );
   const data = Buffer.from(
     `${ref.requestId}|${ref.fileId}|${ref.panelIndex}|${expiresDay}`,
   ).toString("base64url");
@@ -97,5 +103,5 @@ export function verifyBazisPartToken(
     return "expired";
   }
 
-  return { requestId, fileId, panelIndex };
+  return { requestId, fileId, panelIndex, expiresDay };
 }
