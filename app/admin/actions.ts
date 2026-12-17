@@ -6582,6 +6582,79 @@ export async function updateClientContactsAction(formData: FormData) {
   redirect(back("contacts-saved"));
 }
 
+// Номер клиента проверен менеджером (клиент позвонил с него, пришёл в зал,
+// прислал код в WhatsApp). Только после этого заявки и заказы, отправленные
+// без входа с этим номером, переходят в его кабинет.
+export async function verifyClientPhoneAction(formData: FormData) {
+  if (!hasDatabaseUrl()) {
+    return;
+  }
+
+  const session = await ensureAdminAccess();
+  const id = getString(formData, "id");
+
+  if (!id) {
+    return;
+  }
+
+  const actor = await getDb().user.findUnique({
+    where: { id: session.userId },
+    select: { firstName: true, lastName: true, email: true },
+  });
+  const actorName =
+    [actor?.firstName, actor?.lastName].filter(Boolean).join(" ") ||
+    actor?.email ||
+    "Менеджер";
+  const { verifyClientPhone } =
+    await import("@/lib/server/client-phone-verification");
+  const result = await verifyClientPhone(id, actorName);
+
+  revalidateAdminUsers();
+  redirect(`/admin/users/${id}?notice=phone-${result}`);
+}
+
+export async function revokeClientPhoneAction(formData: FormData) {
+  if (!hasDatabaseUrl()) {
+    return;
+  }
+
+  await ensureAdminAccess();
+  const id = getString(formData, "id");
+
+  if (!id) {
+    return;
+  }
+
+  const { revokeClientPhoneVerification } =
+    await import("@/lib/server/client-phone-verification");
+  await revokeClientPhoneVerification(id);
+
+  revalidateAdminUsers();
+  redirect(`/admin/users/${id}?notice=phone-revoked`);
+}
+
+// Заявки и заказы, которые попали в кабинет по одному совпадению номера,
+// снова без кабинета — до проверки номера.
+export async function unlinkClientPhoneRecordsAction(formData: FormData) {
+  if (!hasDatabaseUrl()) {
+    return;
+  }
+
+  await ensureAdminAccess();
+  const id = getString(formData, "id");
+
+  if (!id) {
+    return;
+  }
+
+  const { unlinkEarlyPhoneLinked } =
+    await import("@/lib/server/client-phone-verification");
+  await unlinkEarlyPhoneLinked(id);
+
+  revalidateAdminUsers();
+  redirect(`/admin/users/${id}?notice=phone-unlinked`);
+}
+
 // Клиент забыл пароль: администратор задаёт новый на карточке клиента и
 // сообщает его клиенту. Прежние входы клиента на всех устройствах
 // завершаются, как после «Забыли пароль?».
@@ -6623,7 +6696,10 @@ export async function setClientPasswordAction(formData: FormData) {
   }
 
   // Клиент без почты входит по номеру телефона и паролю — номер нужен.
-  if (isTechnicalClientEmail(client.email) && !normalizeClientPhone(client.phone)) {
+  if (
+    isTechnicalClientEmail(client.email) &&
+    !normalizeClientPhone(client.phone)
+  ) {
     redirect(back("password-no-email"));
   }
 

@@ -181,6 +181,12 @@ model User {
   firstName                String?
   lastName                 String?
   phone                    String?
+  // Номер, который менеджер проверил (996XXXXXXXXX). Только по проверенному
+  // номеру заявки, отправленные без входа, привязываются к кабинету. Клиент
+  // сменил номер — отметка перестаёт совпадать и больше не действует.
+  verifiedPhone            String?
+  phoneVerifiedAt          DateTime?
+  phoneVerifiedByName      String?
   companyName              String?
   messengerType            MessengerType?
   messengerHandle          String?

@@ -44,6 +44,7 @@ export async function getAccountUser() {
       firstName: true,
       lastName: true,
       phone: true,
+      verifiedPhone: true,
       companyName: true,
       telegramUsername: true,
       telegramLinkedAt: true,
@@ -65,7 +66,8 @@ export async function getAccountUser() {
       },
     },
   });
-  // Заявки и заказы, отправленные без входа с его номером, — в кабинет.
+  // Заявки и заказы, отправленные без входа с его почтой или проверенным
+  // номером, — в кабинет.
   if (user) await attachGuestSubmissionsByPhone(user);
   return user;
 }
