@@ -56,7 +56,14 @@ export async function findClientsByPhone(
       email: row.email,
       hasPassword: Boolean(row.hashedPassword),
       isActive: row.isActive,
-      phoneVerified: row.verifiedPhone === normalizedPhone,
+      // Отметка действует, только если это и сейчас номер клиента: сменил
+      // номер в профиле — старая отметка (и техническая почта) не в счёт.
+      phoneVerified:
+        row.verifiedPhone === normalizedPhone &&
+        (normalizeClientPhone(row.phone) ??
+          (row.email === buildTechnicalClientEmail(normalizedPhone)
+            ? normalizedPhone
+            : null)) === normalizedPhone,
     }));
 }
 
