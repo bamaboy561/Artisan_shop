@@ -51,6 +51,8 @@ const orderStatusLabels: Record<string, string> = {
   exists: "файл уже был",
   failed: "ошибка",
   deleted: "удалён в GibLab → заявка отменена",
+  superseded: "не отправлен: есть новая ревизия",
+  stale: "⚠ есть новая ревизия — старый файл в папке, удалите вручную",
 };
 
 const notices: Record<string, { tone: "success" | "error"; text: string }> = {
@@ -69,6 +71,10 @@ const notices: Record<string, { tone: "success" | "error"; text: string }> = {
   "resend-saved": {
     tone: "success",
     text: "Заказ положат в папку GibLab ещё раз в течение минуты.",
+  },
+  "resend-superseded": {
+    tone: "error",
+    text: "У этой заявки есть новая ревизия: в цех кладём только актуальную. Положите новую заявку.",
   },
   "folders-saved": {
     tone: "success",

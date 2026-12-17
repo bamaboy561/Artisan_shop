@@ -4,12 +4,14 @@ import {
   emptyGibLabProject,
   gibLabOrderFileName,
   gibLabOrderFolder,
+  gibLabOrderPath,
   gibLabPartPosition,
   normalizeGibLabOrderSettings,
   orderedBazisFiles,
   parseGibLabOrderSettings,
   parseGibLabPartPosition,
   parseGibLabProjectName,
+  staleGibLabFileWarning,
 } from "../features/production/giblab-orders";
 
 test("order folder follows the operator's year\\month\\DD-MM layout in Bishkek time", () => {
@@ -143,4 +145,29 @@ test("project name without a site code still gives request number and phone", ()
   assert.deepEqual(parseGibLabProjectName("r2381 0770921970"), expected);
   assert.equal(parseGibLabProjectName("R-2381 Ivan"), null);
   assert.equal(parseGibLabProjectName("Ivan 0770921970"), null);
+});
+
+test("order path joins root, day folder and file name once", () => {
+  assert.equal(
+    gibLabOrderPath(
+      "D:\\GibLabLocal\\projects\\",
+      "2026\\Декабрь\\17-12",
+      "R-1 А.project",
+    ),
+    "D:\\GibLabLocal\\projects\\2026\\Декабрь\\17-12\\R-1 А.project",
+  );
+});
+
+test("stale file warning names both revisions and never promises deletion", () => {
+  const warning = staleGibLabFileWarning({
+    oldNumber: "R-2401",
+    newNumber: "R-2410",
+    contactName: "Алишер",
+    path: "D:\\p\\R-2401 Алишер.project",
+  });
+  assert.match(warning.title, /R-2401.*R-2410/);
+  const text = warning.lines.join("\n");
+  assert.match(text, /D:\\p\\R-2401 Алишер\.project/);
+  assert.match(text, /Не режьте/);
+  assert.match(text, /Сайт файл не удаляет/);
 });
