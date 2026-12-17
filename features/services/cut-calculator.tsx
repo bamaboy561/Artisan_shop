@@ -2669,6 +2669,7 @@ export function CutCalculator({
                 ? findPresetById(presets, group.presetId)?.edgeTapes
                 : null,
               edgeThicknessValue,
+              edgeWidthValue,
             )
           : null;
       const edgeTapeCost = edgeTape ? edgeMeters * edgeTape.price : 0;
@@ -2713,6 +2714,7 @@ export function CutCalculator({
     calculation.rows,
     deferredRows,
     edgeThicknessValue,
+    edgeWidthValue,
     extraPresetIds,
     materialGroups,
     presets,

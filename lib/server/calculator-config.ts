@@ -974,6 +974,7 @@ export async function getCalculatorPresets(): Promise<CalculatorPresetDto[]> {
           stockQuantity: true,
           inventoryStatus: true,
           edgeThicknessMm: true,
+          edgeWidthMm: true,
           brand: { select: { name: true } },
         },
       }),
@@ -984,6 +985,7 @@ export async function getCalculatorPresets(): Promise<CalculatorPresetDto[]> {
       price: edge.price,
       brand: edge.brand?.name ?? "",
       edgeThicknessMm: edge.edgeThicknessMm,
+      edgeWidthMm: edge.edgeWidthMm,
       inStock:
         edge.inventoryStatus === "IN_STOCK" ||
         edge.inventoryStatus === "LIMITED" ||

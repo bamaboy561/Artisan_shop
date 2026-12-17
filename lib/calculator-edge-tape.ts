@@ -1,3 +1,4 @@
+import { edgeSizeFromName } from "@/features/cutting/material-lines";
 import { decorWords } from "@/features/storefront/matching-edges";
 
 // Кромочная лента «в тон» к плите калькулятора распила: товар из
@@ -10,21 +11,15 @@ export type EdgeTapeOption = {
   price: number;
   // Толщина ленты, мм: 0,4 / 0,8 / 1 / 2. null — не удалось понять.
   thicknessMm: number | null;
+  // Ширина ленты, мм: 19 / 22 / 28… null — не удалось понять.
+  widthMm: number | null;
   inStock: boolean;
 };
 
-// «Дуб Вотан 1*19мм», «0,4х19», «2 x 22 мм», «ПВХ 1/22» — первое число
-// перед «×» и есть толщина.
-export function parseEdgeTapeThickness(
-  name: string,
-  fallback?: number | null,
-): number | null {
-  const match = name.match(/(\d+(?:[.,]\d+)?)\s*[*xх×/]\s*\d+/i);
-  if (match) {
-    const value = Number(match[1].replace(",", "."));
-    if (value > 0 && value <= 3) return value;
-  }
-  return fallback && fallback > 0 && fallback <= 3 ? fallback : null;
+// Толщина ленты из названия: «Дуб Вотан 1*19мм», «0,4х19», «19/1»,
+// «22/1.0» — меньшее число пары и есть толщина.
+export function parseEdgeTapeThickness(name: string): number | null {
+  return edgeSizeFromName(name)?.thicknessMm ?? null;
 }
 
 type EdgeProductRow = {
@@ -35,6 +30,7 @@ type EdgeProductRow = {
   inStock: boolean;
   // Толщина из карточки товара, если заполнена.
   edgeThicknessMm?: number | null;
+  edgeWidthMm?: number | null;
 };
 
 // Все ленты с декором плиты, с ценой. Сначала той же марки и в наличии.
@@ -66,41 +62,63 @@ export function matchEdgeTapes(
         Number(right.edge.inStock) - Number(left.edge.inStock) ||
         left.extra - right.extra,
     )
-    .map(({ edge }) => ({
-      name: edge.name,
-      sku: edge.sku,
-      price: edge.price as number,
-      thicknessMm:
-        edge.edgeThicknessMm && edge.edgeThicknessMm > 0
-          ? edge.edgeThicknessMm
-          : parseEdgeTapeThickness(edge.name),
-      inStock: edge.inStock,
-    }));
+    .map(({ edge }) => {
+      const size = edgeSizeFromName(edge.name);
+      return {
+        name: edge.name,
+        sku: edge.sku,
+        price: edge.price as number,
+        thicknessMm:
+          edge.edgeThicknessMm && edge.edgeThicknessMm > 0
+            ? edge.edgeThicknessMm
+            : (size?.thicknessMm ?? null),
+        widthMm:
+          edge.edgeWidthMm && edge.edgeWidthMm > 0
+            ? edge.edgeWidthMm
+            : (size?.widthMm ?? null),
+        inStock: edge.inStock,
+      };
+    });
 }
 
-// Лента для выбранной в калькуляторе толщины кромки: та же толщина, а
-// если такой нет — ближайшая (тоньше при равенстве). Без ленты — null:
-// тогда в «Ориентир» входит только работа кромления.
+// Лента для выбранной в калькуляторе кромки: та же толщина, а если
+// такой нет — ближайшая (тоньше при равенстве). Ширина не уже нужной,
+// из подходящих — самая узкая. Без подходящей ленты — null: тогда в
+// «Ориентир» входит только работа кромления, а цену ленты добавит менеджер.
 export function pickEdgeTape(
   options: EdgeTapeOption[] | null | undefined,
   thicknessMm: number,
+  widthMm?: number | null,
 ): EdgeTapeOption | null {
-  if (!options || options.length === 0) return null;
-  const exact = options.find(
+  const wideEnough = (options ?? []).filter(
     (option) =>
-      option.thicknessMm !== null &&
-      Math.abs(option.thicknessMm - thicknessMm) < 0.01,
+      !widthMm || option.widthMm === null || option.widthMm >= widthMm - 0.01,
   );
-  if (exact) return exact;
-  const known = options.filter((option) => option.thicknessMm !== null);
-  if (known.length === 0) return options[0];
-  return known.reduce((best, option) => {
-    const d = Math.abs((option.thicknessMm as number) - thicknessMm);
-    const bestD = Math.abs((best.thicknessMm as number) - thicknessMm);
-    return d < bestD ||
-      (d === bestD &&
-        (option.thicknessMm as number) < (best.thicknessMm as number))
-      ? option
-      : best;
-  });
+  if (wideEnough.length === 0) return null;
+  const known = wideEnough.filter((option) => option.thicknessMm !== null);
+  if (known.length === 0) return narrowest(wideEnough);
+  const distance = (option: EdgeTapeOption) =>
+    Math.abs((option.thicknessMm as number) - thicknessMm);
+  const best = known.reduce((left, right) =>
+    distance(right) < distance(left) - 0.001 ||
+    (Math.abs(distance(right) - distance(left)) <= 0.001 &&
+      (right.thicknessMm as number) < (left.thicknessMm as number))
+      ? right
+      : left,
+  );
+  return narrowest(
+    known.filter(
+      (option) =>
+        Math.abs(
+          (option.thicknessMm as number) - (best.thicknessMm as number),
+        ) < 0.01,
+    ),
+  );
+}
+
+// Самая узкая из лент (порядок подбора сохраняется при равной ширине).
+function narrowest(options: EdgeTapeOption[]) {
+  return options.reduce((best, option) =>
+    (option.widthMm ?? Infinity) < (best.widthMm ?? Infinity) ? option : best,
+  );
 }
