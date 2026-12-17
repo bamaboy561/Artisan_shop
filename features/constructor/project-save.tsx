@@ -49,7 +49,17 @@ export function useProjectKey(
   };
 }
 
-function tabProjectKey(product: string) {
+// Ключ гостя из черновика: кухня, открытая в новой вкладке, заменит в
+// калькуляторе свою прежнюю версию, а не добавится второй раз.
+export function adoptTabProjectKey(product: string, key: string) {
+  try {
+    window.sessionStorage.setItem(`artisan-konstruktor-key-${product}`, key);
+  } catch {
+    // Браузер без хранилища: ключ останется своим у вкладки.
+  }
+}
+
+export function tabProjectKey(product: string) {
   const storageKey = `artisan-konstruktor-key-${product}`;
   try {
     const existing = window.sessionStorage.getItem(storageKey);

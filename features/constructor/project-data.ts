@@ -70,3 +70,9 @@ export function cleanProjectName(name: unknown, fallback: string) {
   const text = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
   return (text || fallback).slice(0, CONSTRUCTOR_PROJECT_NAME_MAX);
 }
+
+// Ключ строки калькулятора — сам проект или его часть («база-метка»,
+// например блок кухни, отправленный отдельно).
+export function isPartOfProject(key: string, base: string) {
+  return key === base || key.startsWith(`${base}-`);
+}

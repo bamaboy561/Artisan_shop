@@ -8,6 +8,8 @@ export type DetailGroup = {
   // Один и тот же проект конструктора при повторной отправке: по нему
   // заявка становится следующей ревизией.
   projectKey?: string;
+  // Откуда пришла мебель: «Вернуться к этой кухне» в калькуляторе.
+  returnTo?: string;
 };
 
 export type ImportedEdgeSide = "top" | "right" | "bottom" | "left";
