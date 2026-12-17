@@ -4,6 +4,8 @@ import {
   emptyGibLabProject,
   gibLabOrderFileName,
   gibLabOrderFolder,
+  gibLabOrderPath,
+  staleGibLabFileWarning,
   isGibLabProjectFile,
   normalizeGibLabOrderSettings,
   orderedBazisFiles,
@@ -32,6 +34,9 @@ import { readRequestFileBytes } from "@/lib/server/request-file-content";
 import { getOrCreateBazisProjectCode } from "@/lib/server/bazis-project-code";
 
 const settingsKey = "gibLabOrders";
+// Файл лежит в папке цеха. «stale» — тоже лежит, но заявку заменила
+// новая ревизия: оператора предупредили, файл удаляет он сам.
+const inFolderStatuses = ["written", "exists", "stale"];
 const maxAttempts = 5;
 
 let tableReady = false;
@@ -214,7 +219,7 @@ export async function getWatchedGibLabOrders(): Promise<WatchedGibLabOrder[]> {
   const db = getDb();
   const rows = await db.productionGibLabOrder.findMany({
     where: {
-      status: { in: ["written", "exists"] },
+      status: { in: inFolderStatuses },
       writtenAt: { gte: new Date(Date.now() - 30 * 86_400_000) },
     },
     select: { requestId: true, root: true, folder: true, fileName: true },
@@ -265,7 +270,7 @@ export async function getPendingGibLabOrders(limit = 10) {
   const done = await db.productionGibLabOrder.findMany({
     where: {
       OR: [
-        { status: { in: ["written", "exists"] } },
+        { status: { in: [...inFolderStatuses, "superseded"] } },
         { attempts: { gte: maxAttempts } },
       ],
     },
@@ -275,6 +280,8 @@ export async function getPendingGibLabOrders(limit = 10) {
     where: {
       type: RequestType.CUTTING_SERVICE,
       id: { notIn: done.map((d) => d.requestId) },
+      // В цех — только актуальная ревизия: заменённую заявку не кладём.
+      NOT: { snapshot: { is: { supersededByRequestId: { not: null } } } },
       ...(settings.trigger === "new"
         ? {
             status: {
@@ -386,39 +393,156 @@ export async function ackGibLabOrders(acks: GibLabOrderAck[]) {
   const db = getDb();
   const settings = parseGibLabOrderSettings(await readSetting(settingsKey));
   for (const ack of acks) {
-    const row = await db.productionGibLabOrder.findUnique({
-      where: { requestId: ack.requestId },
-    });
-    if (!row) continue;
-    if (ack.status === "missing") {
-      if (row.status === "written" || row.status === "exists")
-        await cancelDeletedOrder(row);
-      continue;
-    }
-    if (row.status === "written" || row.status === "exists") continue;
-    const ok = ack.status !== "failed";
-    await db.productionGibLabOrder.update({
-      where: { requestId: ack.requestId },
-      data: {
-        status: ack.status,
-        attempts: { increment: 1 },
-        error: ok ? null : ack.error || "Не удалось записать файл",
-        writtenAt: ok ? new Date() : null,
-      },
-    });
-    if (ok)
-      await logOperationEvent({
-        entityType: "request",
-        entityId: ack.requestId,
-        eventType: "system",
-        title:
-          ack.status === "written"
-            ? "Заказ передан в GibLab"
-            : "Файл заказа в GibLab уже был",
-        description: `${(row.root ?? settings.root).replace(/\\+$/, "")}\\${row.folder}\\${row.fileName}`,
-        actorName: "Программа цеха",
+    // Состояние меняем только если оно не изменилось с чтения: ревизия
+    // могла прийти одновременно с ответом программы. Тогда читаем заново.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const row = await db.productionGibLabOrder.findUnique({
+        where: { requestId: ack.requestId },
       });
+      if (!row) break;
+      if (ack.status === "missing") {
+        if (inFolderStatuses.includes(row.status))
+          await cancelDeletedOrder(row);
+        break;
+      }
+      if (inFolderStatuses.includes(row.status)) break;
+      const ok = ack.status !== "failed";
+      // Программа успела положить файл, пока пришла новая ревизия: файл
+      // не трогаем, предупреждаем оператора.
+      if (row.status === "superseded") {
+        if (!ok) break;
+        const moved = await db.productionGibLabOrder.updateMany({
+          where: { requestId: ack.requestId, status: "superseded" },
+          data: {
+            status: "stale",
+            attempts: { increment: 1 },
+            writtenAt: new Date(),
+          },
+        });
+        if (!moved.count) continue;
+        const next = await db.cuttingRequestSnapshot.findUnique({
+          where: { requestId: ack.requestId },
+          select: { supersededByRequestId: true },
+        });
+        await warnStaleGibLabFile(
+          { ...row, root: row.root ?? settings.root },
+          next?.supersededByRequestId ?? null,
+        );
+        break;
+      }
+      const moved = await db.productionGibLabOrder.updateMany({
+        where: { requestId: ack.requestId, status: row.status },
+        data: {
+          status: ack.status,
+          attempts: { increment: 1 },
+          error: ok ? null : ack.error || "Не удалось записать файл",
+          writtenAt: ok ? new Date() : null,
+        },
+      });
+      if (!moved.count) continue;
+      if (ok)
+        await logOperationEvent({
+          entityType: "request",
+          entityId: ack.requestId,
+          eventType: "system",
+          title:
+            ack.status === "written"
+              ? "Заказ передан в GibLab"
+              : "Файл заказа в GibLab уже был",
+          description: gibLabOrderPath(
+            row.root ?? settings.root,
+            row.folder,
+            row.fileName,
+          ),
+          actorName: "Программа цеха",
+        });
+      break;
+    }
   }
+}
+
+// Пришла новая ревизия заявки. Файл старой ещё не положен — больше не
+// кладём. Уже лежит в папке цеха — не удаляем (оператор мог начать
+// работу), а предупреждаем: в Telegram «Распил» и в истории заявки.
+// Переходы условные: программа может ответить в ту же секунду.
+export async function handleGibLabRevision(
+  oldRequestId: string,
+  newRequestId: string,
+) {
+  if (!(await prepare())) return null;
+  const db = getDb();
+  const notSent = await db.productionGibLabOrder.updateMany({
+    where: { requestId: oldRequestId, status: { in: ["pending", "failed"] } },
+    data: { status: "superseded" },
+  });
+  if (notSent.count) return "superseded" as const;
+  const row = await db.productionGibLabOrder.findUnique({
+    where: { requestId: oldRequestId },
+  });
+  if (!row || (row.status !== "written" && row.status !== "exists"))
+    return null;
+  const moved = await db.productionGibLabOrder.updateMany({
+    where: { requestId: oldRequestId, status: { in: ["written", "exists"] } },
+    data: { status: "stale" },
+  });
+  if (!moved.count) return null;
+  const settings = parseGibLabOrderSettings(await readSetting(settingsKey));
+  await warnStaleGibLabFile(
+    { ...row, root: row.root ?? settings.root },
+    newRequestId,
+  );
+  return "stale" as const;
+}
+
+async function warnStaleGibLabFile(
+  row: { requestId: string; root: string; folder: string; fileName: string },
+  newRequestId: string | null,
+) {
+  const db = getDb();
+  const ids = [row.requestId, newRequestId].filter((id): id is string =>
+    Boolean(id),
+  );
+  const requests = await db.request.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, number: true, contactName: true },
+  });
+  const oldRequest = requests.find((r) => r.id === row.requestId);
+  const newRequest = newRequestId
+    ? requests.find((r) => r.id === newRequestId)
+    : undefined;
+  const { title, lines } = staleGibLabFileWarning({
+    oldNumber: oldRequest?.number ?? null,
+    newNumber: newRequest?.number ?? null,
+    contactName: oldRequest?.contactName ?? null,
+    path: gibLabOrderPath(row.root, row.folder, row.fileName),
+  });
+  await logOperationEvent({
+    entityType: "request",
+    entityId: row.requestId,
+    eventType: "system",
+    title,
+    description: lines.join("\n"),
+    actorName: "Сайт",
+  });
+  await sendStaffNotice({
+    title: `Artisan · ${title}`,
+    threadKey: "cutting",
+    lines,
+    actions: [
+      {
+        label: "Старая заявка",
+        url: absoluteUrl(`/admin/requests/${row.requestId}`),
+      },
+      ...(newRequestId
+        ? [
+            {
+              label: "Новая ревизия",
+              url: absoluteUrl(`/admin/requests/${newRequestId}`),
+            },
+          ]
+        : []),
+    ],
+  }).catch(() => undefined);
 }
 
 async function cancelDeletedOrder(row: {
@@ -493,6 +617,12 @@ export async function resendGibLabOrder(
 ) {
   if (!canManageProduction(actor.roleCode)) return "forbidden" as const;
   if (!(await prepare())) return "unavailable" as const;
+  // Заменённую ревизию не кладём и вручную: в цех — только актуальная.
+  const replaced = await getDb().cuttingRequestSnapshot.findFirst({
+    where: { requestId, supersededByRequestId: { not: null } },
+    select: { requestId: true },
+  });
+  if (replaced) return "superseded" as const;
   await getDb().productionGibLabOrder.deleteMany({ where: { requestId } });
   return "saved" as const;
 }

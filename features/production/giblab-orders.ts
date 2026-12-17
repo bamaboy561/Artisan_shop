@@ -202,3 +202,35 @@ export function parseGibLabProjectName(text: string) {
       }
     : null;
 }
+
+// Полный путь файла заказа для истории и предупреждений.
+export function gibLabOrderPath(
+  root: string,
+  folder: string,
+  fileName: string,
+) {
+  return [root.replace(/[\\/]+$/, ""), folder, fileName]
+    .filter(Boolean)
+    .join("\\");
+}
+
+// Предупреждение оператору: в папке цеха лежит файл заменённой ревизии.
+// Файл не удаляем сами — оператор мог уже начать работу.
+export function staleGibLabFileWarning(input: {
+  oldNumber: string | null;
+  newNumber: string | null;
+  contactName: string | null;
+  path: string;
+}) {
+  const oldLabel = input.oldNumber ?? "без номера";
+  const newLabel = input.newNumber ?? "новая заявка";
+  return {
+    title: `распил ${oldLabel}: заменён новой ревизией ${newLabel}`,
+    lines: [
+      ...(input.contactName ? [`Клиент: ${input.contactName}`] : []),
+      `В папке GibLab лежит старая версия: ${input.path}`,
+      `Не режьте её. Актуальная — ${newLabel}.`,
+      "Сайт файл не удаляет: проверьте и удалите старый файл сами.",
+    ],
+  };
+}

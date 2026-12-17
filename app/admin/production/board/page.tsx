@@ -44,6 +44,7 @@ import {
 import { parseReportDay } from "@/features/production/daily-report";
 import { getProductionDailyReport } from "@/lib/server/production-daily-report";
 import { getShiftDaySummary } from "@/lib/server/production-shifts";
+import { getSupersededRequests } from "@/lib/server/request-snapshots";
 import styles from "./board.module.css";
 import { DailyReportSection } from "./daily-report";
 
@@ -168,6 +169,10 @@ export default async function ProductionBoardPage({
         getShiftDaySummary(board.today).catch(() => null),
       ])
     : [null, null];
+  // Заменённые новой ревизией — красная отметка «не резать».
+  const superseded = await getSupersededRequests(
+    board.cards.map((card) => card.id),
+  );
   const byColumn = new Map<BoardColumnKey, Card[]>(
     columns.map((column) => [column.key, []]),
   );
@@ -313,6 +318,7 @@ export default async function ProductionBoardPage({
                       now={now}
                       planning={board.planning}
                       highlighted={params.id === card.id}
+                      superseded={superseded.has(card.id)}
                     />
                   ))}
                 </ul>
@@ -345,6 +351,7 @@ function BoardCard({
   planning,
   highlighted,
   station,
+  superseded,
 }: {
   card: Card;
   next?: StageStep;
@@ -354,6 +361,7 @@ function BoardCard({
   now: number;
   planning: boolean;
   highlighted: boolean;
+  superseded: boolean;
 }) {
   const number = card.number ?? card.id.slice(0, 8).toUpperCase();
   const href = `/admin/production/${encodeURIComponent(card.id)}?${new URLSearchParams({ returnTo: productionBoardPath })}`;
@@ -383,6 +391,11 @@ function BoardCard({
       {tone === "overdue" ? (
         <p className={styles.overdueBadge}>
           <TriangleAlert size={13} /> Просрочено на {daysLate} дн.
+        </p>
+      ) : null}
+      {superseded ? (
+        <p className={styles.overdueBadge}>
+          <TriangleAlert size={13} /> Есть новая ревизия — не резать
         </p>
       ) : null}
       <WorkflowFlags workflow={card.workflow} />

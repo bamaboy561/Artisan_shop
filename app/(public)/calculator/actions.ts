@@ -22,6 +22,7 @@ import {
 import { withBazisExtensions } from "@/lib/bazis-file";
 import { parseRequestSnapshot } from "@/features/cutting/request-snapshot";
 import { saveRequestSnapshot } from "@/lib/server/request-snapshots";
+import { handleGibLabRevision } from "@/lib/server/giblab-orders";
 import {
   checkGibLabProject,
   type ProgramIssue,
@@ -223,6 +224,14 @@ export async function submitCuttingRequestAction(
           })
         : null;
       if (revision?.previous) {
+        // Старая ревизия больше не уйдёт в GibLab; если её файл уже в
+        // папке цеха — предупредить оператора (файл не удаляем).
+        const previousId = revision.previous.id;
+        after(() =>
+          handleGibLabRevision(previousId, createdRequest.id).catch((error) =>
+            console.error("[cutting:giblab-revision]", error),
+          ),
+        );
         message = `⚠ Ревизия ${revision.revision}: проект уже был в заявке ${revision.previous.number ?? "без номера"}.\n${revision.diffLines.slice(0, 30).join("\n")}\n\n${message}`;
       }
       // Telegram и 1С — после ответа клиенту: кнопка не ждёт их.
