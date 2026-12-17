@@ -393,99 +393,105 @@ export async function ackGibLabOrders(acks: GibLabOrderAck[]) {
   const db = getDb();
   const settings = parseGibLabOrderSettings(await readSetting(settingsKey));
   for (const ack of acks) {
-    const row = await db.productionGibLabOrder.findUnique({
-      where: { requestId: ack.requestId },
-    });
-    if (!row) continue;
-    if (ack.status === "missing") {
-      if (inFolderStatuses.includes(row.status)) await cancelDeletedOrder(row);
-      continue;
-    }
-    if (inFolderStatuses.includes(row.status)) continue;
-    const ok = ack.status !== "failed";
-    // Программа успела положить файл, пока пришла новая ревизия: файл
-    // не трогаем, предупреждаем оператора.
-    if (row.status === "superseded") {
-      if (!ok) continue;
-      await db.productionGibLabOrder.update({
+    // Состояние меняем только если оно не изменилось с чтения: ревизия
+    // могла прийти одновременно с ответом программы. Тогда читаем заново.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const row = await db.productionGibLabOrder.findUnique({
         where: { requestId: ack.requestId },
+      });
+      if (!row) break;
+      if (ack.status === "missing") {
+        if (inFolderStatuses.includes(row.status))
+          await cancelDeletedOrder(row);
+        break;
+      }
+      if (inFolderStatuses.includes(row.status)) break;
+      const ok = ack.status !== "failed";
+      // Программа успела положить файл, пока пришла новая ревизия: файл
+      // не трогаем, предупреждаем оператора.
+      if (row.status === "superseded") {
+        if (!ok) break;
+        const moved = await db.productionGibLabOrder.updateMany({
+          where: { requestId: ack.requestId, status: "superseded" },
+          data: {
+            status: "stale",
+            attempts: { increment: 1 },
+            writtenAt: new Date(),
+          },
+        });
+        if (!moved.count) continue;
+        const next = await db.cuttingRequestSnapshot.findUnique({
+          where: { requestId: ack.requestId },
+          select: { supersededByRequestId: true },
+        });
+        await warnStaleGibLabFile(
+          { ...row, root: row.root ?? settings.root },
+          next?.supersededByRequestId ?? null,
+        );
+        break;
+      }
+      const moved = await db.productionGibLabOrder.updateMany({
+        where: { requestId: ack.requestId, status: row.status },
         data: {
-          status: "stale",
+          status: ack.status,
           attempts: { increment: 1 },
-          writtenAt: new Date(),
+          error: ok ? null : ack.error || "Не удалось записать файл",
+          writtenAt: ok ? new Date() : null,
         },
       });
-      const next = await db.cuttingRequestSnapshot.findUnique({
-        where: { requestId: ack.requestId },
-        select: { supersededByRequestId: true },
-      });
-      await warnStaleGibLabFile(
-        { ...row, root: row.root ?? settings.root },
-        next?.supersededByRequestId ?? null,
-      );
-      continue;
+      if (!moved.count) continue;
+      if (ok)
+        await logOperationEvent({
+          entityType: "request",
+          entityId: ack.requestId,
+          eventType: "system",
+          title:
+            ack.status === "written"
+              ? "Заказ передан в GibLab"
+              : "Файл заказа в GibLab уже был",
+          description: gibLabOrderPath(
+            row.root ?? settings.root,
+            row.folder,
+            row.fileName,
+          ),
+          actorName: "Программа цеха",
+        });
+      break;
     }
-    await db.productionGibLabOrder.update({
-      where: { requestId: ack.requestId },
-      data: {
-        status: ack.status,
-        attempts: { increment: 1 },
-        error: ok ? null : ack.error || "Не удалось записать файл",
-        writtenAt: ok ? new Date() : null,
-      },
-    });
-    if (ok)
-      await logOperationEvent({
-        entityType: "request",
-        entityId: ack.requestId,
-        eventType: "system",
-        title:
-          ack.status === "written"
-            ? "Заказ передан в GibLab"
-            : "Файл заказа в GibLab уже был",
-        description: gibLabOrderPath(
-          row.root ?? settings.root,
-          row.folder,
-          row.fileName,
-        ),
-        actorName: "Программа цеха",
-      });
   }
 }
 
 // Пришла новая ревизия заявки. Файл старой ещё не положен — больше не
 // кладём. Уже лежит в папке цеха — не удаляем (оператор мог начать
 // работу), а предупреждаем: в Telegram «Распил» и в истории заявки.
+// Переходы условные: программа может ответить в ту же секунду.
 export async function handleGibLabRevision(
   oldRequestId: string,
   newRequestId: string,
 ) {
   if (!(await prepare())) return null;
   const db = getDb();
+  const notSent = await db.productionGibLabOrder.updateMany({
+    where: { requestId: oldRequestId, status: { in: ["pending", "failed"] } },
+    data: { status: "superseded" },
+  });
+  if (notSent.count) return "superseded" as const;
   const row = await db.productionGibLabOrder.findUnique({
     where: { requestId: oldRequestId },
   });
-  if (!row) return null;
-  if (row.status === "written" || row.status === "exists") {
-    await db.productionGibLabOrder.update({
-      where: { requestId: oldRequestId },
-      data: { status: "stale" },
-    });
-    const settings = parseGibLabOrderSettings(await readSetting(settingsKey));
-    await warnStaleGibLabFile(
-      { ...row, root: row.root ?? settings.root },
-      newRequestId,
-    );
-    return "stale" as const;
-  }
-  if (row.status === "pending" || row.status === "failed") {
-    await db.productionGibLabOrder.update({
-      where: { requestId: oldRequestId },
-      data: { status: "superseded" },
-    });
-    return "superseded" as const;
-  }
-  return null;
+  if (!row || (row.status !== "written" && row.status !== "exists"))
+    return null;
+  const moved = await db.productionGibLabOrder.updateMany({
+    where: { requestId: oldRequestId, status: { in: ["written", "exists"] } },
+    data: { status: "stale" },
+  });
+  if (!moved.count) return null;
+  const settings = parseGibLabOrderSettings(await readSetting(settingsKey));
+  await warnStaleGibLabFile(
+    { ...row, root: row.root ?? settings.root },
+    newRequestId,
+  );
+  return "stale" as const;
 }
 
 async function warnStaleGibLabFile(
