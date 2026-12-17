@@ -38,6 +38,7 @@ import {
 } from "@/lib/server/pricing";
 import { getLoyaltyProgramConfig } from "@/lib/server/loyalty-settings";
 import { createClientQrPayload } from "@/lib/server/client-qr";
+import { listClientsNeedingPhoneReview } from "@/lib/server/client-phone-verification";
 import { canManageLoyalty } from "@/lib/server/loyalty-permissions";
 import { getAdminUsers, getClientReachability } from "@/lib/server/users-admin";
 
@@ -108,12 +109,16 @@ export default async function AdminUsersPage({
     "telegramMessage",
   );
 
-  const [users, loyaltyConfig, reachability] = await Promise.all([
+  const [users, loyaltyConfig, reachability, phoneReview] = await Promise.all([
     getAdminUsers({ query: userSearchQuery }),
     getLoyaltyProgramConfig(),
     getClientReachability().catch((error) => {
       console.error("[admin:users:reachability]", error);
       return null;
+    }),
+    listClientsNeedingPhoneReview().catch((error) => {
+      console.error("[admin:users:phone-review]", error);
+      return [];
     }),
   ]);
 
@@ -437,6 +442,36 @@ export default async function AdminUsersPage({
       </section>
 
       <NewClientForm returnTo="users" />
+
+      {phoneReview.length > 0 ? (
+        <section className="rounded-[var(--radius-inner)] border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
+          <p className="font-medium">
+            Проверьте номера: эти кабинеты получили старые заявки или заказы
+            только по совпадению телефона
+          </p>
+          <p className="mt-1">
+            Номер при регистрации не проверяется. Откройте карточку и
+            подтвердите номер, если он точно этого клиента, или уберите эти
+            заявки из кабинета.
+          </p>
+          <ul className="mt-2 flex flex-wrap gap-2">
+            {phoneReview.map((client) => (
+              <li key={client.id}>
+                <Link
+                  href={`/admin/users/${client.id}`}
+                  className="inline-flex rounded-full border border-amber-300 bg-white px-3 py-1 font-medium hover:border-amber-500"
+                >
+                  {client.name}
+                  {client.phone && client.phone !== client.name
+                    ? ` · ${client.phone}`
+                    : ""}{" "}
+                  · {client.linkedCount}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {!mayManageLoyalty ? (
         <section className="rounded-[var(--radius-inner)] border border-orange-200 bg-orange-50 p-4 text-sm leading-6 text-orange-800">

@@ -15,6 +15,10 @@ import {
   wardrobeSideStart,
 } from "../features/services/wardrobe-builder";
 import {
+  describeBevels,
+  millingMeters,
+} from "../features/services/part-milling";
+import {
   cabinetAssembly,
   cabinetFittings,
 } from "../features/constructor/assembly";
@@ -151,6 +155,23 @@ test("diagonal corner: pentagon parts, two backs, +45° hinges", () => {
     { corner: "topRight", leg: 404, edge: true },
   ]);
   assert.equal(corner.result.doorWidth, 588);
+  // Цоколь диагонального модуля: торцы под 45° — скос операцией.
+  const plinth = result.parts.find((part) => /М2: цоколь/.test(part.title));
+  assert.equal(plinth!.title, "Шкаф, М2: цоколь");
+  assert.deepEqual(plinth!.milling?.bevels, {
+    top: 0,
+    right: 45,
+    bottom: 0,
+    left: 45,
+  });
+  assert.equal(
+    millingMeters(plinth!.length, plinth!.width, plinth!.milling).bevel,
+    (2 * plinth!.width) / 1000,
+  );
+  assert.equal(
+    describeBevels(plinth!.milling),
+    "скос 45° по правому торцу, скос 45° по левому торцу",
+  );
   const fittings = cabinetFittings(spec, result, 16);
   assert.equal(fittings.find((line) => line.key === "hinge45")?.count, 5);
   assert.equal(fittings.find((line) => line.key === "moduleTie")?.count, 8);

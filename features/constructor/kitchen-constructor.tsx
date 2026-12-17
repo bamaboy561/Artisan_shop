@@ -13,7 +13,7 @@ import {
   kitchenSiteNotes,
   siteQuestions,
 } from "@/features/services/site-measure";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   DRAWER_DEPTH_PROBLEM,
   DRAWER_SYSTEMS,
@@ -81,7 +81,22 @@ import {
   primaryButton,
   secondaryButton,
 } from "./constructor-shell";
-import { ProjectSaveBox, useProjectKey } from "./project-save";
+import {
+  adoptTabProjectKey,
+  ProjectSaveBox,
+  resetTabProjectKey,
+  tabProjectKey,
+  useProjectKey,
+  useProjectState,
+} from "./project-save";
+import {
+  clearKitchenDraft,
+  draftFor,
+  KITCHEN_RETURN_URL,
+  readKitchenDraft,
+  writeKitchenDraft,
+  type KitchenDraft,
+} from "./kitchen-draft";
 import { OfferBox } from "./offer-box";
 import styles from "./constructor.module.css";
 import { workshopPackHtml } from "./workshop-pack";
@@ -303,6 +318,17 @@ function ModuleRow<T extends string>({
   );
 }
 
+const draftTimeFormatter = new Intl.DateTimeFormat("ru-RU", {
+  day: "numeric",
+  month: "long",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const draftTime = (iso: string) => {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "" : draftTimeFormatter.format(date);
+};
+
 export function KitchenConstructor({
   decors,
   fittingProducts,
@@ -313,9 +339,18 @@ export function KitchenConstructor({
   // Проект из «Моих проектов»: стены, блоки и плиты.
   initial?: { spec: KitchenSpec; bodyId: string; facadeId: string } | null;
 }) {
+  // Кухня, отправленная в распил с этого устройства: «Назад» из
+  // калькулятора возвращает её, а не стандартную прямую кухню. У проекта
+  // из кабинета — только черновик этого же проекта.
+  const projectState = useProjectState();
+  const projectId = projectState?.id || null;
+  const [restored, setRestored] = useState<KitchenDraft | null>(() =>
+    draftFor(readKitchenDraft(), projectId),
+  );
+  const start = restored ?? initial;
   const [spec, setSpec] = useState<KitchenSpec>(() =>
-    initial?.spec
-      ? { ...KITCHEN_DEFAULTS, ...initial.spec }
+    start?.spec
+      ? { ...KITCHEN_DEFAULTS, ...start.spec }
       : {
           ...KITCHEN_DEFAULTS,
           walls: kitchenPreset("line"),
@@ -329,11 +364,20 @@ export function KitchenConstructor({
   const knownDecor = (id: string | undefined) =>
     id && decors.some((decor) => decor.id === id) ? id : undefined;
   const [bodyId, setBodyId] = useState(
-    knownDecor(initial?.bodyId) ?? defaultDecor?.id ?? "",
+    knownDecor(start?.bodyId) ?? defaultDecor?.id ?? "",
   );
   const [facadeId, setFacadeId] = useState(
-    knownDecor(initial?.facadeId) ?? defaultDecor?.id ?? "",
+    knownDecor(start?.facadeId) ?? defaultDecor?.id ?? "",
   );
+  // Гость в новой вкладке: ключ из черновика, чтобы повторный перенос
+  // заменил прежнюю кухню в калькуляторе.
+  useEffect(() => {
+    if (restored && !projectId && restored.tabKey) {
+      adoptTabProjectKey("kitchen", restored.tabKey);
+    }
+    // Только при открытии конструктора.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Двери, ящики и фасад посудомойки открываются все сразу кнопкой или
   // каждый отдельно нажатием в макете — как у шкафа.
   const {
@@ -538,6 +582,9 @@ export function KitchenConstructor({
         ? `Только расчёт · ${name} · без присадки направляющих`
         : name,
       ...(projectKey ? { projectKey } : {}),
+      returnTo: projectId
+        ? `/konstruktor?project=${encodeURIComponent(projectId)}#kitchen`
+        : KITCHEN_RETURN_URL,
       note: [
         ...runnerNotes(block),
         block
@@ -564,10 +611,15 @@ export function KitchenConstructor({
         work.backs,
       );
       if (!batches.length) return;
-      sendBatchesToCalculator(batches, [
-        projectKeyFor(`body:${scope}`),
-        projectKeyFor(`facade:${scope}`),
-      ]);
+      // Кухня остаётся в браузере до перехода: «Назад» вернёт её.
+      saveDraft();
+      sendBatchesToCalculator(
+        batches,
+        [projectKeyFor(`body:${scope}`), projectKeyFor(`facade:${scope}`)],
+        // Вся кухня заменяет и прежнюю кухню, и отдельно отправленные
+        // блоки этой кухни.
+        block ? undefined : projectKeyFor(),
+      );
     } catch {
       setError(
         "Браузер не дал передать детали в калькулятор. Разрешите сохранение данных сайта или откройте страницу в другом браузере.",
@@ -691,12 +743,13 @@ export function KitchenConstructor({
       setSelected(blockCode(wall, row, nextIndex));
   };
   // «Внутри» выбранного блока: полки, их высоты, перегородка.
-  const interior = selectedModule?.spec && selectedModule.result
-    ? {
-        spec: selectedModule.spec,
-        result: selectedModule.result,
-      }
-    : null;
+  const interior =
+    selectedModule?.spec && selectedModule.result
+      ? {
+          spec: selectedModule.spec,
+          result: selectedModule.result,
+        }
+      : null;
   const editInterior = (patch: {
     shelves?: number;
     shelfHeights?: number[] | undefined;
@@ -756,7 +809,8 @@ export function KitchenConstructor({
     const t = thickness;
     const [from, roof] = r.shelfSpace ?? [0, c.height];
     const at = r.shelvesAt;
-    const mm = (value: number) => `${sizeFormatter.format(Math.round(value))} мм`;
+    const mm = (value: number) =>
+      `${sizeFormatter.format(Math.round(value))} мм`;
     const below = (i: number) => at[i] - (i === 0 ? from : at[i - 1] + t);
     const above = (i: number) =>
       (i === at.length - 1 ? roof : at[i + 1]) - (at[i] + t);
@@ -937,7 +991,9 @@ export function KitchenConstructor({
   // Шаги для человека: один на экране, цена всегда внизу.
   const wizard = KITCHEN_STEPS.filter((id) => id !== "decor" || decors.length);
   const [plan, setPlan] = useState<"3d" | "2d" | "failed">("3d");
-  const [view, setView] = useState(0);
+  const [view, setView] = useState(() =>
+    Math.min(restored?.view ?? 0, wizard.length - 1),
+  );
   const viewId = wizard[Math.min(view, wizard.length - 1)];
   const layoutRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -949,6 +1005,43 @@ export function KitchenConstructor({
     if (window.innerWidth < 1024) {
       layoutRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
+  };
+
+  // Черновик кухни: пишем при переносе в распил и дальше, пока он есть,
+  // за каждой правкой — «Назад» после повторного переноса вернёт
+  // последнюю версию.
+  const keepDraft = useRef(Boolean(restored));
+  const saveDraft = () => {
+    keepDraft.current = true;
+    return writeKitchenDraft({
+      spec,
+      bodyId,
+      facadeId,
+      view,
+      projectId,
+      tabKey: projectId ? null : (tabProjectKey("kitchen") ?? null),
+    });
+  };
+  useEffect(() => {
+    if (keepDraft.current) saveDraft();
+    // saveDraft читает те же значения.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [spec, bodyId, facadeId, view, projectId]);
+  // «Начать новую кухню»: черновик стираем, планировка по умолчанию.
+  const startOver = () => {
+    keepDraft.current = false;
+    clearKitchenDraft();
+    if (!projectId) resetTabProjectKey("kitchen");
+    setRestored(null);
+    setSelected(null);
+    setSpec(
+      initial?.spec
+        ? { ...KITCHEN_DEFAULTS, ...initial.spec }
+        : { ...KITCHEN_DEFAULTS, walls: kitchenPreset("line") },
+    );
+    setBodyId(knownDecor(initial?.bodyId) ?? defaultDecor?.id ?? "");
+    setFacadeId(knownDecor(initial?.facadeId) ?? defaultDecor?.id ?? "");
+    go(0);
   };
 
   const layoutStep = (
@@ -1988,7 +2081,10 @@ export function KitchenConstructor({
                       gaps={interiorGaps}
                       dragging={dragging !== null}
                       onShelves={(count) =>
-                        editInterior({ shelves: count, shelfHeights: undefined })
+                        editInterior({
+                          shelves: count,
+                          shelfHeights: undefined,
+                        })
                       }
                       onPartition={(on) =>
                         editInterior({
@@ -2044,8 +2140,12 @@ export function KitchenConstructor({
                       onClose={() => setSelected(null)}
                       saveKey={JSON.stringify(
                         selectedModule.row === "base"
-                          ? walls[selectedModule.wall].base[selectedModule.index]
-                          : walls[selectedModule.wall].top[selectedModule.index],
+                          ? walls[selectedModule.wall].base[
+                              selectedModule.index
+                            ]
+                          : walls[selectedModule.wall].top[
+                              selectedModule.index
+                            ],
                       )}
                       onSave={() => {
                         const { wall, row, index } = selectedModule;
@@ -2056,7 +2156,8 @@ export function KitchenConstructor({
                         if (!raw) return;
                         // Направляющие «как у всей кухни» запоминаем явно:
                         // в другом проекте общая система может быть другой.
-                        const effective = selectedModule.result?.drawers?.system;
+                        const effective =
+                          selectedModule.result?.drawers?.system;
                         const item =
                           !raw.drawerSystem && effective
                             ? { ...raw, drawerSystem: effective }
@@ -2161,6 +2262,22 @@ export function KitchenConstructor({
             <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-[13px] leading-5 text-red-800">
               {error}
             </p>
+          ) : null}
+          {restored ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-[12px] leading-5 text-[var(--muted)]">
+              <span>
+                Это ваша кухня, отправленная в распил
+                {restored.savedAt ? ` ${draftTime(restored.savedAt)}` : ""}.
+                Правки сохраняются, повторный перенос заменит её в калькуляторе.
+              </span>
+              <button
+                type="button"
+                onClick={startOver}
+                className="text-[var(--foreground)] underline underline-offset-2"
+              >
+                Начать новую кухню
+              </button>
+            </div>
           ) : null}
           {stepContent}
         </div>

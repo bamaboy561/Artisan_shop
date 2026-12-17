@@ -38,8 +38,13 @@ import {
   nativeProgram,
   type DesignProgram,
 } from "@/features/bazis/model-file";
-import { sameThickness, thicknessFromName, type MaterialMatch } from "@/features/services/bazis-material-match";
+import {
+  sameThickness,
+  thicknessFromName,
+  type MaterialMatch,
+} from "@/features/services/bazis-material-match";
 import { decorFromLabel } from "@/features/services/sheet-board";
+import { batchKey } from "@/features/services/import-batch";
 import { cn } from "@/lib/utils";
 import {
   isBazisFile,
@@ -57,7 +62,8 @@ export type ImportMaterialOption = {
 };
 
 function fitsGroup(group: BazisMaterialGroup, option?: ImportMaterialOption) {
-  const thickness = group.thickness > 0 ? group.thickness : thicknessFromName(group.material);
+  const thickness =
+    group.thickness > 0 ? group.thickness : thicknessFromName(group.material);
   return Boolean(option && sameThickness(option, thickness));
 }
 
@@ -68,8 +74,6 @@ export type ImportMaterialMatching = {
   // Подходящие по толщине и виду, лучшие первыми.
   ranked: (group: BazisMaterialGroup) => ImportMaterialOption[];
   all: ImportMaterialOption[];
-  // Сменить материал калькулятора, не трогая детали.
-  onSelect: (presetId: string) => void;
 };
 
 type CutListImportPanelProps = {
@@ -77,6 +81,9 @@ type CutListImportPanelProps = {
     details: ImportedDetail[],
     mode: ImportMode,
     presetId?: string | null,
+    // Пачка: файл + материал файла. Повторное применение той же пачки
+    // заменяет её строки, а не добавляет их ещё раз.
+    batch?: string,
   ) => void;
   // Все материалы файла сразу, одной заявкой: у каждой группы свой
   // материал сайта и свой раскрой.
@@ -86,8 +93,10 @@ type CutListImportPanelProps = {
       presetId: string;
       // Название декора из файла, если плита сайта его не называет.
       decor?: string;
+      batch?: string;
     }>,
     mode: ImportMode,
+    batch?: string,
   ) => void;
   onProjectFile?: (file: File) => void;
   materialMatching?: ImportMaterialMatching;
@@ -289,8 +298,17 @@ export function CutListImportPanel({
   // Открытая подсказка «как сохранить файл из программы».
   const [guide, setGuide] = useState<DesignProgram | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Пачка текущего файла (или вставки): новый файл — новая пачка.
+  const batchRef = useRef("");
+  const startBatch = () => {
+    batchRef.current = `import-${Date.now().toString(36)}-${Math.random()
+      .toString(36)
+      .slice(2, 7)}`;
+    return batchRef.current;
+  };
 
   const prepareGroups = (groups: BazisMaterialGroup[]) => {
+    startBatch();
     if (!materialMatching) return {};
 
     const next = Object.fromEntries(
@@ -320,8 +338,12 @@ export function CutListImportPanel({
 
     const groups = groupDetailsByMaterial(result.details);
 
-    if (groups.length > 1 || ((materialMatching || fixedThickness !== undefined) && groups.length === 1 &&
-        (groups[0].thickness > 0 || thicknessFromName(groups[0].material)))) {
+    if (
+      groups.length > 1 ||
+      ((materialMatching || fixedThickness !== undefined) &&
+        groups.length === 1 &&
+        (groups[0].thickness > 0 || thicknessFromName(groups[0].material)))
+    ) {
       prepareGroups(groups);
       setBazisChoice({ orderName: "", groups, source: "table" });
       setFeedback(null);
@@ -329,7 +351,7 @@ export function CutListImportPanel({
       return;
     }
 
-    onImport(result.details, mode);
+    onImport(result.details, mode, undefined, batchKey(startBatch()));
     const pieces = result.details.reduce(
       (sum, detail) => sum + detail.quantity,
       0,
@@ -351,22 +373,38 @@ export function CutListImportPanel({
     source: "bazis" | "table" = "bazis",
     materials: typeof groupMaterials = groupMaterials,
   ) => {
-    if (fixedThickness !== undefined && !sameThickness(
-      { thicknessMm: fixedThickness }, group.thickness || thicknessFromName(group.material),
-    )) {
-      setFeedback({ tone: "error", message: "Толщина выбранного товара не подходит. Откройте общий калькулятор и выберите плиту нужной толщины." });
+    if (
+      fixedThickness !== undefined &&
+      !sameThickness(
+        { thicknessMm: fixedThickness },
+        group.thickness || thicknessFromName(group.material),
+      )
+    ) {
+      setFeedback({
+        tone: "error",
+        message:
+          "Толщина выбранного товара не подходит. Откройте общий калькулятор и выберите плиту нужной толщины.",
+      });
       return;
     }
     const choice = materials[groupKey(group)];
     const presetId = materialMatching ? choice?.presetId || null : undefined;
     const option = materialMatching?.all.find((entry) => entry.id === presetId);
     if (materialMatching && !fitsGroup(group, option)) {
-      setFeedback({ tone: "error", message: `Выберите плиту подходящей толщины для «${formatGroupLabel(group)}».` });
+      setFeedback({
+        tone: "error",
+        message: `Выберите плиту подходящей толщины для «${formatGroupLabel(group)}».`,
+      });
       return;
     }
     const presetLabel = option?.label;
 
-    onImport(group.details, mode, presetId);
+    onImport(
+      group.details,
+      mode,
+      presetId,
+      batchKey(batchRef.current, groupKey(group)),
+    );
     setActiveGroupKey(groupKey(group));
     const others = groups.filter((item) => item !== group);
     const notes = [
@@ -401,9 +439,13 @@ export function CutListImportPanel({
   ) => {
     if (!onImportAll || !materialMatching) return;
     const unmatched = groups.filter(
-      (group) => !fitsGroup(group, materialMatching.all.find(
-        (entry) => entry.id === groupMaterials[groupKey(group)]?.presetId,
-      )),
+      (group) =>
+        !fitsGroup(
+          group,
+          materialMatching.all.find(
+            (entry) => entry.id === groupMaterials[groupKey(group)]?.presetId,
+          ),
+        ),
     );
     if (unmatched.length > 0) {
       setFeedback({
@@ -432,9 +474,11 @@ export function CutListImportPanel({
           details: group.details,
           presetId: choice.presetId,
           ...(keepDecor ? { decor: group.material } : {}),
+          batch: batchKey(batchRef.current, groupKey(group)),
         };
       }),
       mode,
+      batchRef.current,
     );
     setActiveGroupKey(ALL_GROUPS_KEY);
     const pieces = groups.reduce((sum, group) => sum + group.pieces, 0);
@@ -787,7 +831,8 @@ export function CutListImportPanel({
                   const rankedIds = new Set(ranked.map((option) => option.id));
                   const rest =
                     materialMatching?.all.filter(
-                      (option) => fitsGroup(group, option) && !rankedIds.has(option.id),
+                      (option) =>
+                        fitsGroup(group, option) && !rankedIds.has(option.id),
                     ) ?? [];
                   const selectId = `import-material-${key.replace(/[^\p{L}\p{N}]+/gu, "-")}`;
                   const decor = decorFromLabel(group.material);
@@ -856,19 +901,34 @@ export function CutListImportPanel({
                               value={choice?.presetId ?? ""}
                               onChange={(event) => {
                                 const presetId = event.target.value;
-                                setGroupMaterials((current) => ({
-                                  ...current,
+                                const nextMaterials = {
+                                  ...groupMaterials,
                                   [key]: {
                                     presetId,
-                                    confidence: presetId ? "manual" : "none",
+                                    confidence: presetId
+                                      ? ("manual" as const)
+                                      : ("none" as const),
                                   },
-                                }));
-                                if (activeGroupKey === key && presetId && mode === "replace") {
-                                  materialMatching.onSelect(presetId);
+                                };
+                                setGroupMaterials(nextMaterials);
+                                // Этот материал уже в калькуляторе: заново
+                                // применяем его пачку — строки этого
+                                // материала файла меняют плиту, остальные
+                                // строки (и основной материал) не трогаем.
+                                if (activeGroupKey === key && presetId) {
+                                  applyBazisGroup(
+                                    group,
+                                    bazisChoice.groups,
+                                    bazisChoice.source,
+                                    nextMaterials,
+                                  );
                                 }
                                 // Материал сменили после «Раскроить все»:
                                 // детали нужно отправить в калькулятор заново.
-                                if (activeGroupKey === ALL_GROUPS_KEY || (activeGroupKey === key && (mode === "append" || !presetId))) {
+                                if (
+                                  activeGroupKey === ALL_GROUPS_KEY ||
+                                  (activeGroupKey === key && !presetId)
+                                ) {
                                   setActiveGroupKey(null);
                                 }
                               }}
@@ -880,7 +940,11 @@ export function CutListImportPanel({
                                   : "border-[color:var(--line)]",
                               )}
                             >
-                              <option value="">{ranked.length || rest.length ? "Не выбрана" : "Нет плиты нужной толщины"}</option>
+                              <option value="">
+                                {ranked.length || rest.length
+                                  ? "Не выбрана"
+                                  : "Нет плиты нужной толщины"}
+                              </option>
                               {ranked.length > 0 ? (
                                 <optgroup label="Подходят по толщине">
                                   {ranked.map((option) => (
