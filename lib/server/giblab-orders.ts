@@ -1,4 +1,5 @@
 import "server-only";
+import { manualGibLabProject } from "@/features/production/giblab-manual";
 
 import {
   emptyGibLabProject,
@@ -150,6 +151,7 @@ export async function buildContent(
   name: string,
   files: RequestFileRef[],
   comment: string,
+  lines: Parameters<typeof manualGibLabProject>[2] = [],
 ): Promise<{ bytes: Buffer; source: string }> {
   const sorted = [...files].sort(
     (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
@@ -172,6 +174,7 @@ export async function buildContent(
     const { bytes, check } = exportBazisToGibLabChecked(
       bazis.map((item) => item.bytes),
       {
+        projectName: name,
         fileNumbers: bazis.map((item) => item.number),
         fileCount: bazisFiles.length,
       },
@@ -186,6 +189,11 @@ export async function buildContent(
     const bytes = await readRequestFileBytes(project.fileUrl);
     if (bytes) return { bytes, source: `файл ${project.fileName}` };
   }
+  if (lines.length)
+    return {
+      bytes: Buffer.from(manualGibLabProject(name, comment, lines), "utf8"),
+      source: "Материалы заявки · " + lines.length + " поз.",
+    };
   return {
     bytes: Buffer.from(emptyGibLabProject(name, comment), "utf8"),
     source: "пустой проект",
@@ -205,6 +213,7 @@ export type PendingGibLabOrder = {
 const b64 = (value: string) => Buffer.from(value, "utf8").toString("base64");
 
 export type WatchedGibLabOrder = {
+  previewKey?: string;
   requestId: string;
   root64: string;
   folder64: string;
@@ -219,10 +228,17 @@ export async function getWatchedGibLabOrders(): Promise<WatchedGibLabOrder[]> {
   const rows = await db.productionGibLabOrder.findMany({
     where: {
       status: { in: inFolderStatuses },
-      error: null,
+      ...(settings.preview ? {} : { error: null }),
       writtenAt: { gte: new Date(Date.now() - 30 * 86_400_000) },
     },
-    select: { requestId: true, root: true, folder: true, fileName: true },
+    select: {
+      requestId: true,
+      root: true,
+      folder: true,
+      fileName: true,
+      queuedAt: true,
+      status: true,
+    },
   });
   if (!rows.length) return [];
   const open = await db.request.findMany({
@@ -241,6 +257,12 @@ export async function getWatchedGibLabOrders(): Promise<WatchedGibLabOrder[]> {
     .slice(0, 500)
     .map((r) => ({
       requestId: r.requestId,
+      previewKey:
+        settings.preview &&
+        r.status !== "stale" &&
+        (r.root ?? settings.root).startsWith("\\\\")
+          ? r.queuedAt.toISOString()
+          : undefined,
       root64: b64(r.root ?? settings.root),
       folder64: b64(r.folder),
       fileName64: b64(r.fileName),
@@ -256,14 +278,18 @@ export async function getPendingGibLabOrders(limit = 10) {
   // Файлы заявки (проект калькулятора, Базис) сохраняются уже после самой
   // заявки: ждём 2 минуты, чтобы не выгрузить пустой проект вместо них.
   // Не ждём, если файлы уже на месте (их пишут разом в конце сохранения)
-  // и если заявку создал менеджер в админке: там файлы сохраняются до ответа.
+  // У менеджера сначала создаётся заявка, затем сохраняются файлы и строки.
   const now = Date.now();
   const ready = new Date(now - 2 * 60_000);
   const filesSettled = new Date(now - 15_000);
   const isReady = {
     OR: [
       { createdAt: { lte: ready } },
-      { message: { startsWith: ADMIN_CREATED_REQUEST_MARKER } },
+      {
+        message: { startsWith: ADMIN_CREATED_REQUEST_MARKER },
+        materialLines: { some: {} },
+        createdAt: { lte: filesSettled },
+      },
       { createdAt: { lte: filesSettled }, files: { some: {} } },
     ],
   };
@@ -305,6 +331,7 @@ export async function getPendingGibLabOrders(limit = 10) {
       contactPhone: true,
       material: true,
       subject: true,
+      materialLines: { orderBy: { sortOrder: "asc" } },
       files: {
         select: { id: true, fileName: true, fileUrl: true, createdAt: true },
       },
@@ -321,8 +348,12 @@ export async function getPendingGibLabOrders(limit = 10) {
     // Код и список файлов обновляем и при повторе: клиент мог добавить
     // файл Базиса, а проект ниже собирается по всем текущим файлам.
     const bazisCode = await getRequestBazisCode(request.id, request.files);
+    if (!bazisCode && orderedBazisFiles(request.files).length) continue;
     const fileName =
-      existing?.fileName ??
+      (bazisCode &&
+      !existing?.fileName.endsWith(" " + bazisCode.code + ".project")
+        ? null
+        : existing?.fileName) ??
       gibLabOrderFileName({
         number: request.number,
         id: request.id,
@@ -334,9 +365,23 @@ export async function getPendingGibLabOrders(limit = 10) {
       fileName.replace(/\.project$/i, ""),
       request.files,
       `artisan.shop.kg ${request.number ?? ""}: ${request.material || request.subject}`,
+      request.materialLines,
     );
-    if (!existing)
-      await db.productionGibLabOrder.create({
+    if (existing && !["pending", "failed"].includes(existing.status)) continue;
+    if (existing && existing.fileName !== fileName) {
+      const changed = await db.productionGibLabOrder.updateMany({
+        where: {
+          requestId: request.id,
+          queuedAt: existing.queuedAt,
+          status: existing.status,
+        },
+        data: { fileName, source, attempts: 0, queuedAt: new Date() },
+      });
+      if (!changed.count) continue;
+    }
+    if (!existing) {
+      const inserted = await db.productionGibLabOrder.createMany({
+        skipDuplicates: true,
         data: {
           requestId: request.id,
           root: settings.root,
@@ -345,6 +390,8 @@ export async function getPendingGibLabOrders(limit = 10) {
           source,
         },
       });
+      if (!inserted.count) continue;
+    }
     result.push({
       requestId: request.id,
       root64: b64(existing?.root ?? settings.root),
@@ -357,6 +404,7 @@ export async function getPendingGibLabOrders(limit = 10) {
 }
 
 export type GibLabOrderAck = {
+  fileName64?: string;
   requestId: string;
   status: "written" | "exists" | "failed" | "missing";
   error?: string | null;
@@ -375,6 +423,9 @@ export function parseGibLabOrderAcks(body: unknown): GibLabOrderAck[] {
     )
     .map(
       (item): GibLabOrderAck => ({
+        ...(typeof item.fileName64 === "string"
+          ? { fileName64: item.fileName64 }
+          : {}),
         requestId: String(item.requestId ?? "").slice(0, 64),
         status:
           item.status === "written" ||
@@ -399,7 +450,8 @@ export async function ackGibLabOrders(acks: GibLabOrderAck[]) {
       const row = await db.productionGibLabOrder.findUnique({
         where: { requestId: ack.requestId },
       });
-      if (!row) break;
+      if (!row || (ack.fileName64 && ack.fileName64 !== b64(row.fileName)))
+        break;
       if (ack.status === "missing") {
         // Сохраняем факт передачи и защиту от повторной выдачи старой ревизии.
         if (!inFolderStatuses.includes(row.status) || row.error !== null) break;
@@ -458,7 +510,11 @@ export async function ackGibLabOrders(acks: GibLabOrderAck[]) {
         break;
       }
       const moved = await db.productionGibLabOrder.updateMany({
-        where: { requestId: ack.requestId, status: row.status },
+        where: {
+          requestId: ack.requestId,
+          status: row.status,
+          queuedAt: row.queuedAt,
+        },
         data: {
           status: ack.status,
           attempts: { increment: 1 },

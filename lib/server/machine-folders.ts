@@ -213,6 +213,31 @@ export async function getWatcherStatus(): Promise<WatcherStatus> {
   };
   if (!(await prepareMachineFolders())) return empty;
   const raw = await readSetting(statusSetting);
+  return parseWatcher(raw);
+}
+
+const devicePrefix = "machineWatcherDevice:";
+export async function getWatcherDevices(now: Date) {
+  const records = await getDb().productionShiftSetting.findMany({
+    where: {
+      key: { startsWith: devicePrefix },
+      updatedAt: { gte: new Date(now.getTime() - 7 * 86400000) },
+    },
+    select: { value: true },
+    orderBy: { updatedAt: "desc" },
+    take: 50,
+  });
+  return records
+    .map((r) => parseWatcher(r.value))
+    .filter((r) => r.computer && r.lastSeenAt);
+}
+
+function parseWatcher(raw: string | null): WatcherStatus {
+  const empty: WatcherStatus = {
+    lastSeenAt: null,
+    computer: null,
+    folders: {},
+  };
   if (!raw) return empty;
   try {
     const parsed = JSON.parse(raw) as {
@@ -390,6 +415,18 @@ export async function ingestWatcherReport(report: WatcherReport) {
       folders: status,
     }),
   );
+  if (report.computer) {
+    await writeSetting(
+      devicePrefix + report.computer.toUpperCase(),
+      JSON.stringify({
+        lastSeenAt: now.toISOString(),
+        computer: report.computer,
+        folders: status,
+      }),
+    ).catch((error) =>
+      console.error("[machine-folders] device diagnostics", error),
+    );
+  }
   noticeLines.push(
     ...(await autoAdvance({ started, finished, drilled, folders })),
   );

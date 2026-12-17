@@ -22,7 +22,7 @@ export function exportBazisToGibLab(files: Buffer | Buffer[]) {
 // «поз. 5» есть в каждом файле, и QR «СБОРКА» открыл бы чужую деталь.
 export function exportBazisToGibLabChecked(
   files: Buffer | Buffer[],
-  options: { fileNumbers?: number[]; fileCount?: number } = {},
+  options: { projectName?:string; fileNumbers?: number[]; fileCount?: number } = {},
 ) {
   const list = Array.isArray(files) ? files : [files];
   const fileCount = options.fileCount ?? list.length;
@@ -39,7 +39,7 @@ export function exportBazisToGibLabChecked(
             })),
           }
         : source;
-    }),
+    }),options.projectName,
   );
   const result = countGibLabProject(xml);
   let parts = 0;

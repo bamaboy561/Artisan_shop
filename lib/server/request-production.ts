@@ -230,5 +230,45 @@ export async function addRequestResultFiles(input: RequestResultFilesInput) {
     })),
   });
 
+  if (
+    kind === RequestFileKind.CLIENT_UPLOAD &&
+    storedFiles.some((file) => /\.b3d$/i.test(file.fileName))
+  ) {
+    // Догружаем только вместо черновика. Готовые карты и старые файлы не трогаем.
+    try {
+      const db = getDb();
+      const active = await db.request.findFirst({
+        where: {
+          id: input.requestId,
+          type: RequestType.CUTTING_SERVICE,
+          status: { notIn: [RequestStatus.COMPLETED, RequestStatus.CANCELED] },
+          OR: [{ cuttingStage: null }, { cuttingStage: CuttingStage.ACCEPTED }],
+          NOT: { snapshot: { is: { supersededByRequestId: { not: null } } } },
+        },
+        select: { id: true },
+      });
+      if (active)
+        await db.productionGibLabOrder.updateMany({
+          where: {
+            requestId: active.id,
+            status: { in: ["written", "exists", "failed", "pending"] },
+            preview: { is: null },
+            OR: [
+              { source: "пустой проект" },
+              { source: { startsWith: "Материалы заявки" } },
+            ],
+          },
+          data: {
+            status: "pending",
+            attempts: 0,
+            error: null,
+            writtenAt: null,
+            queuedAt: new Date(),
+          },
+        });
+    } catch (error) {
+      console.error("GibLab: не удалось повторить передачу БАЗИС", error);
+    }
+  }
   return storedFiles.length;
 }

@@ -138,7 +138,7 @@ export function isEdgeCategory(category: { slug: string; name: string }) {
   return /kromk/i.test(category.slug) || /кромк/i.test(category.name);
 }
 
-function isEdgeProduct(
+export function isEdgeProduct(
   product: GibLabCatalogProduct,
   category: GibLabCatalogCategory | undefined,
 ) {

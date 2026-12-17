@@ -77,61 +77,66 @@ export async function getOrCreateBazisProjectCode(
       ? allFileIds
       : undefined;
 
-  const db = getDb();
-  const fileKey = `${FILE_PREFIX}${requestId}:${fileId}`;
-  const current = await db.siteSetting.findUnique({ where: { key: fileKey } });
-  const currentCode = typeof current?.value === "string" ? current.value : null;
+  return getDb().$transaction(async (db) => {
+    await db.$queryRaw`SELECT "id" FROM "Request" WHERE "id"=${requestId} FOR UPDATE`;
+    const fileKey = `${FILE_PREFIX}${requestId}:${fileId}`;
+    const current = await db.siteSetting.findUnique({
+      where: { key: fileKey },
+    });
+    const currentCode =
+      typeof current?.value === "string" ? current.value : null;
 
-  if (currentCode) {
-    const codeKey = `${CODE_PREFIX}${currentCode}`;
-    const stored = readStored(
-      (await db.siteSetting.findUnique({ where: { key: codeKey } }))?.value,
-    );
+    if (currentCode) {
+      const codeKey = `${CODE_PREFIX}${currentCode}`;
+      const stored = readStored(
+        (await db.siteSetting.findUnique({ where: { key: codeKey } }))?.value,
+      );
 
-    if (stored && new Date(stored.expiresAt).getTime() > now.getTime()) {
-      // В заявку добавили файл Базиса — код тот же, список файлов новый.
-      // Только когда список знаем: страница одного файла его не передаёт.
-      if (allFileIds && !sameList(stored.fileIds, fileIds)) {
-        await db.siteSetting.update({
-          where: { key: codeKey },
-          data: {
-            value: {
-              requestId: stored.requestId,
-              fileId: stored.fileId,
-              expiresAt: stored.expiresAt,
-              ...(fileIds ? { fileIds } : {}),
+      if (stored && new Date(stored.expiresAt).getTime() > now.getTime()) {
+        // В заявку добавили файл Базиса — код тот же, список файлов новый.
+        // Только когда список знаем: страница одного файла его не передаёт.
+        if (allFileIds && !sameList(stored.fileIds, fileIds)) {
+          await db.siteSetting.update({
+            where: { key: codeKey },
+            data: {
+              value: {
+                requestId: stored.requestId,
+                fileId: stored.fileId,
+                expiresAt: stored.expiresAt,
+                ...(fileIds ? { fileIds } : {}),
+              },
             },
-          },
-        });
+          });
+        }
+
+        return { code: currentCode, expiresAt: new Date(stored.expiresAt) };
       }
-
-      return { code: currentCode, expiresAt: new Date(stored.expiresAt) };
     }
-  }
 
-  const code = randomCode();
-  const expiresAt = new Date(now.getTime() + LIFETIME_MS);
-  const value: StoredCode = {
-    requestId,
-    fileId,
-    expiresAt: expiresAt.toISOString(),
-    ...(fileIds ? { fileIds } : {}),
-  };
+    const code = randomCode();
+    const expiresAt = new Date(now.getTime() + LIFETIME_MS);
+    const value: StoredCode = {
+      requestId,
+      fileId,
+      expiresAt: expiresAt.toISOString(),
+      ...(fileIds ? { fileIds } : {}),
+    };
 
-  await db.siteSetting.create({
-    data: {
-      key: `${CODE_PREFIX}${code}`,
-      value,
-      description: "Код проекта Базиса для этикеток GibLab",
-    },
+    await db.siteSetting.create({
+      data: {
+        key: `${CODE_PREFIX}${code}`,
+        value,
+        description: "Код проекта Базиса для этикеток GibLab",
+      },
+    });
+    await db.siteSetting.upsert({
+      where: { key: fileKey },
+      create: { key: fileKey, value: code },
+      update: { value: code },
+    });
+
+    return { code, expiresAt };
   });
-  await db.siteSetting.upsert({
-    where: { key: fileKey },
-    create: { key: fileKey, value: code },
-    update: { value: code },
-  });
-
-  return { code, expiresAt };
 }
 
 // Ищет код в тексте из QR. Туда попадает всё название проекта GibLab,

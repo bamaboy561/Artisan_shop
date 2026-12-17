@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 
 import {
   buildGibLabCatalogRows,
+  isEdgeProduct,
+  parseSheetSizeMm,
   buildGibLabServices,
   buildGibLabCatalogWorkbook,
   normalizeGibLabCatalogSettings,
@@ -55,7 +57,7 @@ export async function saveGibLabCatalogSettings(
   return true;
 }
 
-export async function getGibLabCatalogRows(): Promise<GibLabCatalogRow[]> {
+async function readCatalogSource() {
   const db = getDb();
   const [categories, products] = await Promise.all([
     db.category.findMany({
@@ -78,6 +80,39 @@ export async function getGibLabCatalogRows(): Promise<GibLabCatalogRow[]> {
       },
     }),
   ]);
+  return { products, categories };
+}
+
+export async function getGibLabMatchCatalog(): Promise<
+  import("@/features/cutting/material-lines").MaterialLine[]
+> {
+  const { products, categories } = await readCatalogSource();
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  const lines: import("@/features/cutting/material-lines").MaterialLine[] = [];
+  for (const p of products) {
+    const category = byId.get(p.categoryId);
+    const edge = isEdgeProduct(p, category);
+    const size = edge ? null : parseSheetSizeMm(p.format, p.name);
+    if (!edge && !size && category?.kind !== "PLATE") continue;
+    lines.push({
+      kind: edge ? "EDGE" : "SHEET",
+      source: "STOCK",
+      productId: p.id,
+      sku: p.sku,
+      name: p.name,
+      thicknessMm: edge ? p.edgeThicknessMm : p.thicknessMm,
+      widthMm: edge ? p.edgeWidthMm : null,
+      format: size ? size.length + "×" + size.width : null,
+      quantity: null,
+      note: null,
+    });
+  }
+  if (!lines.length) throw new Error("В каталоге нет материалов для сверки");
+  return lines;
+}
+
+export async function getGibLabCatalogRows(): Promise<GibLabCatalogRow[]> {
+  const { products, categories } = await readCatalogSource();
   const [site, labor] = await Promise.all([
     getSiteCuttingPrices(),
     getCuttingPrice().catch(() => null),

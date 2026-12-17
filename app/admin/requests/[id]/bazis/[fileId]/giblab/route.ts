@@ -1,7 +1,11 @@
+import { getRequestBazisCode } from "@/lib/server/giblab-orders";
 import { requireAdminSession } from "@/lib/auth/dal";
 import { canAccessRequestType } from "@/lib/auth/roles";
 import { BazisParseError } from "@/lib/bazis-b3d";
-import { orderedBazisFiles } from "@/features/production/giblab-orders";
+import {
+  gibLabOrderFileName,
+  orderedBazisFiles,
+} from "@/features/production/giblab-orders";
 import { exportBazisToGibLabChecked } from "@/lib/server/bazis-giblab-export";
 import { readRequestFileBytes } from "@/lib/server/request-file-content";
 import { getRequestDetailById } from "@/lib/server/request-inbox";
@@ -43,16 +47,37 @@ export async function GET(
     // Позиции с номером файла, как в общем проекте заявки, если файлов
     // Базиса несколько: тогда QR «СБОРКА» откроет деталь из этого файла.
     const bazisFiles = orderedBazisFiles(request.files);
+    const code = await getRequestBazisCode(id, request.files);
+    if (!code)
+      return new Response(
+        "Не удалось получить код сборки. Повторите выгрузку.",
+        { status: 503 },
+      );
+    const index = bazisFiles.findIndex((item) => item.id === file.id) + 1;
+    const baseName = gibLabOrderFileName({
+      id,
+      number: request.number,
+      contactName: request.contactName,
+      contactPhone: request.contactPhone,
+      code: code.code,
+    })
+      .replace(/\.project$/i, "")
+      .replace(
+        " " + code.code,
+        bazisFiles.length > 1
+          ? " №" + index + " " + code.code
+          : " " + code.code,
+      );
     const project = exportBazisToGibLabChecked(bytes, {
-      fileNumbers: [bazisFiles.findIndex((item) => item.id === file.id) + 1],
+      projectName: baseName,
+      fileNumbers: [index],
       fileCount: bazisFiles.length,
     }).bytes;
-    const baseName = file.fileName.replace(/\.b3d$/i, "") || "проект";
 
     return new Response(new Uint8Array(project), {
       headers: {
         "Content-Type": "application/xml; charset=windows-1251",
-        "Content-Disposition": `attachment; filename="giblab.project"; filename*=UTF-8''${encodeURIComponent(`${baseName}.project`)}`,
+        "Content-Disposition": `attachment; filename="${index}-${code.code}.project"; filename*=UTF-8''${encodeURIComponent(`${baseName}.project`)}`,
         "Cache-Control": "no-store",
       },
     });

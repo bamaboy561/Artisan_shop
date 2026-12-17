@@ -760,7 +760,17 @@ model ProductionMachineFile {
 // Заказы, которые программа цеха положила в папку проектов GibLab
 // (projects\2026\Ноябрь\21-11\R-2045 ….project). Таблицу создаёт и
 // lib/server/giblab-orders.ts; модель здесь, чтобы prisma db push её не удалял.
+model GibLabPreview {
+  requestId String @id
+  order ProductionGibLabOrder @relation(fields: [requestId], references: [requestId], onDelete: Cascade)
+  modifiedAt DateTime
+  digest String
+  summary Json
+  receivedAt DateTime @default(now())
+}
+
 model ProductionGibLabOrder {
+  preview GibLabPreview?
   requestId String    @id
   root      String?
   folder    String

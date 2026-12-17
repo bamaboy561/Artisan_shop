@@ -69,6 +69,7 @@ export async function saveGibLabOrderSettingsAction(formData: FormData) {
     enabled: text(formData, "enabled") === "on",
     root: text(formData, "root"),
     trigger: text(formData, "trigger"),
+    preview: text(formData, "preview") === "on",
   });
   done(`orders-${result}`);
 }

@@ -17,6 +17,7 @@ import {
   getMachineFolders,
   getRemovedMachineFiles,
   getWatcherStatus,
+  getWatcherDevices,
   prepareMachineFolders,
 } from "@/lib/server/machine-folders";
 import { shiftDateTimeFormatter } from "@/lib/server/production-shifts";
@@ -120,6 +121,7 @@ export default async function MachinesPage({
   const [
     folders,
     status,
+    devices,
     current,
     removed,
     orderSettings,
@@ -130,6 +132,7 @@ export default async function MachinesPage({
   ] = await Promise.all([
     getMachineFolders(),
     getWatcherStatus(),
+    getWatcherDevices(now),
     getCurrentMachineFiles(),
     getRemovedMachineFiles(new Date(now.getTime() - 7 * 86_400_000)),
     getGibLabOrderSettings(),
@@ -140,6 +143,22 @@ export default async function MachinesPage({
   ]);
   const orderRoot = orderSettings.root.replace(/\\+$/, "");
   const stale = isWatcherStale(status.lastSeenAt, now);
+  const online = devices.filter(
+    (device) => !isWatcherStale(device.lastSeenAt, now),
+  );
+  const differing = folders.filter(
+    (folder) =>
+      new Set(
+        online.map((d) => {
+          const state = d.folders[folder.id];
+          return !state
+            ? "unknown"
+            : state.ok
+              ? String(state.files)
+              : "offline";
+        }),
+      ).size > 1,
+  );
   const rows = [
     ...folders,
     ...Array.from(
@@ -208,6 +227,64 @@ export default async function MachinesPage({
 
       <section className={styles.section}>
         <h2>Связь с компьютером цеха</h2>
+        {devices.length > 0 && (
+          <>
+            <p className={styles.hint}>
+              За последние 7 дней · на связи {online.length} из {devices.length}
+              . Данные по каждому компьютеру появятся после его первого отчёта.
+            </p>
+            {online.length > 1 && (
+              <p className={styles.warn}>
+                Запущено несколько программ цеха. Очередь заказов одна.{" "}
+                {orderRoot.startsWith("\\\\")
+                  ? "Проверьте доступ к общей папке на каждом компьютере."
+                  : "Указан путь с буквой диска. На разных компьютерах он может вести в разные папки."}{" "}
+                {differing.length > 0 &&
+                  "Отчёты по папкам различаются: " +
+                    differing.map((f) => f.name).join(", ") +
+                    ". Проверьте время отчётов и доступ."}
+              </p>
+            )}
+            <div style={{ overflowX: "auto" }}>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th>Компьютер</th>
+                    <th>Последний отчёт</th>
+                    {folders.map((f) => (
+                      <th key={f.id}>{f.name}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {devices.map((d) => (
+                    <tr key={d.computer}>
+                      <td>
+                        {d.computer} ·{" "}
+                        {isWatcherStale(d.lastSeenAt, now)
+                          ? "нет связи"
+                          : "на связи"}
+                      </td>
+                      <td>{when(d.lastSeenAt)}</td>
+                      {folders.map((f) => {
+                        const info = d.folders[f.id];
+                        return (
+                          <td key={f.id}>
+                            {!info
+                              ? "нет данных"
+                              : info.ok
+                                ? info.files + " файл(ов)"
+                                : "нет доступа"}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
         {status.lastSeenAt ? (
           <p className={stale ? styles.warn : styles.success}>
             {stale ? "Нет связи. " : "На связи. "}
@@ -351,10 +428,9 @@ export default async function MachinesPage({
       <section className={styles.section}>
         <h2>Заказы с сайта → GibLab</h2>
         <p className={styles.hint}>
-          Новая заявка на распил через минуту появляется в папке проектов
+          Новая заявка на распил после сохранения появляется в папке проектов
           GibLab: {orderRoot}\год\месяц\день (например 2026\Ноябрь\21-11), файл
-          «R-2045 Имя телефон.project». Если клиент считал распил в калькуляторе
-          — с деталями, иначе пустой проект. Если файл переместили,
+          «R-2045 Имя телефон.project». Для ручной заявки передаются листы и кромка с количеством. Для БАЗИС в конце имени проекта сохраняется код сборки для QR. Если файл переместили,
           переименовали или удалили, статус заявки сохранится. Для двух
           компьютеров укажите общую сетевую папку GibLab, доступную обоим по
           одному пути. Перед повторной выгрузкой проверьте папку проекта.
@@ -369,6 +445,21 @@ export default async function MachinesPage({
               />{" "}
               Включено
             </span>
+          </label>
+          <label className={styles.field}>
+            <span>
+              <input
+                type="checkbox"
+                name="preview"
+                defaultChecked={orderSettings.preview}
+              />{" "}
+              Сверять проекты из общей папки
+            </span>
+            <small>
+              Только сетевой путь UNC. После обновления программы цеха сайт
+              покажет изменения в карточке до начала распила. Сумма и статус
+              сохраняются.
+            </small>
           </label>
           <label className={styles.field}>
             Папка проектов
@@ -482,7 +573,11 @@ export default async function MachinesPage({
           <button className={styles.primary} type="submit">
             Сохранить
           </button>
-          <a className={styles.secondary} href={`${basePath}/catalog`}>
+          <a
+            download="goods.xls"
+            className={styles.secondary}
+            href={`${basePath}/catalog`}
+          >
             Скачать goods.xls
           </a>
         </form>

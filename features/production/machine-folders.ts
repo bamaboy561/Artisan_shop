@@ -390,6 +390,7 @@ try { [Net.ServicePointManager]::DnsRefreshTimeout = 60000 } catch {}
 $Headers = @{ Authorization = "Bearer $Key" }
 $Host.UI.RawUI.WindowTitle = 'Artisan - papki stankov'
 Write-Host 'Artisan: slezhu za papkami stankov. Okno ne zakryvayte.' -ForegroundColor Green
+$seenProject = @{}
 function Sync-GibLabOrders {
   # Novye zakazy saita -> papka proektov GibLab (imena v base64: kirillica).
   try {
@@ -407,17 +408,28 @@ function Sync-GibLabOrders {
         if (-not (Test-Path -LiteralPath $dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
         $file = Join-Path $dir $name
         if (Test-Path -LiteralPath $file) {
-          $acks += @{ requestId = [string]$o.requestId; status = 'exists' }
+          $acks += @{ requestId = [string]$o.requestId; fileName64 = [string]$o.fileName64; status = 'exists' }
         } else {
-          [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String([string]$o.content))
-          $acks += @{ requestId = [string]$o.requestId; status = 'written' }
+          # Publish a complete file only once, even with two concurrent writers.
+          $tempPath = Join-Path $dir ([Guid]::NewGuid().ToString('N') + '.tmp')
+          try {
+            [IO.File]::WriteAllBytes($tempPath, [Convert]::FromBase64String([string]$o.content))
+            try { [IO.File]::Move($tempPath, $file) } catch {
+              if ([IO.File]::Exists($file)) { $acks += @{ requestId = [string]$o.requestId; fileName64 = [string]$o.fileName64; status = 'exists' }; continue }
+              throw
+            }
+          } finally {
+            if ([IO.File]::Exists($tempPath)) { [IO.File]::Delete($tempPath) }
+          }
+          $acks += @{ requestId = [string]$o.requestId; fileName64 = [string]$o.fileName64; status = 'written' }
           Write-Host ((Get-Date -Format 'HH:mm:ss') + ' GibLab: ' + $file) -ForegroundColor Cyan
         }
       } catch {
-        $acks += @{ requestId = [string]$o.requestId; status = 'failed'; error = $_.Exception.Message }
+        $acks += @{ requestId = [string]$o.requestId; fileName64 = [string]$o.fileName64; status = 'failed'; error = $_.Exception.Message }
       }
     }
     # Report an unavailable path only. The order stays active.
+    $pendingPreview = @()
     foreach ($w in @($res.watch)) {
       if (-not $w -or -not $w.requestId) { continue }
       try {
@@ -425,12 +437,32 @@ function Sync-GibLabOrders {
         $rootDir = $u.GetString([Convert]::FromBase64String([string]$w.root64))
         if (-not (Test-Path -LiteralPath $rootDir)) { continue }
         $wf = Join-Path (Join-Path $rootDir ($u.GetString([Convert]::FromBase64String([string]$w.folder64)))) ($u.GetString([Convert]::FromBase64String([string]$w.fileName64)))
-        if (-not (Test-Path -LiteralPath $wf)) { $acks += @{ requestId = [string]$w.requestId; status = 'missing' } }
+        if (-not (Test-Path -LiteralPath $wf)) { $acks += @{ requestId = [string]$w.requestId; fileName64 = [string]$w.fileName64; status = 'missing' }; continue }
+        if ($w.previewKey -and $wf.StartsWith('\\') -and $wf.EndsWith('.project') -and $pendingPreview.Count -lt 3) {
+          $entry = Get-Item -LiteralPath $wf -ErrorAction Stop
+          $stamp = [string]$w.previewKey + ':' + $entry.LastWriteTimeUtc.Ticks + ':' + $entry.Length
+          if ($entry.Length -gt 0 -and $entry.Length -le 4194304 -and $seenProject[$w.requestId] -ne $stamp -and ([datetime]::UtcNow - $entry.LastWriteTimeUtc).TotalSeconds -gt 10) {
+            $pendingPreview += @{ id=$w.requestId; path=$wf; stamp=$stamp; revision=$w.previewKey; time=$entry.LastWriteTimeUtc }
+          }
+        }
       } catch {}
     }
     if ($acks.Count -gt 0) {
       $ackJson = ConvertTo-Json -InputObject @{ results = $acks } -Depth 4 -Compress
       $null = Invoke-RestMethod -DisableKeepAlive -Uri $OrdersApi -Method Post -Headers $Headers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($ackJson)) -TimeoutSec 60
+    }
+    foreach ($p in $pendingPreview) {
+      try {
+        $buffer = [IO.File]::ReadAllBytes($p.path)
+        $again = Get-Item -LiteralPath $p.path -ErrorAction Stop
+        if ($again.LastWriteTimeUtc -ne $p.time -or $again.Length -ne $buffer.Length) { continue }
+        $h = $Headers.Clone()
+        $h['x-artisan-request'] = $p.id
+        $h['x-artisan-revision'] = $p.revision
+        $h['x-artisan-modified'] = $p.time.ToString('o')
+        $reply = Invoke-RestMethod -DisableKeepAlive -Uri $OrdersApi -Method Post -Headers $h -ContentType 'application/octet-stream' -Body $buffer -TimeoutSec 12 -ErrorAction Stop
+        if ($reply.ok -or $reply.reason -eq 'no-matching-map') { $seenProject[$p.id] = $p.stamp }
+      } catch { Write-Host 'GibLab: preview unavailable' -ForegroundColor Yellow }
     }
   } catch {
     Write-Host ((Get-Date -Format 'HH:mm:ss') + ' GibLab oshibka: ' + $_.Exception.Message) -ForegroundColor Yellow

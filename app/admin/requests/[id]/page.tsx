@@ -1,3 +1,5 @@
+import { customerReport } from "@/features/cutting/customer-report";
+import { getProductionPlans } from "@/lib/server/production-planning";
 import { isModelFileName } from "@/features/bazis/model-file";
 import { formatPrice } from "@/lib/commerce";
 import Link from "next/link";
@@ -199,6 +201,10 @@ export default async function AdminRequestDetailPage({
     notFound();
   }
 
+  const dueDate =
+    request.type === RequestType.CUTTING_SERVICE
+      ? (await getProductionPlans([id]).catch(() => new Map())).get(id)?.dueDate
+      : null;
   const cuttingManager = isCuttingManager(session.roleCode);
   const laborPrice =
     request.type === RequestType.CUTTING_SERVICE
@@ -583,11 +589,42 @@ export default async function AdminRequestDetailPage({
           </section>
 
           {request.type === RequestType.CUTTING_SERVICE ? (
-            <GibLabProjectPanel
-              requestId={request.id}
-              files={request.files}
-              error={pricingError}
-            />
+            <>
+              {(() => {
+                const report = customerReport({
+                  number: request.number,
+                  materials: materialLines,
+                  quote: requestQuote?.quote,
+                  agreed: request.quotedTotal,
+                  dueDate,
+                });
+                return (
+                  <details className="rounded-xl border bg-white p-5">
+                    <summary className="cursor-pointer font-semibold">
+                      Отчёт клиенту · предварительный просмотр
+                    </summary>
+                    <p className="my-2 text-sm">
+                      Сообщение не отправлено. Данные взяты из сохранённой
+                      заявки.
+                    </p>
+                    {report.warnings.map((w) => (
+                      <p key={w} className="text-sm text-amber-800">
+                        {w}
+                      </p>
+                    ))}
+                    <pre className="mt-3 font-sans text-sm whitespace-pre-wrap">
+                      {report.text}
+                    </pre>
+                  </details>
+                );
+              })()}
+              <GibLabProjectPanel
+                existing={materialLines}
+                requestId={request.id}
+                files={request.files}
+                error={pricingError}
+              />
+            </>
           ) : null}
 
           <section className="surface-glow rounded-[var(--radius-card)] border border-[color:var(--line)] bg-white/82 p-6">

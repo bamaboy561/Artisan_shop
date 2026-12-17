@@ -1,3 +1,10 @@
+import { getWorkshopPreview } from "@/lib/server/giblab-preview";
+import { getGibLabMatchCatalog } from "@/lib/server/giblab-catalog";
+import { previewGibLabMaterials } from "@/features/production/giblab-match";
+import {
+  materialLineText,
+  type MaterialLineDto,
+} from "@/features/cutting/material-lines";
 import { applyGibLabProjectAction } from "@/app/admin/cutting/pricing/actions";
 import { AdminSubmitButton } from "@/components/admin/admin-submit-button";
 import {
@@ -19,10 +26,12 @@ const fmt = (value: number) =>
 // в заявку» (листы, кромка, присадка, фрезеровка → строки и сумма работ).
 export async function GibLabProjectPanel({
   requestId,
+  existing,
   files,
   error,
 }: {
   requestId: string;
+  existing: MaterialLineDto[];
   files: RequestFileRef[];
   error?: string;
 }) {
@@ -35,8 +44,14 @@ export async function GibLabProjectPanel({
     )
     .slice(0, 3);
 
-  if (projects.length === 0) return null;
+  const workshop = await getWorkshopPreview(requestId).catch(() => null);
+  if (projects.length === 0 && !workshop) return null;
 
+  const catalog = await getGibLabMatchCatalog().catch(() => null);
+  const synced =
+    workshop && catalog
+      ? previewGibLabMaterials(workshop.summary, existing, catalog)
+      : null;
   const summaries = await Promise.all(
     projects.map(async (file) => ({
       file,
@@ -56,6 +71,68 @@ export async function GibLabProjectPanel({
         Листы, кромка и отверстия из готового проекта GibLab. «Перенести в
         заявку» заменит листы и кромку заявки и пересчитает сумму работ.
       </p>
+      {workshop && (
+        <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50 p-4 text-sm">
+          <h3 className="font-semibold">
+            Общая папка · последняя прочитанная карта
+          </h3>
+          <p className="break-all">
+            {workshop.fileName} ·{" "}
+            {workshop.modifiedAt.toLocaleString("ru-RU", {
+              timeZone: "Asia/Bishkek",
+            })}
+          </p>
+          <p>
+            Автоматическая сверка. Заменить строки и пересчитать работы можно
+            после проверки карты.
+          </p>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <div>
+              <b>В заказе</b>
+              {existing.map((line, i) => (
+                <p key={i}>{materialLineText(line)}</p>
+              ))}
+            </div>
+            <div>
+              <b>В GibLab</b>
+              {synced?.map((m, i) => (
+                <p key={i} className={m.conflict ? "text-red-700" : ""}>
+                  {materialLineText(
+                    m.conflict ? { ...m.line, source: "STOCK" } : m.line,
+                  )}{" "}
+                  · {m.reason}
+                </p>
+              )) ?? "Каталог недоступен"}
+            </div>
+          </div>
+          {synced?.length && !synced.some((m) => m.conflict) ? (
+            <form action={applyGibLabProjectAction} className="mt-3">
+              <input type="hidden" name="requestId" value={requestId} />
+              <input
+                type="hidden"
+                name="workshopDigest"
+                value={workshop.digest}
+              />
+              <input
+                type="hidden"
+                name="lineIds"
+                value={JSON.stringify(existing.map((m) => m.id))}
+              />
+              <label className="mb-2 block">
+                <input type="checkbox" required name="confirmed" /> Проверил
+                замену всех листов и кромки, включая ручные строки
+              </label>
+              <AdminSubmitButton
+                type="submit"
+                variant="accent"
+                size="sm"
+                idleLabel="Применить и пересчитать"
+                pendingLabel="Пересчёт…"
+              />
+            </form>
+          ) : null}
+        </div>
+      )}
       {error ? (
         <p
           role="alert"
@@ -66,6 +143,14 @@ export async function GibLabProjectPanel({
       ) : null}
       <div className="mt-4 grid gap-4">
         {summaries.map(({ file, summary }) => {
+          const preview =
+            summary && catalog
+              ? previewGibLabMaterials(summary, existing, catalog)
+              : [];
+          const blocked =
+            !catalog ||
+            !summary?.sheets.length ||
+            preview.some((m) => m.conflict);
           const holes = summary
             ? Object.entries(summary.drilling).sort(
                 (a, b) => Number(a[0]) - Number(b[0]),
@@ -151,17 +236,61 @@ export async function GibLabProjectPanel({
                       </div>
                     ) : null}
                   </dl>
-                  <form action={applyGibLabProjectAction} className="mt-4">
-                    <input type="hidden" name="requestId" value={requestId} />
-                    <input type="hidden" name="fileId" value={file.id} />
-                    <AdminSubmitButton
-                      type="submit"
-                      variant="accent"
-                      size="sm"
-                      idleLabel="Перенести в заявку"
-                      pendingLabel="Переносим..."
-                    />
-                  </form>
+                  <details className="mt-3" open={blocked}>
+                    <summary className="cursor-pointer font-medium">
+                      Проверить материалы перед заменой
+                    </summary>
+                    <div className="mt-2 grid gap-4 sm:grid-cols-2">
+                      <div>
+                        <b>Сейчас в заявке</b>
+                        {existing.length ? (
+                          existing.map((m, i) => (
+                            <p key={i}>{materialLineText(m)}</p>
+                          ))
+                        ) : (
+                          <p>Нет строк</p>
+                        )}
+                      </div>
+                      <div>
+                        <b>После переноса из GibLab</b>
+                        {preview.map((m, i) => (
+                          <p
+                            className={m.conflict ? "text-red-700" : ""}
+                            key={i}
+                          >
+                            {materialLineText(
+                              m.conflict
+                                ? { ...m.line, source: "STOCK" }
+                                : m.line,
+                            )}{" "}
+                            · {m.reason}
+                          </p>
+                        ))}
+                      </div>
+                    </div>
+                    {blocked && (
+                      <p className="mt-2 text-red-700">
+                        {!catalog
+                          ? "Каталог недоступен. Повторите проверку позже."
+                          : !summary.sheets.length
+                            ? "Нет карт с листами."
+                            : "Перенос остановлен. Сверьте спорные строки с каталогом."}
+                      </p>
+                    )}
+                  </details>
+                  {!blocked && (
+                    <form action={applyGibLabProjectAction} className="mt-4">
+                      <input type="hidden" name="requestId" value={requestId} />
+                      <input type="hidden" name="fileId" value={file.id} />
+                      <AdminSubmitButton
+                        type="submit"
+                        variant="accent"
+                        size="sm"
+                        idleLabel="Перенести в заявку"
+                        pendingLabel="Переносим..."
+                      />
+                    </form>
+                  )}
                 </>
               )}
             </div>

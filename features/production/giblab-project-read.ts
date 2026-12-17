@@ -164,6 +164,8 @@ export function readGibLabProject(xml: string): GibLabProjectSummary {
     const good = materialAttrs?.id ? goods.get(materialAttrs.id) : undefined;
 
     if (op.typeId === "CS") {
+      // Не выдаём запас вручную заданных листов за готовую карту.
+      if (op.cMaterialCount == null && !refs.length && project.artisanDraft === "1") continue;
       const count = num(op.cMaterialCount) ?? num(materialAttrs?.count) ?? 0;
       if (!good || !(count > 0)) continue;
       sheets.push({

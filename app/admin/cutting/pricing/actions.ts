@@ -1,4 +1,5 @@
 "use server";
+import { getWorkshopPreview } from "@/lib/server/giblab-preview";
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -193,17 +194,36 @@ export async function applyGibLabProjectAction(form: FormData) {
       }#giblab`,
     );
   if (!hasDatabaseUrl()) back("База данных не подключена.");
-  const file = await getDb().requestFile.findFirst({
-    where: { id: fileId, requestId: id },
-    select: { fileName: true, fileUrl: true },
-  });
+  const digest = String(form.get("workshopDigest") ?? "");
+  const workshop = digest ? await getWorkshopPreview(id) : null;
+  if (
+    digest &&
+    (!workshop || workshop.digest !== digest || form.get("confirmed") !== "on")
+  )
+    back("Карта изменилась или недоступна. Сверьте материалы ещё раз.");
+  const file =
+    workshop ??
+    (await getDb().requestFile.findFirst({
+      where: { id: fileId, requestId: id },
+      select: { fileName: true, fileUrl: true },
+    }));
   if (!file || !isGibLabProjectFileName(file.fileName))
     back("Файл GibLab не найден в заявке.");
   let message: string | null = null;
   try {
-    const summary = await readRequestGibLabSummary(file!.fileUrl);
+    const summary =
+      workshop?.summary ??
+      (file && "fileUrl" in file
+        ? await readRequestGibLabSummary(file.fileUrl)
+        : null);
     if (!summary) throw new Error("Не удалось прочитать файл GibLab.");
-    const extras = await applyGibLabProjectToRequest(id, summary);
+    const extras = await applyGibLabProjectToRequest(
+      id,
+      summary,
+      workshop
+        ? { digest, lineIds: String(form.get("lineIds") ?? "") }
+        : undefined,
+    );
     await logOperationEvent({
       entityType: "request",
       entityId: id,

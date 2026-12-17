@@ -1646,13 +1646,13 @@ const pad = (value: string, length: number) => value.padStart(length, "0");
 // Несколько проектов Базиса одной заявки собираются в один проект GibLab:
 // листы и кромки общие, а отверстия каждого файла ищутся только в его
 // деталях (модели лежат в одних координатах и иначе перепутались бы).
-export function buildGibLabProject(input: GibLabSource | GibLabSource[]) {
+export function buildGibLabProject(input: GibLabSource | GibLabSource[],projectName?:string) {
   const sources = Array.isArray(input) ? input : [input];
   if (sources.length === 0) throw new Error("Нет проекта для GibLab.");
   const names = (pick: (item: GibLabSource) => string) =>
     [...new Set(sources.map(pick).filter(Boolean))].join(" + ");
   const source: Omit<GibLabSource, "panels" | "holes"> = {
-    modelName: names((item) => item.modelName),
+    modelName: projectName || names((item) => item.modelName),
     orderName: names((item) => item.orderName),
     modelCode: sources.length === 1 ? sources[0].modelCode : "",
   };
@@ -1677,7 +1677,8 @@ export function buildGibLabProject(input: GibLabSource | GibLabSource[]) {
 
   let goodId = 1;
   let partId = 1;
-  let xml = `<?xml version="1.0" encoding="windows-1251"?><project importBMV="${VERSION}">\r\n`;
+  const projectAttr=projectName ? ' name="'+escapeText(projectName,true)+'"' : "";
+  let xml = `<?xml version="1.0" encoding="windows-1251"?><project${projectAttr} importBMV="${VERSION}">\r\n`;
   const productId = goodId++;
 
   xml += `<good typeId="product" id="${productId}" count="1" name="${escapeText(source.modelName, false)}"`;

@@ -1,3 +1,4 @@
+import { acceptPreview } from "@/lib/server/giblab-preview";
 import { isWatcherAuthorized } from "@/lib/server/machine-folders";
 import {
   ackGibLabOrders,
@@ -39,6 +40,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const denied = await guard(request);
   if (denied) return denied;
+  if (request.headers.has("x-artisan-revision")) return acceptPreview(request);
   let body: unknown;
   try {
     body = JSON.parse((await request.text()).replace(/^﻿/, ""));

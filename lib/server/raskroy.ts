@@ -120,6 +120,7 @@ export async function getRaskroyOrder(id: string) {
       material: true,
       subject: true,
       productionComment: true,
+      materialLines:{orderBy:{sortOrder:"asc"}},
       createdAt: true,
       productionPlan: { select: { dueDate: true } },
       files: {
@@ -168,11 +169,13 @@ export async function getRaskroyOrder(id: string) {
     id: r.id,
     contactName: r.contactName,
     contactPhone: r.contactPhone,
+    code,
   }).replace(/\.project$/i, "");
   const { bytes, source } = await buildContent(
     name,
     r.files,
     `artisan.shop.kg ${r.number ?? ""}: ${r.material || r.subject}`,
+    r.materialLines,
   );
   return { ...meta, projectFile: bytes.toString("base64"), source, version: null };
 }
