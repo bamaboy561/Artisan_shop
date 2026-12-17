@@ -433,12 +433,18 @@ export function buildDiagonalCorner(
   }
   if (plinth > 0) {
     parts.push({
-      title: `${name}: цоколь (торцы под 45°)`,
+      title: `${name}: цоколь`,
       length: round(Math.SQRT2 * cut),
       width: plinth,
       quantity: 1,
       edgedSides: ["top"],
       fixedGrain: true,
+      // Торцы под 45° к боковым цоколям — скос операцией (цена «Пропил
+      // под углом», строка «Для цеха»), а не текстом в названии.
+      milling: {
+        ...emptyMilling(),
+        bevels: { top: 0, right: 45, bottom: 0, left: 45 },
+      },
     });
   }
   const door = (label: string, side: "top" | "bottom"): CabinetPart => ({
