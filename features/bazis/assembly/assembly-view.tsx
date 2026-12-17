@@ -200,6 +200,26 @@ export function AssemblyNotice({
   );
 }
 
+// Другой файл Базиса того же заказа: поиск детали идёт и по нему.
+export type AssemblyOrderFile = {
+  label: string;
+  name: string;
+  // Страница файла; деталь — ?part=<номер>.
+  href: string;
+  current: boolean;
+  parts: {
+    name: string;
+    position: string;
+    length: number;
+    width: number;
+    thickness: number;
+    // Название материала и кромка: одинаковыми считаем детали, как в списке.
+    material: string;
+    edgedLengthSides: number;
+    edgedWidthSides: number;
+  }[];
+};
+
 type PartRow = {
   key: string;
   indexes: number[];
@@ -222,6 +242,7 @@ export function AssemblyView({
   embedded = false,
   tone = "walnut",
   findHint = false,
+  orderFiles,
 }: {
   original?: Object3D;
   project: BazisViewProject;
@@ -237,6 +258,8 @@ export function AssemblyView({
   // Открыто с этикетки без номера детали: подсказываем найти её по
   // названию или размерам.
   findHint?: boolean;
+  // Все файлы Базиса заказа, если их больше одного.
+  orderFiles?: AssemblyOrderFile[];
 }) {
   const studio = tone === "studio";
   const panels = project.panels;
@@ -359,6 +382,59 @@ export function AssemblyView({
       }))
       .filter((group) => group.rows.length > 0);
   }, [groups, panels, query]);
+  // Совпадения в других файлах заказа: деталь со старой этикетки без номера
+  // файла может оказаться не в этом файле. Одинаковые детали — одной строкой.
+  const otherMatches = useMemo(() => {
+    const parsed = parsePartQuery(query);
+
+    if (
+      !orderFiles ||
+      (parsed.numbers.length === 0 &&
+        parsed.words.length === 0 &&
+        parsed.positions.length === 0)
+    ) {
+      return [];
+    }
+
+    return orderFiles
+      .filter((file) => !file.current)
+      .flatMap((file) => {
+        const seen = new Map<
+          string,
+          {
+            key: string;
+            href: string;
+            file: AssemblyOrderFile;
+            part: AssemblyOrderFile["parts"][number];
+            count: number;
+          }
+        >();
+
+        file.parts.forEach((part, index) => {
+          if (!partMatchesQuery(part, parsed)) {
+            return;
+          }
+
+          const key = `${file.href}|${getPartGroupKey(part)}`;
+          const row = seen.get(key);
+
+          if (row) {
+            row.count += 1;
+          } else {
+            seen.set(key, {
+              key,
+              href: `${file.href}?part=${index}`,
+              file,
+              part,
+              count: 1,
+            });
+          }
+        });
+
+        return [...seen.values()];
+      })
+      .slice(0, 30);
+  }, [orderFiles, query]);
   const step = stepIndex !== null ? plan.steps[stepIndex] : null;
   const stepOfPanel = useMemo(() => {
     const map = new Map<number, number>();
@@ -1028,7 +1104,9 @@ export function AssemblyView({
             <p className="flex items-center gap-2 px-4 pt-3 pb-4 text-[13.5px] text-[var(--muted)] sm:px-6">
               <ScanLine className="size-4 shrink-0" />
               {findHint
-                ? "На этикетке нет номера детали. Найдите её в списке ниже: введите название или размеры с этикетки."
+                ? orderFiles
+                  ? `На этикетке нет номера детали. Введите название или размеры с этикетки — ищем во всех ${orderFiles.length} файлах заказа.`
+                  : "На этикетке нет номера детали. Найдите её в списке ниже: введите название или размеры с этикетки."
                 : embedded
                   ? "Нажмите на деталь на макете или в списке — покажем её место и размеры."
                   : "Нажмите на деталь на макете или в списке, чтобы увидеть её место и размеры. Отсканируйте QR на детали, чтобы сразу открыть её."}
@@ -1077,6 +1155,29 @@ export function AssemblyView({
 
           {tab === "parts" ? (
             <div className="px-4 pb-8 lg:px-5">
+              {orderFiles ? (
+                <nav
+                  aria-label="Файлы заказа"
+                  className="mt-3 flex gap-1.5 overflow-x-auto pb-1"
+                >
+                  {orderFiles.map((file) => (
+                    <a
+                      key={file.href}
+                      href={`${file.href}?all=1`}
+                      aria-current={file.current ? "page" : undefined}
+                      title={file.name}
+                      className={`max-w-[220px] shrink-0 truncate rounded-full border px-3 py-1.5 text-[12.5px] font-semibold ${
+                        file.current
+                          ? "border-[var(--accent)] bg-[var(--surface-strong)] text-[var(--foreground)]"
+                          : "border-[color:var(--line)] text-[var(--muted)]"
+                      }`}
+                    >
+                      {file.label}
+                      {file.name ? ` · ${file.name}` : ""}
+                    </a>
+                  ))}
+                </nav>
+              ) : null}
               <label className="mt-3 flex h-11 items-center gap-2 rounded-xl border border-[color:var(--line-strong)] bg-[var(--surface-strong)] px-3">
                 <Search className="size-4 shrink-0 text-[var(--muted)]" />
                 <input
@@ -1094,6 +1195,9 @@ export function AssemblyView({
                         first.indexes.find((index) => !done.has(index)) ??
                           first.indexes[0],
                       );
+                    } else if (event.key === "Enter" && otherMatches[0]) {
+                      event.preventDefault();
+                      window.location.assign(otherMatches[0].href);
                     }
                   }}
                   placeholder="Найти деталь: название, размер, №"
@@ -1111,11 +1215,50 @@ export function AssemblyView({
                   </button>
                 ) : null}
               </label>
-              {query && shownGroups.length === 0 ? (
+              {query &&
+              shownGroups.length === 0 &&
+              otherMatches.length === 0 ? (
                 <p className="mt-3 text-sm text-[var(--muted)]">
-                  Такой детали нет. Проверьте размеры или напишите только
-                  название.
+                  {orderFiles
+                    ? "Такой детали нет ни в одном файле заказа. Проверьте размеры или напишите только название."
+                    : "Такой детали нет. Проверьте размеры или напишите только название."}
                 </p>
+              ) : null}
+              {otherMatches.length > 0 ? (
+                <section className="mt-3">
+                  <h3 className="mb-1.5 text-[12.5px] font-semibold text-[var(--muted)]">
+                    {shownGroups.length === 0
+                      ? "В этом файле нет, нашлось в других файлах заказа"
+                      : "Ещё в других файлах заказа"}
+                  </h3>
+                  <ul className="grid gap-1">
+                    {otherMatches.map((match) => (
+                      <li key={match.key}>
+                        <a
+                          href={match.href}
+                          className="grid gap-0.5 rounded-xl border border-[color:var(--line)] px-3 py-2 text-sm transition hover:border-[var(--accent)] hover:bg-[var(--surface-strong)]"
+                        >
+                          <span className="text-[12px] text-[var(--muted)]">
+                            {match.file.label}
+                            {match.file.name ? ` · ${match.file.name}` : ""}
+                          </span>
+                          <span className="font-medium break-words">
+                            {match.part.name}
+                          </span>
+                          <span className="text-[12.5px] text-[var(--muted)] tabular-nums">
+                            {numberFormatter.format(match.part.length)} ×{" "}
+                            {numberFormatter.format(match.part.width)} ×{" "}
+                            {numberFormatter.format(match.part.thickness)}
+                            {match.part.position
+                              ? ` · №${match.part.position}`
+                              : ""}
+                            {match.count > 1 ? ` · ${match.count} шт` : ""}
+                          </span>
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
               ) : null}
               {shownGroups.map((group) => {
                 const groupDone = group.rows.reduce(

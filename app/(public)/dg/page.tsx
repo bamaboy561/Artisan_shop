@@ -1,9 +1,14 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
-import { loadBazisViewProject, PartPageView } from "@/features/bazis/part-page";
+import {
+  loadOrderBazisProjects,
+  PartChoiceView,
+  PartPageView,
+  type PartChoice,
+} from "@/features/bazis/part-page";
+import { findPartsByLabelPosition } from "@/features/bazis/part-search";
 import { createBazisPartToken } from "@/lib/server/bazis-part-link";
-import { parseGibLabPartPosition } from "@/features/production/giblab-orders";
 import {
   resolveBazisProjectByOrder,
   resolveBazisProjectCode,
@@ -34,7 +39,7 @@ const first = (value: string | string[] | undefined) =>
 
 // Найденная деталь открывается на странице сборки (/sborka/<код детали>).
 // whole — позиции на этикетке нет или такой детали в проекте нет:
-// открываем весь заказ, сборщик найдёт деталь в списке.
+// открываем весь заказ, сборщик найдёт деталь поиском по всем файлам.
 type Found = {
   requestId: string;
   fileId: string;
@@ -42,10 +47,25 @@ type Found = {
   whole?: boolean;
 };
 
+// Позиция без номера файла нашлась в нескольких файлах заказа.
+type Choice = { position: string; choices: PartChoice[] };
+
+const numberFormatter = new Intl.NumberFormat("ru-RU", {
+  maximumFractionDigits: 1,
+});
+const sizeText = (panel: {
+  length: number;
+  width: number;
+  thickness: number;
+}) =>
+  `${[panel.length, panel.width, panel.thickness]
+    .map((value) => numberFormatter.format(value))
+    .join(" × ")} мм`;
+
 async function loadProject(
   codeText: string,
   position: string,
-): Promise<Found | "expired" | "no-bazis" | null> {
+): Promise<Found | Choice | "expired" | "no-bazis" | null> {
   if (!codeText || codeText.length > 300) {
     return null;
   }
@@ -73,31 +93,69 @@ async function loadProject(
     };
   }
 
-  const target = parseGibLabPartPosition(position, ref.fileIds.length);
-  const fileId = ref.fileIds[target.fileIndex] ?? ref.fileId;
-  const project = await loadBazisViewProject(ref.requestId, fileId);
-  // «007» и «7» считаем одной позицией.
-  const normalize = (value: string) => value.trim().replace(/^0+(?=\d)/, "");
-  const wanted = normalize(target.position);
-  const panelIndex =
-    project?.panels.findIndex(
-      (panel) => normalize(panel.position) === wanted,
-    ) ?? -1;
+  // Ищем во всех файлах Базиса заявки, а не только в том, к которому
+  // привязан код: на старых этикетках нет номера файла, и нужная деталь
+  // может быть во втором файле.
+  const files = await loadOrderBazisProjects(ref.requestId, ref.fileIds);
+  const readable = files.filter((file) => file.project);
 
-  if (!project) {
+  if (readable.length === 0) {
     return null;
   }
 
-  return panelIndex >= 0
-    ? { requestId: ref.requestId, fileId, panelIndex }
-    : { requestId: ref.requestId, fileId, panelIndex: 0, whole: true };
+  const hits = findPartsByLabelPosition(
+    files.map((file) => ({ panels: file.project?.panels ?? [] })),
+    position,
+  );
+
+  if (hits.length === 1) {
+    return {
+      requestId: ref.requestId,
+      fileId: files[hits[0].fileIndex].id,
+      panelIndex: hits[0].panelIndex,
+    };
+  }
+
+  if (hits.length > 1) {
+    return {
+      position,
+      choices: hits.map(({ fileIndex, panelIndex }) => {
+        const file = files[fileIndex];
+        const panel = file.project!.panels[panelIndex];
+        const token = createBazisPartToken({
+          requestId: ref.requestId,
+          fileId: file.id,
+          panelIndex,
+        });
+
+        return {
+          href: `/sborka/${token}`,
+          fileLabel: `Файл ${fileIndex + 1}${
+            file.fileName ? ` · ${file.fileName.replace(/\.b3d$/i, "")}` : ""
+          }`,
+          name: panel.name || `Деталь ${panel.position}`,
+          size: sizeText(panel),
+        };
+      }),
+    };
+  }
+
+  const fallback =
+    files.find((file) => file.id === ref.fileId && file.project) ?? readable[0];
+
+  return {
+    requestId: ref.requestId,
+    fileId: fallback.id,
+    panelIndex: 0,
+    whole: true,
+  };
 }
 
 export default async function GibLabPartPage({
   searchParams,
 }: GibLabPartPageProps) {
   const query = await searchParams;
-  let found: Found | "expired" | "no-bazis" | null = null;
+  let found: Found | Choice | "expired" | "no-bazis" | null = null;
 
   try {
     found = await loadProject(
@@ -106,6 +164,10 @@ export default async function GibLabPartPage({
     );
   } catch (error) {
     console.error("[bazis:giblab-part-page]", error);
+  }
+
+  if (found && typeof found === "object" && "choices" in found) {
+    return <PartChoiceView position={found.position} choices={found.choices} />;
   }
 
   if (found && found !== "expired" && found !== "no-bazis") {
