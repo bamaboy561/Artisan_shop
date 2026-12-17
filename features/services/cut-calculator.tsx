@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
 import {
@@ -54,7 +48,7 @@ import {
 } from "@/features/services/bazis-material-match";
 import { optimizeCutting } from "@/features/services/cut-optimizer";
 import type { DetailGroup } from "@/features/services/cut-list-import";
-import {routeProgram} from "./part-operations";
+import { routeProgram } from "./part-operations";
 import { DrillingEditor } from "@/features/services/drilling-editor";
 import { cloneItems, copyOnto } from "@/features/services/drilling-pro";
 import { OrderReview } from "@/features/services/order-review";
@@ -134,6 +128,7 @@ import {
 import { useSiteCuttingPrices } from "@/features/cutting/site-prices-context";
 import { cn } from "@/lib/utils";
 import { presetPricePerSqM } from "@/lib/calculator-preset-price";
+import { pickEdgeTape } from "@/lib/calculator-edge-tape";
 import { withBazisAccept, withBazisExtensions } from "@/lib/bazis-file";
 
 type EdgeSide = "top" | "right" | "bottom" | "left";
@@ -194,7 +189,7 @@ type DetailRow = {
   // Отпечаток присадки, поставленной конструктором, и конфликт ручной
   // присадки после пересчёта мебели (drilling-manual.ts).
   drillSource?: string;
-  millSource?:string;
+  millSource?: string;
   drillConflict?: string;
   // Свой материал детали (плита из каталога). Нет — основной материал
   // с шага «Материал».
@@ -287,7 +282,10 @@ function buildRequestSnapshot(
 
 // Состояние присадки строк: ошибка в фурнитуре (с текстами для заявки)
 // или «не нужна» — полка без отверстий.
-function drillingStateOf(details: DetailRow[], thicknessById: Map<string, number>) {
+function drillingStateOf(
+  details: DetailRow[],
+  thicknessById: Map<string, number>,
+) {
   const status: Record<string, "error" | "none"> = {};
   const problemsById: Record<string, string[]> = {};
   for (const row of details) {
@@ -775,9 +773,7 @@ function buildGibLabProjectXml({
       );
       // Скос торца станок не делает: он виден в названии детали.
       const millingNote = [
-        describeMilling(
-          milling ? { ...milling, routes: undefined } : milling,
-        ),
+        describeMilling(milling ? { ...milling, routes: undefined } : milling),
         milling?.routes?.length
           ? `Фрезеровка XNC · ${milling.routes.length}`
           : "",
@@ -2092,6 +2088,12 @@ function buildCuttingRequestMessage({
   };
   estimate: {
     totalEstimate: number;
+    edgeTapes: Array<{
+      name: string;
+      meters: number;
+      price: number;
+      cost: number;
+    }>;
     drilling: ReturnType<typeof priceDrilling>;
     milling: { curve: number; bevel: number; groove: number; chamfer: number };
     millingCost: number;
@@ -2110,6 +2112,10 @@ function buildCuttingRequestMessage({
     `Рез по карте: ${(cutMap.cutLength / 1000).toFixed(1)} м`,
     `Контур деталей: ${calculation.totalContourCutMeters.toFixed(1)} м`,
     `Кромка ${edgeThicknessLabel}: ${calculation.totalEdgeMeters.toFixed(1)} м`,
+    ...estimate.edgeTapes.map(
+      (tape) =>
+        `Лента ${tape.name}: ${tape.meters.toFixed(1)} м × ${formatPrice(tape.price)} — ${formatPrice(Math.round(tape.cost))}`,
+    ),
     `Листов по карте: ${cutMap.sheets.length}`,
     `Размещено: ${cutMap.placedPieces} из ${cutMap.totalPieces}`,
     ...(multiMaterial
@@ -2241,9 +2247,7 @@ export function CutCalculator({
   const [isSubmittingRequest, setIsSubmittingRequest] = useState(false);
   const submitLockRef = useRef(false);
   // Ключ живёт, пока отправляется то же самое; другой проект — новый ключ.
-  const submitKeyRef = useRef<{ key: string; signature: string } | null>(
-    null,
-  );
+  const submitKeyRef = useRef<{ key: string; signature: string } | null>(null);
   const [attachments, setAttachments] = useState<File[]>([]);
   const [isPreparingAttachments, setIsPreparingAttachments] = useState(false);
   const [restoredDraftAt, setRestoredDraftAt] = useState<string | null>(null);
@@ -2360,9 +2364,9 @@ export function CutCalculator({
     const matchable = presets
       .filter((preset) => materialById.has(preset.materialId))
       .map((preset) => ({
-      ...preset,
-      thicknessMm: materialById.get(preset.materialId)?.thicknessMm ?? null,
-    }));
+        ...preset,
+        thicknessMm: materialById.get(preset.materialId)?.thicknessMm ?? null,
+      }));
     const labelById = new Map(
       presets.map((preset) => {
         const sheetLabel = sheetById.get(preset.sheetPresetId)?.label ?? "";
@@ -2657,6 +2661,18 @@ export function CutCalculator({
         (sum, row) => sum + row.edgeMeters,
         0,
       );
+      // Кромочная лента в тон плите (товар из «Кромки»): метры × цена.
+      const edgeTape =
+        edgeMeters > 0
+          ? pickEdgeTape(
+              group.presetId
+                ? findPresetById(presets, group.presetId)?.edgeTapes
+                : null,
+              edgeThicknessValue,
+              edgeWidthValue,
+            )
+          : null;
+      const edgeTapeCost = edgeTape ? edgeMeters * edgeTape.price : 0;
       const drilling = priceDrilling(
         group.liveRows,
         sitePrices.drilling,
@@ -2682,10 +2698,13 @@ export function CutCalculator({
         materialCost,
         cuttingCost,
         edgeMeters,
+        edgeTape,
+        edgeTapeCost,
         total:
           materialCost +
           cuttingCost +
           edgeMeters * sitePrices.edge +
+          edgeTapeCost +
           drilling.cost +
           milling,
       };
@@ -2694,13 +2713,17 @@ export function CutCalculator({
     basisSettings,
     calculation.rows,
     deferredRows,
+    edgeThicknessValue,
+    edgeWidthValue,
     extraPresetIds,
     materialGroups,
+    presets,
     sitePrices,
   ]);
   const multiMaterial = cutGroups.length > 1;
   // Показываем поправку только при расхождении из-за округления по группам.
-  const rounding = Math.round(cutGroups.reduce((sum, g) => sum + g.total, 0)) -
+  const rounding =
+    Math.round(cutGroups.reduce((sum, g) => sum + g.total, 0)) -
     cutGroups.reduce((sum, g) => sum + Math.round(g.total), 0);
   const roundingNote = rounding
     ? `Округление общей суммы по материалам ${rounding > 0 ? "+" : ""}${formatPrice(rounding)}`
@@ -2816,6 +2839,26 @@ export function CutCalculator({
       .filter((group) => group.hdf)
       .reduce((sum, group) => sum + group.sheetCount, 0);
     const edgeCost = calculation.totalEdgeMeters * sitePrices.edge;
+    // Сама лента — материал, как листы: по цене товара из «Кромки».
+    const edgeTapeCost = cutGroups.reduce(
+      (sum, group) => sum + group.edgeTapeCost,
+      0,
+    );
+    const edgeTapes = cutGroups.flatMap((group) =>
+      group.edgeTape && group.edgeTapeCost > 0
+        ? [
+            {
+              name: group.edgeTape.name,
+              meters: group.edgeMeters,
+              price: group.edgeTape.price,
+              cost: group.edgeTapeCost,
+            },
+          ]
+        : [],
+    );
+    const edgeTapeMissing = cutGroups.some(
+      (group) => group.edgeMeters > 0 && !group.edgeTape,
+    );
     const setupFee = 0;
     // Присадка по прайсу: отверстия приходят из проекта Базиса.
     const drilling = priceDrilling(
@@ -2850,6 +2893,9 @@ export function CutCalculator({
       materialCost,
       cuttingCost,
       edgeCost,
+      edgeTapeCost,
+      edgeTapes,
+      edgeTapeMissing,
       setupFee,
       drilling,
       milling,
@@ -2858,6 +2904,7 @@ export function CutCalculator({
         materialCost +
         cuttingCost +
         edgeCost +
+        edgeTapeCost +
         setupFee +
         drilling.cost +
         millingCost,
@@ -3355,8 +3402,12 @@ export function CutCalculator({
     mode: "append" | "replace",
     presetId?: string | null,
   ) => {
-    const separate = presetId && mode === "append" &&
-      details.some((row) => parsePositive(row.width) && parsePositive(row.height));
+    const separate =
+      presetId &&
+      mode === "append" &&
+      details.some(
+        (row) => parsePositive(row.width) && parsePositive(row.height),
+      );
     if (presetId && !separate) applyImportedPreset(presetId);
 
     setDetails((current) => {
@@ -3371,7 +3422,10 @@ export function CutCalculator({
         ...base,
         ...imported.map((detail, index) =>
           separate
-            ? { ...importedDetailToRow(detail, base.length + index + 1), presetId: presetId! }
+            ? {
+                ...importedDetailToRow(detail, base.length + index + 1),
+                presetId: presetId!,
+              }
             : importedDetailToRow(detail, base.length + index + 1),
         ),
       ];
@@ -4640,7 +4694,9 @@ export function CutCalculator({
           >
             <CutListImportPanel
               onImport={importDetails}
-              fixedThickness={lockedPreset ? material.thicknessMm ?? null : undefined}
+              fixedThickness={
+                lockedPreset ? (material.thicknessMm ?? null) : undefined
+              }
               onImportAll={lockedPreset ? undefined : importAllDetails}
               materialMatching={
                 lockedPreset
@@ -4728,8 +4784,7 @@ export function CutCalculator({
               </span>
               {extraGroups.length === 0 ||
               details.some(
-                (row) =>
-                  keyOfPreset(row.presetId) === MAIN_MATERIAL_GROUP,
+                (row) => keyOfPreset(row.presetId) === MAIN_MATERIAL_GROUP,
               ) ? (
                 <span className="rounded-full border border-[color:var(--line)] bg-[var(--surface)] px-2 py-0.5 text-[var(--foreground)]">
                   {material.label.replace(/^Материал:\s*/, "")}
@@ -5514,7 +5569,8 @@ export function CutCalculator({
                 </p>
                 <p className="mt-1 text-[12px] leading-5 text-[var(--muted)]">
                   Каждый материал режется на своём листе. Заявка и сумма — одна:{" "}
-                  {formatPrice(Math.round(estimate.totalEstimate))}. {roundingNote}
+                  {formatPrice(Math.round(estimate.totalEstimate))}.{" "}
+                  {roundingNote}
                 </p>
                 <div
                   className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3"
@@ -5928,9 +5984,28 @@ export function CutCalculator({
               </div>
             ) : null}
             <div className="flex items-center justify-between gap-3 text-sm text-[var(--muted)]">
-              <span>Кромка {edgeSizeLabel}</span>
+              <span>Кромление {edgeSizeLabel}</span>
               <span>{formatPrice(Math.round(estimate.edgeCost))}</span>
             </div>
+            {estimate.edgeTapes.map((tape) => (
+              <div
+                key={tape.name}
+                className="flex items-center justify-between gap-3 text-sm text-[var(--muted)]"
+              >
+                <span className="min-w-0">
+                  Лента {tape.name}, {tape.meters.toFixed(1).replace(".", ",")}{" "}
+                  м × {formatSitePrice(tape.price)} сом
+                </span>
+                <span className="shrink-0">
+                  {formatPrice(Math.round(tape.cost))}
+                </span>
+              </div>
+            ))}
+            {estimate.edgeTapeMissing ? (
+              <p className="text-xs leading-5 text-[var(--muted)]">
+                Кромку в тон не нашли в каталоге: её цену добавит менеджер.
+              </p>
+            ) : null}
             {estimate.millingCost > 0 ? (
               <div className="flex items-center justify-between gap-3 text-sm text-[var(--muted)]">
                 <span>
