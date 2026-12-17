@@ -4793,6 +4793,16 @@ export function CutCalculator({
                     . Деталировку получит менеджер вместе с заявкой.
                   </p>
                 </div>
+                {group.returnTo?.startsWith("/konstruktor") ? (
+                  <a
+                    href={group.returnTo}
+                    className="text-sm font-medium text-[var(--foreground)] underline underline-offset-2 hover:text-[var(--accent)]"
+                  >
+                    {group.returnTo.endsWith("#kitchen")
+                      ? "Вернуться к этой кухне"
+                      : "Вернуться в конструктор"}
+                  </a>
+                ) : null}
                 <button
                   type="button"
                   onClick={() =>

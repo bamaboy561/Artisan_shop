@@ -107,6 +107,7 @@ import { HardwarePicker } from "./hardware-picker";
 import { workshopPackHtml } from "./workshop-pack";
 import { RoomFields, SiteNotes, SiteQuestions } from "./room-fields";
 import { ProjectSaveBox, useProjectKey } from "./project-save";
+import { isPartOfProject } from "./project-data";
 import {
   DRAWER_DEPTH_PROBLEM,
   DRAWER_SYSTEM_ORDER,
@@ -222,7 +223,7 @@ function partsToDraftRows(
     ...(part.hardware?.length ? { hardware: part.hardware } : {}),
     // Отпечаток присадки конструктора: по нему видно ручные правки.
     drillSource: hardwareSignature(part.hardware),
-    millSource:millingSignature(part.milling),
+    millSource: millingSignature(part.milling),
     ...(part.milling ? { milling: part.milling } : {}),
     ...(part.group ? { group: part.group } : {}),
     ...(presetId ? { presetId } : {}),
@@ -242,6 +243,9 @@ export type CalculatorBatch = {
 export function sendBatchesToCalculator(
   batches: CalculatorBatch[],
   previousKeys: (string | undefined)[] = [],
+  // Вся кухня: уходят и её блоки, отправленные по одному (ключи
+  // «база-метка»).
+  replacedBase?: string,
 ) {
   const saved = window.localStorage.getItem(CALCULATOR_DRAFT_KEY);
   let draft: {
@@ -283,6 +287,14 @@ export function sendBatchesToCalculator(
         (groupIds.has(String(item.group.id)) ||
           (item.group.projectKey &&
             projectKeys.has(String(item.group.projectKey))))
+      ) {
+        replaced.push(row as DrillRow);
+        return false;
+      }
+      if (
+        replacedBase &&
+        item.group?.projectKey &&
+        isPartOfProject(String(item.group.projectKey), replacedBase)
       ) {
         replaced.push(row as DrillRow);
         return false;
@@ -1532,10 +1544,10 @@ export function FurnitureConstructor({
           options={(Object.keys(CABINET_LEDS) as CabinetLed[])
             .filter((led) => led !== "bottom")
             .map((led) => ({
-            value: led,
-            label: CABINET_LEDS[led].label,
-            hint: CABINET_LEDS[led].hint || undefined,
-          }))}
+              value: led,
+              label: CABINET_LEDS[led].label,
+              hint: CABINET_LEDS[led].hint || undefined,
+            }))}
           onChange={(led) => set({ led })}
         />
       </More>
@@ -1591,10 +1603,10 @@ export function FurnitureConstructor({
           options={(Object.keys(CABINET_LEDS) as CabinetLed[])
             .filter((led) => led !== "bottom" || spec.kind === "wall")
             .map((led) => ({
-            value: led,
-            label: CABINET_LEDS[led].label,
-            hint: CABINET_LEDS[led].hint || undefined,
-          }))}
+              value: led,
+              label: CABINET_LEDS[led].label,
+              hint: CABINET_LEDS[led].hint || undefined,
+            }))}
           onChange={(led) => set({ led })}
         />
       </More>
