@@ -217,21 +217,48 @@ export function buildCabinetModel(
   }
   // Полки короче глубины: стоят от задней стенки.
   const shelf = byTitle("полка");
+  const partition = result.partitionAt;
+  const shelf2 = byTitle("полка, секция 2") ?? shelf;
   if (shelf && !kupe) {
-    for (const at of result.shelvesAt) {
-      boxes.push(
-        brick(
-          t + SHELF_CLEARANCE,
+    result.shelvesAt.forEach((at, index) => {
+      const spans: Array<[number, CabinetPart]> =
+        partition === undefined
+          ? [[t + SHELF_CLEARANCE, shelf]]
+          : [
+              [t + SHELF_CLEARANCE, shelf],
+              [partition + t + SHELF_CLEARANCE, shelf2!],
+            ];
+      for (const [x, part] of spans) {
+        const box = brick(
+          x,
           at,
           0,
-          shelf.length,
+          part.length,
           t,
-          shelf.width,
+          part.width,
           TONE_BODY,
-          info(shelf, "Полка", body),
-        ),
-      );
-    }
+          info(part, "Полка", body),
+        );
+        box.handle = { kind: "shelf", index, axis: "y" };
+        boxes.push(box);
+      }
+    });
+  }
+  // Перегородка между дном и крышей.
+  const partitionPart = byTitle("перегородка");
+  if (partition !== undefined && partitionPart && !kupe) {
+    const box = brick(
+      partition,
+      plinth + t,
+      0,
+      t,
+      partitionPart.length,
+      partitionPart.width,
+      TONE_BODY,
+      info(partitionPart, "Перегородка", body),
+    );
+    box.handle = { kind: "partition", index: 0, axis: "x" };
+    boxes.push(box);
   }
   // Штанга шкафа под шляпной полкой.
   if (!kupe) {
@@ -450,19 +477,31 @@ export function buildCabinetModel(
   }
   const shelfGroove = grooveOf(shelf);
   if (shelf && shelfGroove) {
+    const spans: Array<[number, CabinetPart]> =
+      result.partitionAt === undefined
+        ? [[t + SHELF_CLEARANCE, shelf]]
+        : [
+            [t + SHELF_CLEARANCE, shelf],
+            [
+              result.partitionAt + t + SHELF_CLEARANCE,
+              byTitle("полка, секция 2") ?? shelf,
+            ],
+          ];
     for (const at of result.shelvesAt) {
-      boxes.push(
-        brick(
-          t + SHELF_CLEARANCE,
-          at - LED_PROUD,
-          shelf.width - shelfGroove.indent - shelfGroove.width,
-          shelf.length,
-          LED_PROUD,
-          shelfGroove.width,
-          TONE_LED,
-          ledInfo(shelf.length),
-        ),
-      );
+      for (const [x, part] of spans) {
+        boxes.push(
+          brick(
+            x,
+            at - LED_PROUD,
+            part.width - shelfGroove.indent - shelfGroove.width,
+            part.length,
+            LED_PROUD,
+            shelfGroove.width,
+            TONE_LED,
+            ledInfo(part.length),
+          ),
+        );
+      }
     }
   }
 

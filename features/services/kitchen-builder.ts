@@ -162,7 +162,27 @@ export type KitchenModule<T> = {
   type: T;
   width: number;
   workId?: string;
-} & DrawerOptions;
+} & DrawerOptions &
+  InteriorOptions;
+
+// Внутри блока: своё число полок, их высоты и вертикальная перегородка
+// (левая пласть от левого края блока, мм). Нет — как у типа блока.
+export type InteriorOptions = {
+  shelves?: number;
+  shelfHeights?: number[];
+  partition?: number;
+};
+
+// Внутренности блока поверх настроек типа: только у корпусов с полками.
+function applyInterior(spec: CabinetSpec, item: InteriorOptions) {
+  if (item.shelves !== undefined && Number.isFinite(item.shelves)) {
+    spec.shelves = Math.max(0, Math.min(8, Math.round(item.shelves)));
+  }
+  if (item.shelfHeights?.length === spec.shelves) {
+    spec.shelfHeights = item.shelfHeights;
+  }
+  if (item.partition !== undefined) spec.partition = item.partition;
+}
 
 export type KitchenWall = {
   length: number;
@@ -605,6 +625,7 @@ export function buildKitchen(
         cabinetSpec.rails = true;
         if (item.type === "sink") cabinetSpec.noBack = true;
       }
+      if (cabinetSpec) applyInterior(cabinetSpec, item);
       if (cabinetSpec?.drawers) {
         if (item.drawerSystem)
           cabinetSpec.hardware = {
@@ -745,6 +766,7 @@ export function buildKitchen(
         default:
           break;
       }
+      if (cabinetSpec) applyInterior(cabinetSpec, item);
       if (cabinetSpec && spec.topLed && item.type !== "hood") {
         cabinetSpec.led = "bottom";
       }

@@ -101,6 +101,7 @@ import {
   BlockCatalog,
   BlockIcon,
   BlockToolbar,
+  BlockInterior,
   BlockTray,
   MyBlockList,
 } from "./kitchen-blocks";
@@ -348,6 +349,17 @@ export function KitchenConstructor({
   const [trayRow, setTrayRow] = useState<"base" | "top">("base");
   const [armed, setArmed] = useState<string | null>(null);
   const myBlocks = useMyBlocks();
+  // Полка или перегородка, которую сейчас тянут пальцем в макете.
+  const [dragging, setDragging] = useState<{
+    kind: "shelf" | "partition";
+    index: number;
+  } | null>(null);
+  const dragRef = useRef<{
+    kind: "shelf" | "partition";
+    index: number;
+    from: number;
+    heights: number[];
+  } | null>(null);
   const sceneApi = useRef<FurnitureSceneApi | null>(null);
   const blockCard = useRef<HTMLElement>(null);
   const [error, setError] = useState("");
@@ -678,6 +690,96 @@ export function KitchenConstructor({
     else if (nextIndex !== undefined)
       setSelected(blockCode(wall, row, nextIndex));
   };
+  // «Внутри» выбранного блока: полки, их высоты, перегородка.
+  const interior = selectedModule?.spec && selectedModule.result
+    ? {
+        spec: selectedModule.spec,
+        result: selectedModule.result,
+      }
+    : null;
+  const editInterior = (patch: {
+    shelves?: number;
+    shelfHeights?: number[] | undefined;
+    partition?: number | undefined;
+  }) =>
+    editSelected((list, index) =>
+      list.map((item, at) => {
+        if (at !== index) return item;
+        const next: Record<string, unknown> = { ...item, ...patch };
+        for (const key of ["shelves", "shelfHeights", "partition"])
+          if (next[key] === undefined) delete next[key];
+        return next as typeof item;
+      }),
+    );
+  const onHandleDrag = (
+    boxIndex: number,
+    delta: number,
+    phase: "start" | "move" | "end",
+  ) => {
+    if (phase === "start") {
+      const box = boxes[boxIndex];
+      const code = moduleCode(box?.info?.name ?? "");
+      if (!box?.handle || armed || !code || code !== selected || !interior)
+        return false;
+      const from =
+        box.handle.kind === "shelf"
+          ? interior.result.shelvesAt[box.handle.index]
+          : interior.result.partitionAt;
+      if (from === undefined) return false;
+      dragRef.current = {
+        kind: box.handle.kind,
+        index: box.handle.index,
+        from,
+        heights: [...interior.result.shelvesAt],
+      };
+      setDragging({ kind: box.handle.kind, index: box.handle.index });
+      return true;
+    }
+    const current = dragRef.current;
+    if (!current) return;
+    const value = Math.round(current.from + delta);
+    if (current.kind === "shelf") {
+      const heights = [...current.heights];
+      heights[current.index] = value;
+      editInterior({ shelves: heights.length, shelfHeights: heights });
+    } else {
+      editInterior({ partition: value });
+    }
+    if (phase === "end") {
+      dragRef.current = null;
+      setDragging(null);
+    }
+  };
+  const interiorGaps = (() => {
+    if (!interior) return "";
+    const { result: r, spec: c } = interior;
+    const t = thickness;
+    const [from, roof] = r.shelfSpace ?? [0, c.height];
+    const at = r.shelvesAt;
+    const mm = (value: number) => `${sizeFormatter.format(Math.round(value))} мм`;
+    const below = (i: number) => at[i] - (i === 0 ? from : at[i - 1] + t);
+    const above = (i: number) =>
+      (i === at.length - 1 ? roof : at[i + 1]) - (at[i] + t);
+    const p = r.partitionAt;
+    if (dragging?.kind === "shelf" && at[dragging.index] !== undefined) {
+      return `Полка ${dragging.index + 1}: снизу ${mm(below(dragging.index))} · сверху ${mm(above(dragging.index))}`;
+    }
+    if (dragging?.kind === "partition" && p !== undefined) {
+      return `Перегородка: слева ${mm(p - t)} · справа ${mm(c.width - t - p - t)}`;
+    }
+    const gaps = at.length
+      ? [...at.map((_, i) => below(i)), above(at.length - 1)]
+      : [roof - from];
+    return [
+      `Проёмы снизу вверх: ${gaps.map((g) => sizeFormatter.format(Math.round(g))).join(" · ")} мм`,
+      p !== undefined
+        ? `секции ${sizeFormatter.format(Math.round(p - t))} и ${sizeFormatter.format(Math.round(c.width - 2 * t - p))} мм`
+        : "",
+      "выберите блок и потяните полку или перегородку пальцем",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  })();
   const selectedRowLength = selectedModule
     ? (selectedModule.row === "base"
         ? walls[selectedModule.wall].base
@@ -725,6 +827,8 @@ export function KitchenConstructor({
       // Фасад или ящик: открыть или закрыть его, блок остаётся выбранным.
       toggleFront(box.motionKey);
       if (code) setSelected(code);
+    } else if (box?.handle && code) {
+      setSelected(code);
     } else {
       setSelected((current) => (code && current !== code ? code : null));
     }
@@ -1864,9 +1968,49 @@ export function KitchenConstructor({
               onScenePick={(pick) => {
                 if (armed) placeBlock(armed, pick);
               }}
+              onHandleDrag={onHandleDrag}
               apiRef={sceneApi}
               overlay={
                 <>
+                  {interior &&
+                  !armed &&
+                  !(interior.result.drawers && interior.spec.doors === 0) &&
+                  selectedModule?.type !== "dishwasher" &&
+                  selectedModule?.type !== "hood" ? (
+                    <BlockInterior
+                      shelves={interior.result.shelvesAt.length}
+                      partition={interior.result.partitionAt !== undefined}
+                      canPartition={
+                        !interior.result.drawers &&
+                        !interior.spec.openAbove &&
+                        interior.spec.width - 3 * thickness >= 300
+                      }
+                      gaps={interiorGaps}
+                      dragging={dragging !== null}
+                      onShelves={(count) =>
+                        editInterior({ shelves: count, shelfHeights: undefined })
+                      }
+                      onPartition={(on) =>
+                        editInterior({
+                          partition: on
+                            ? Math.round((interior.spec.width - thickness) / 2)
+                            : undefined,
+                        })
+                      }
+                      onEven={() =>
+                        editInterior({
+                          shelfHeights: undefined,
+                          ...(interior.result.partitionAt !== undefined
+                            ? {
+                                partition: Math.round(
+                                  (interior.spec.width - thickness) / 2,
+                                ),
+                              }
+                            : {}),
+                        })
+                      }
+                    />
+                  ) : null}
                   {selectedModule && !armed ? (
                     <BlockToolbar
                       row={selectedModule.row}

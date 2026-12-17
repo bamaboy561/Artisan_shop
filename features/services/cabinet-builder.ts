@@ -391,6 +391,31 @@ export const CABINET_LEDS: Record<CabinetLed, { label: string; hint: string }> =
     },
   };
 
+// Перегородка: секция в свету не уже, мм.
+export const PARTITION_MIN_SECTION = 150;
+// Между полками (и до дна, крыши) в свету не меньше, мм.
+export const SHELF_MIN_GAP = 60;
+
+// Свои высоты полок: по порядку снизу вверх, каждая в пределах корпуса и
+// не ближе SHELF_MIN_GAP к соседям.
+export function placeShelves(
+  heights: number[],
+  from: number,
+  roofBottom: number,
+  t: number,
+) {
+  const sorted = [...heights].sort((a, b) => a - b);
+  const n = sorted.length;
+  const placed: number[] = [];
+  sorted.forEach((value, index) => {
+    const low =
+      index === 0 ? from + SHELF_MIN_GAP : placed[index - 1] + t + SHELF_MIN_GAP;
+    const high = roofBottom - (n - index) * (t + SHELF_MIN_GAP);
+    placed.push(round(Math.max(low, Math.min(value, high))));
+  });
+  return placed;
+}
+
 // Паз под профиль: от переднего торца. В боковине при дверях — за
 // монтажными планками петель (они на 37 мм от края).
 const LED_SIDE_INDENT = 20;
@@ -469,6 +494,15 @@ export type CabinetSpec = {
   doorStyle?: DoorStyle;
   // Штанга для вешалок под верхней (шляпной) полкой вместо полок.
   rod?: boolean;
+  // Свои высоты полок: низ каждой полки от низа корпуса, мм (как
+  // shelvesAt). Берутся, когда их столько же, сколько полок; иначе полки
+  // делят высоту поровну.
+  shelfHeights?: number[];
+  // Вертикальная перегородка: левая пласть от левого края корпуса, мм.
+  // Между дном и крышей на конфирматах, полки с обеих сторон на тех же
+  // высотах, отверстия под полкодержатели в ней сквозные. Только в
+  // корпусе с крышей и без ящиков.
+  partition?: number;
   // Шкаф из модулей (только kind "wardrobe"): модули вдоль главной
   // стены слева направо и, у углового, вдоль боковой стены от угла.
   shape?: WardrobeShape;
@@ -909,6 +943,11 @@ export type CabinetResult = {
   problems: string[];
   // Для рисунка вида спереди, мм от пола.
   shelvesAt: number[];
+  // Где полки могут стоять: от верха дна (или полки над ящиками) до низа
+  // крыши, мм от пола.
+  shelfSpace?: [number, number];
+  // Перегородка: левая пласть от левого края корпуса, мм.
+  partitionAt?: number;
   doorWidth: number;
   doorHeight: number;
   drawers: CabinetDrawers | null;
@@ -1359,7 +1398,7 @@ export function buildCabinet(
       `Паз ${LED_GROOVE.width}×${LED_GROOVE.depth} под подсветку не сделать в плите ${t} мм: нужна толщина от ${LED_GROOVE.depth + 4} мм.`,
     );
   }
-  const { sideHardware, roofHardware } = bodyJoints(
+  const { sideHardware, roofHardware, confirmatPlaces } = bodyJoints(
     joint,
     t,
     D,
@@ -1417,11 +1456,53 @@ export function buildCabinet(
   const shelfCount = fill ? 0 : rod ? 1 : shelves;
   const shelvesFrom = fixedShelfAt !== null ? fixedShelfAt + t : bottomTop;
   const step = (roofBottom - shelvesFrom - shelfCount * t) / (shelfCount + 1);
+  const ownHeights =
+    !rod &&
+    shelfCount > 0 &&
+    spec.shelfHeights?.length === shelfCount &&
+    spec.shelfHeights.every((value) => Number.isFinite(value))
+      ? placeShelves(spec.shelfHeights, shelvesFrom, roofBottom, t)
+      : null;
   const shelvesAt = rod
     ? [round(roofBottom - KUPE_HAT_SPACE - t)]
-    : Array.from({ length: shelfCount }, (_, index) =>
+    : (ownHeights ??
+      Array.from({ length: shelfCount }, (_, index) =>
         round(shelvesFrom + step * (index + 1) + t * index),
+      ));
+  // Перегородка: секции не уже PARTITION_MIN_SECTION в свету.
+  const rails = Boolean(spec.rails);
+  let partitionAt: number | null = null;
+  if (spec.partition !== undefined && Number.isFinite(spec.partition)) {
+    if (drawerCount > 0 || rod || spec.openAbove) {
+      problems.push(
+        "Перегородку ставим только в корпус без ящиков: уберите ящики или перегородку.",
       );
+    } else if (innerWidth - t < 2 * PARTITION_MIN_SECTION) {
+      problems.push(
+        `Корпус узкий для перегородки: в каждой секции нужно от ${PARTITION_MIN_SECTION} мм.`,
+      );
+    } else {
+      partitionAt = round(
+        Math.min(
+          Math.max(spec.partition, t + PARTITION_MIN_SECTION),
+          W - t - PARTITION_MIN_SECTION - t,
+        ),
+      );
+    }
+  }
+  // Крыша и дно: сквозные Ø7 под конфирматы перегородки, по центру её
+  // толщины.
+  const partitionScrews = (): HardwareItem[] =>
+    partitionAt === null
+      ? []
+      : [
+          {
+            ...createHardware("faceRow", "left"),
+            ...confirmatPlaces,
+            indent: round(partitionAt + t / 2 - t),
+            holes: [{ diameter: 7, depth: 0 }],
+          },
+        ];
   const rods = rod ? [round(shelvesAt[0] - KUPE_ROD_BELOW_SHELF)] : [];
   if (rod && rods[0] - shelvesFrom < KUPE_HANGING_SHORT) {
     problems.push(
@@ -1510,7 +1591,6 @@ export function buildCabinet(
         : [];
   // Тумба под мойку: боковины сверху крепятся к царгам — по одному
   // сквозному Ø7 по центру каждой царги.
-  const rails = Boolean(spec.rails);
   const bodySide = (): HardwareItem[] =>
     rails
       ? [
@@ -1559,6 +1639,18 @@ export function buildCabinet(
           offset: 0,
           mirror: true,
         },
+        // Перегородка сверху крепится к обеим царгам: Ø7 по центру.
+        ...(partitionAt !== null
+          ? [
+              {
+                ...createHardware("faceRow", "left"),
+                count: 1,
+                offset: 0,
+                indent: round(partitionAt + t / 2 - t),
+                holes: [{ diameter: 7, depth: 0 }],
+              },
+            ]
+          : []),
       ],
     });
   } else {
@@ -1569,7 +1661,7 @@ export function buildCabinet(
       quantity: 1,
       edgedSides: ["top"],
       fixedGrain: true,
-      hardware: roofHardware(),
+      hardware: [...roofHardware(), ...partitionScrews()],
     });
   }
   parts.push({
@@ -1579,9 +1671,46 @@ export function buildCabinet(
     quantity: 1,
     edgedSides: ["top"],
     fixedGrain: true,
-    hardware: roofHardware(),
+    hardware: [...roofHardware(), ...partitionScrews()],
     ...(led === "bottom" ? { milling: ledMilling(LED_BOTTOM_INDENT) } : {}),
   });
+  if (partitionAt !== null) {
+    parts.push({
+      title: `${name}: перегородка`,
+      length: round(roofBottom - bottomTop),
+      width: D,
+      quantity: 1,
+      edgedSides: ["top"],
+      fixedGrain: true,
+      hardware: [
+        // Снизу — в дно; сверху — в крышу, а у тумбы с царгами — по
+        // одному в переднюю и заднюю царгу.
+        ...(rails
+          ? [
+              { ...createHardware("confirmatEdge", "left"), ...confirmatPlaces },
+              {
+                ...createHardware("confirmatEdge", "right"),
+                count: 2,
+                offset: RAIL_WIDTH / 2,
+              },
+            ]
+          : [
+              {
+                ...createHardware("confirmatEdge", "left"),
+                ...confirmatPlaces,
+                mirror: true,
+              },
+            ]),
+        // Сквозные Ø5: полкодержатели с обеих сторон в одном отверстии.
+        ...shelvesAt.map((shelf) => ({
+          ...createHardware("shelfPins", "top"),
+          count: 1,
+          offset: round(shelf - PIN_BELOW_SHELF - bottomTop),
+          holes: [{ diameter: 5, depth: 0 }],
+        })),
+      ],
+    });
+  }
 
   if (fixedShelfAt !== null) {
     parts.push({
@@ -1595,14 +1724,27 @@ export function buildCabinet(
   }
 
   if (shelfCount > 0) {
-    parts.push({
-      title: `${name}: полка`,
-      length: innerWidth - 2 * SHELF_CLEARANCE,
-      width: D - SHELF_SETBACK,
-      quantity: shelfCount,
-      edgedSides: ["top"],
-      fixedGrain: true,
-      ...(led === "shelves" ? { milling: ledMilling(LED_SHELF_INDENT) } : {}),
+    // С перегородкой полки в обеих секциях: одной длины — одна строка.
+    const lengths =
+      partitionAt === null
+        ? [innerWidth - 2 * SHELF_CLEARANCE]
+        : [
+            round(partitionAt - t - 2 * SHELF_CLEARANCE),
+            round(W - t - partitionAt - t - 2 * SHELF_CLEARANCE),
+          ];
+    const same = lengths.length === 1 || Math.abs(lengths[0] - lengths[1]) < 0.5;
+    (same ? [lengths[0]] : lengths).forEach((length, index) => {
+      parts.push({
+        title: `${name}: полка${index > 0 ? ", секция 2" : ""}`,
+        length,
+        width: D - SHELF_SETBACK,
+        quantity: shelfCount * (same ? lengths.length : 1),
+        edgedSides: ["top"],
+        fixedGrain: true,
+        ...(led === "shelves"
+          ? { milling: ledMilling(LED_SHELF_INDENT) }
+          : {}),
+      });
     });
   }
 
@@ -1879,6 +2021,8 @@ export function buildCabinet(
     back,
     problems,
     shelvesAt,
+    shelfSpace: [round(shelvesFrom), round(roofBottom)],
+    ...(partitionAt !== null ? { partitionAt } : {}),
     doorWidth,
     doorHeight,
     drawers,

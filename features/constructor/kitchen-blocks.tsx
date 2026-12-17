@@ -765,3 +765,82 @@ export function MyBlockList({
     </div>
   );
 }
+
+// «Внутри» выбранного блока: число полок, перегородка, размеры в свету.
+// Полку и перегородку тянут пальцем прямо в макете.
+export function BlockInterior({
+  shelves,
+  partition,
+  canPartition,
+  gaps,
+  dragging,
+  onShelves,
+  onPartition,
+  onEven,
+}: {
+  shelves: number;
+  partition: boolean;
+  canPartition: boolean;
+  // Подпись размеров: при перетаскивании — у взятой детали.
+  gaps: string;
+  dragging: boolean;
+  onShelves: (count: number) => void;
+  onPartition: (on: boolean) => void;
+  onEven: () => void;
+}) {
+  const button =
+    "inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-[color:var(--line)] bg-white px-2 text-[12px] disabled:opacity-30";
+  return (
+    <div className="mx-2 mb-1.5 grid gap-1 rounded-xl bg-white/95 p-1.5 shadow-sm">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[12px] font-medium">Полки</span>
+        <button
+          type="button"
+          className={cn(button, "w-8 px-0")}
+          disabled={shelves <= 0}
+          onClick={() => onShelves(shelves - 1)}
+          aria-label="Убрать полку"
+        >
+          <Minus className="size-4" />
+        </button>
+        <span className="w-5 text-center text-[12px] tabular-nums">
+          {shelves}
+        </span>
+        <button
+          type="button"
+          className={cn(button, "w-8 px-0")}
+          disabled={shelves >= 8}
+          onClick={() => onShelves(shelves + 1)}
+          aria-label="Добавить полку"
+        >
+          <Plus className="size-4" />
+        </button>
+        {canPartition ? (
+          <button
+            type="button"
+            className={cn(
+              button,
+              partition &&
+                "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]",
+            )}
+            aria-pressed={partition}
+            onClick={() => onPartition(!partition)}
+          >
+            Перегородка
+          </button>
+        ) : null}
+        <button type="button" className={button} onClick={onEven}>
+          Поровну
+        </button>
+      </div>
+      <p
+        className={cn(
+          "text-[11px] leading-4",
+          dragging ? "font-semibold text-[var(--foreground)]" : "text-[var(--muted)]",
+        )}
+      >
+        {gaps}
+      </p>
+    </div>
+  );
+}
