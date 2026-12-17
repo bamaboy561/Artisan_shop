@@ -75,3 +75,51 @@ export function partMatchesQuery(
     return position !== "" && position === String(value);
   });
 }
+
+// «007» и «7» — одна позиция.
+const normalizePosition = (value: string) =>
+  value.trim().replace(/^0+(?=\d)/, "");
+
+export type LabelPartHit = { fileIndex: number; panelIndex: number };
+
+// Деталь по номеру позиции с этикетки во всех файлах Базиса заявки.
+// «2-5» — файл 2, позиция 5 (так подписаны этикетки заказов из нескольких
+// файлов). Старые этикетки несут только позицию: тогда ищем её в каждом
+// файле, и если она есть в нескольких, сборщик выбирает деталь сам.
+// В одном файле одинаковые детали делят позицию — берём первую.
+export function findPartsByLabelPosition(
+  files: { panels: { position: string }[] }[],
+  label: string,
+): LabelPartHit[] {
+  const value = label.trim();
+
+  if (!value) {
+    return [];
+  }
+
+  const indexIn = (fileIndex: number, position: string) => {
+    const wanted = normalizePosition(position);
+
+    return (
+      files[fileIndex]?.panels.findIndex(
+        (panel) => normalizePosition(panel.position) === wanted,
+      ) ?? -1
+    );
+  };
+  const prefixed = /^(\d+)-(.+)$/.exec(value);
+
+  if (files.length > 1 && prefixed) {
+    const fileIndex = Number.parseInt(prefixed[1], 10) - 1;
+    const panelIndex = indexIn(fileIndex, prefixed[2]);
+
+    if (panelIndex >= 0) {
+      return [{ fileIndex, panelIndex }];
+    }
+  }
+
+  return files.flatMap((_, fileIndex) => {
+    const panelIndex = indexIn(fileIndex, value);
+
+    return panelIndex >= 0 ? [{ fileIndex, panelIndex }] : [];
+  });
+}
