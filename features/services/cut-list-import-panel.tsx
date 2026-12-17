@@ -74,8 +74,6 @@ export type ImportMaterialMatching = {
   // Подходящие по толщине и виду, лучшие первыми.
   ranked: (group: BazisMaterialGroup) => ImportMaterialOption[];
   all: ImportMaterialOption[];
-  // Сменить материал калькулятора, не трогая детали.
-  onSelect: (presetId: string) => void;
 };
 
 type CutListImportPanelProps = {
@@ -903,26 +901,33 @@ export function CutListImportPanel({
                               value={choice?.presetId ?? ""}
                               onChange={(event) => {
                                 const presetId = event.target.value;
-                                setGroupMaterials((current) => ({
-                                  ...current,
+                                const nextMaterials = {
+                                  ...groupMaterials,
                                   [key]: {
                                     presetId,
-                                    confidence: presetId ? "manual" : "none",
+                                    confidence: presetId
+                                      ? ("manual" as const)
+                                      : ("none" as const),
                                   },
-                                }));
-                                if (
-                                  activeGroupKey === key &&
-                                  presetId &&
-                                  mode === "replace"
-                                ) {
-                                  materialMatching.onSelect(presetId);
+                                };
+                                setGroupMaterials(nextMaterials);
+                                // Этот материал уже в калькуляторе: заново
+                                // применяем его пачку — строки этого
+                                // материала файла меняют плиту, остальные
+                                // строки (и основной материал) не трогаем.
+                                if (activeGroupKey === key && presetId) {
+                                  applyBazisGroup(
+                                    group,
+                                    bazisChoice.groups,
+                                    bazisChoice.source,
+                                    nextMaterials,
+                                  );
                                 }
                                 // Материал сменили после «Раскроить все»:
                                 // детали нужно отправить в калькулятор заново.
                                 if (
                                   activeGroupKey === ALL_GROUPS_KEY ||
-                                  (activeGroupKey === key &&
-                                    (mode === "append" || !presetId))
+                                  (activeGroupKey === key && !presetId)
                                 ) {
                                   setActiveGroupKey(null);
                                 }

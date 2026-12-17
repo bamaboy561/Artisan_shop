@@ -2367,7 +2367,7 @@ export function CutCalculator({
 
   const lockedPreset = findPresetByContext(presets, productContext);
   const importMaterialMatching = useMemo<
-    Omit<ImportMaterialMatching, "onSelect" | "suggest"> & {
+    Omit<ImportMaterialMatching, "suggest"> & {
       matchable: Array<CalculatorPreset & { thicknessMm: number | null }>;
     }
   >(() => {
@@ -4745,7 +4745,6 @@ export function CutCalculator({
                           importMaterialMatching.matchable,
                           manualPresetId,
                         ),
-                      onSelect: applyImportedPreset,
                     }
               }
               onProjectFile={(file) => {

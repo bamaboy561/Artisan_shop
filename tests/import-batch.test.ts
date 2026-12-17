@@ -54,6 +54,9 @@ test("первый импорт файла добавляет строки в к
     ]).map((row) => row.id),
     ["ручная", "дуб 1"],
   );
-  assert.equal(isBatchRow({ id: "x" }, file), false);
-  assert.equal(isBatchRow({ id: "x", importBatch: "y" }, undefined), false);
+  assert.equal(isBatchRow({ id: "x" } as Row, file), false);
+  assert.equal(
+    isBatchRow({ id: "x", importBatch: "y" } as Row, undefined),
+    false,
+  );
 });
