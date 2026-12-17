@@ -4,8 +4,11 @@ import { ArrowLeft } from "lucide-react";
 
 import { LoyaltyTransactionStatus } from "@/generated/prisma";
 import {
+  revokeClientPhoneAction,
   setClientPasswordAction,
+  unlinkClientPhoneRecordsAction,
   updateClientContactsAction,
+  verifyClientPhoneAction,
 } from "@/app/admin/actions";
 import { AdminSubmitButton } from "@/components/admin/admin-submit-button";
 import { MetricCard } from "@/components/admin/metric-card";
@@ -33,6 +36,7 @@ import { canManageLoyalty } from "@/lib/server/loyalty-permissions";
 import { getLoyaltyProgramConfig } from "@/lib/server/loyalty-settings";
 import { getLoyaltyTierLabel } from "@/lib/server/pricing";
 import { getAdminUserProfile } from "@/lib/server/users-admin";
+import { getClientPhoneReview } from "@/lib/server/client-phone-verification";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +70,27 @@ const noticeMessages: Record<string, { ok: boolean; text: string }> = {
   "password-no-email": {
     ok: false,
     text: "Пароль не изменён: у клиента нет ни почты, ни телефона. Сначала впишите их в «Контакты» и сохраните.",
+  },
+  "phone-ok": {
+    ok: true,
+    text: "Номер подтверждён. Заявки и заказы, отправленные с него без входа, перенесены в кабинет клиента.",
+  },
+  "phone-no-phone": {
+    ok: false,
+    text: "Не подтверждено: у клиента не указан телефон.",
+  },
+  "phone-shared": {
+    ok: false,
+    text: "Не подтверждено: этот номер указан ещё у другого клиента. Сначала разберитесь, чей он, и уберите его из лишней карточки.",
+  },
+  "phone-not-found": { ok: false, text: "Клиент не найден." },
+  "phone-revoked": {
+    ok: true,
+    text: "Подтверждение номера снято. Новые заявки без входа с этим номером в кабинет не попадут.",
+  },
+  "phone-unlinked": {
+    ok: true,
+    text: "Заявки и заказы, привязанные только по номеру, убраны из кабинета. Если подтвердите номер, они вернутся.",
   },
   "email-taken": {
     ok: false,
@@ -107,6 +132,7 @@ export default async function AdminUserProfilePage({
   }
 
   const mayManageClient = await canManageLoyalty(session);
+  const phoneReview = await getClientPhoneReview(user.id);
   const noticeParam = (await searchParams)?.notice;
   const notice =
     noticeMessages[
@@ -263,6 +289,118 @@ export default async function AdminUserProfilePage({
           </p>
         ) : null}
       </section>
+
+      {phoneReview?.phone ? (
+        <section className="rounded-[var(--radius-inner)] border border-[color:var(--line)] bg-white p-4 sm:p-5">
+          <h2 className="text-lg font-semibold text-[var(--foreground)]">
+            Проверка номера
+          </h2>
+          {phoneReview.verified ? (
+            <p className="mt-1 text-sm leading-6 text-[var(--muted)]">
+              <StatusBadge tone="success">Номер подтверждён</StatusBadge>{" "}
+              {phoneReview.verifiedAt
+                ? dateFormatter.format(phoneReview.verifiedAt)
+                : null}
+              {phoneReview.verifiedByName
+                ? `, ${phoneReview.verifiedByName}`
+                : null}
+              . Заявки и заказы, отправленные с +{phoneReview.phone} без входа,
+              попадают в кабинет клиента.
+            </p>
+          ) : (
+            <p className="mt-1 text-sm leading-6 text-[var(--muted)]">
+              <StatusBadge tone="warning">Не подтверждён</StatusBadge> Номер при
+              регистрации не проверяется, поэтому заявки и заказы, отправленные
+              с +{phoneReview.phone} без входа, в кабинет не попадают.
+              Подтвердите, только если убедились, что номер этого клиента: он
+              позвонил или написал в WhatsApp с этого номера, пришёл в зал.
+              {phoneReview.waitingCount > 0
+                ? ` С этим номером ждут: ${phoneReview.waitingCount}.`
+                : ""}
+            </p>
+          )}
+          {phoneReview.sharedWithOthers ? (
+            <p className="mt-2 text-sm leading-6 text-red-700">
+              Этот номер указан ещё у другого клиента — подтвердить нельзя.
+            </p>
+          ) : null}
+          {!phoneReview.verified && phoneReview.earlyLinked.length > 0 ? (
+            <div className="mt-3 rounded-[12px] border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
+              <p className="font-medium">
+                Уже в кабинете только по совпадению номера (отправлены без
+                входа, раньше, чем появился кабинет):
+              </p>
+              <ul className="mt-1 grid gap-0.5">
+                {phoneReview.earlyLinked.slice(0, 20).map((record) => (
+                  <li key={`${record.kind}-${record.id}`}>
+                    <Link
+                      href={
+                        record.kind === "request"
+                          ? `/admin/requests/${record.id}`
+                          : `/admin/orders/${record.id}`
+                      }
+                      className="underline-offset-4 hover:underline"
+                    >
+                      {record.kind === "request" ? "Заявка" : "Заказ"}{" "}
+                      {record.number ?? "без номера"}
+                    </Link>{" "}
+                    · {dateFormatter.format(record.createdAt)} ·{" "}
+                    {record.contactName}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2">
+                Если клиент — хозяин номера, подтвердите номер. Если нет или
+                сомневаетесь, уберите их из кабинета: после подтверждения номера
+                они вернутся сами.
+              </p>
+            </div>
+          ) : null}
+          <div className="mt-3 flex flex-wrap gap-2">
+            {phoneReview.verified ? (
+              <form action={revokeClientPhoneAction}>
+                <input type="hidden" name="id" value={user.id} />
+                <AdminSubmitButton
+                  type="submit"
+                  variant="secondary"
+                  size="sm"
+                  className="h-10"
+                  idleLabel="Снять подтверждение"
+                  pendingLabel="Снимаем..."
+                />
+              </form>
+            ) : (
+              <>
+                {phoneReview.sharedWithOthers ? null : (
+                  <form action={verifyClientPhoneAction}>
+                    <input type="hidden" name="id" value={user.id} />
+                    <AdminSubmitButton
+                      type="submit"
+                      size="sm"
+                      className="h-10"
+                      idleLabel="Номер проверен, это клиент"
+                      pendingLabel="Подтверждаем..."
+                    />
+                  </form>
+                )}
+                {phoneReview.earlyLinked.length > 0 ? (
+                  <form action={unlinkClientPhoneRecordsAction}>
+                    <input type="hidden" name="id" value={user.id} />
+                    <AdminSubmitButton
+                      type="submit"
+                      variant="secondary"
+                      size="sm"
+                      className="h-10"
+                      idleLabel="Убрать их из кабинета"
+                      pendingLabel="Убираем..."
+                    />
+                  </form>
+                ) : null}
+              </>
+            )}
+          </div>
+        </section>
+      ) : null}
 
       {mayManageClient ? (
         <section className="rounded-[var(--radius-inner)] border border-[color:var(--line)] bg-white p-4 sm:p-5">

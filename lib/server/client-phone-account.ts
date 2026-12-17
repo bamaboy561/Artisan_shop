@@ -15,6 +15,8 @@ export type ClientPhoneMatch = {
   email: string;
   hasPassword: boolean;
   isActive: boolean;
+  // Менеджер проверил, что номер принадлежит этому клиенту.
+  phoneVerified: boolean;
 };
 
 // Телефон в базе записан как ввёл человек («0700 12 34 56», «+996…»),
@@ -39,6 +41,7 @@ export async function findClientsByPhone(
       phone: true,
       hashedPassword: true,
       isActive: true,
+      verifiedPhone: true,
     },
   });
 
@@ -53,6 +56,14 @@ export async function findClientsByPhone(
       email: row.email,
       hasPassword: Boolean(row.hashedPassword),
       isActive: row.isActive,
+      // Отметка действует, только если это и сейчас номер клиента: сменил
+      // номер в профиле — старая отметка (и техническая почта) не в счёт.
+      phoneVerified:
+        row.verifiedPhone === normalizedPhone &&
+        (normalizeClientPhone(row.phone) ??
+          (row.email === buildTechnicalClientEmail(normalizedPhone)
+            ? normalizedPhone
+            : null)) === normalizedPhone,
     }));
 }
 

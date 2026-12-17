@@ -25,6 +25,11 @@ import { getAccountRequests, getAccountUser } from "@/lib/server/account-data";
 import { getCuttingRequestQuote } from "@/lib/server/cutting-pricing";
 import { uploadAccountRequestFilesAction } from "@/app/(public)/account/requests/actions";
 import { withBazisAccept } from "@/lib/bazis-file";
+import { companyContacts } from "@/lib/site-config";
+import {
+  clientPhoneOf,
+  isClientPhoneVerified,
+} from "@/lib/server/guest-client-link";
 
 export const dynamic = "force-dynamic";
 
@@ -311,6 +316,21 @@ export default async function AccountRequestsPage({
           descriptionClassName="max-w-2xl text-sm leading-7"
         />
       </section>
+
+      {clientPhoneOf(user) && !isClientPhoneVerified(user) ? (
+        <p className="rounded-[14px] border border-[color:var(--line)] bg-white px-4 py-3 text-sm leading-6 text-[var(--muted)]">
+          Заявки и заказы, которые вы отправляли без входа в кабинет, появятся
+          здесь после того, как менеджер проверит ваш номер. Позвоните или
+          напишите нам в{" "}
+          <a
+            href={companyContacts.whatsapp}
+            className="font-medium text-[var(--foreground)] underline underline-offset-4"
+          >
+            WhatsApp
+          </a>{" "}
+          с этого номера.
+        </p>
+      ) : null}
 
       <DataTable
         columns={[
