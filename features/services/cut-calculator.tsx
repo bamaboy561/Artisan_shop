@@ -93,10 +93,12 @@ import {
   planMaterialGroups,
 } from "@/features/services/cut-material-groups";
 import { fitsSheet } from "@/features/services/sheet-fit";
+import { isBatchRow, replaceBatchRows } from "@/features/services/import-batch";
 import {
   applyOperations,
   contourMillingProgram,
   grooveMillingProgram,
+  describeBevels,
   describeChamfers,
   hasCutEdge,
   notchProblem,
@@ -194,6 +196,9 @@ type DetailRow = {
   // Свой материал детали (плита из каталога). Нет — основной материал
   // с шага «Материал».
   presetId?: string;
+  // Из какого файла и материала файла пришла строка (import-batch.ts).
+  // У строк, введённых вручную, нет.
+  importBatch?: string;
 };
 
 // Отверстие строкой для снимка: место, диаметр, глубина.
@@ -652,14 +657,21 @@ type GibLabMaterialGroup = {
 
 // Кромка по срезу угла: у детали в GibLab кромка задаётся только на
 // четырёх сторонах, поэтому срез с кромкой идёт цеху отдельной строкой.
+// Скос торца пилой под углом тоже не задать в GibLab — тоже строкой.
 function chamferWorkshopLines(rows: CalculatedDetailRow[]) {
   return rows.flatMap((row) => {
     const note = describeChamfers(row.milling);
-    return note && hasCutEdge(row.milling)
-      ? [
-          `${row.title} × ${row.quantity}: ${note} (кромку по срезу/вырезу — вручную)`,
-        ]
-      : [];
+    const bevels = describeBevels(row.milling);
+    return [
+      ...(note && hasCutEdge(row.milling)
+        ? [
+            `${row.title} × ${row.quantity}: ${note} (кромку по срезу/вырезу — вручную)`,
+          ]
+        : []),
+      ...(bevels
+        ? [`${row.title} × ${row.quantity}: ${bevels} (пила под углом)`]
+        : []),
+    ];
   });
 }
 
@@ -2355,7 +2367,7 @@ export function CutCalculator({
 
   const lockedPreset = findPresetByContext(presets, productContext);
   const importMaterialMatching = useMemo<
-    Omit<ImportMaterialMatching, "onSelect" | "suggest"> & {
+    Omit<ImportMaterialMatching, "suggest"> & {
       matchable: Array<CalculatorPreset & { thicknessMm: number | null }>;
     }
   >(() => {
@@ -3397,38 +3409,39 @@ export function CutCalculator({
     setManualSheetHeightMm("");
   };
 
+  const filledRow = (row: DetailRow) =>
+    Boolean(parsePositive(row.width) && parsePositive(row.height));
+
+  // batch — пачка этого файла и материала файла. Её повторное применение
+  // (сменили материал в сопоставлении и снова «Раскроить») заменяет
+  // прежние строки пачки и не трогает строки, введённые вручную.
   const importDetails = (
     imported: ImportedDetail[],
     mode: "append" | "replace",
     presetId?: string | null,
+    batch?: string,
   ) => {
-    const separate =
-      presetId &&
-      mode === "append" &&
-      details.some(
-        (row) => parsePositive(row.width) && parsePositive(row.height),
-      );
+    const isOld = (row: DetailRow) =>
+      Boolean(batch) && row.importBatch === batch;
+    const again = details.some(isOld);
+    const othersFilled = details.some((row) => !isOld(row) && filledRow(row));
+    const keepOthers = (again || mode === "append") && othersFilled;
+    const separate = Boolean(presetId) && keepOthers;
     if (presetId && !separate) applyImportedPreset(presetId);
 
     setDetails((current) => {
-      const keepCurrent =
-        mode === "append" &&
-        current.some(
-          (row) => parsePositive(row.width) && parsePositive(row.height),
-        );
-      const base = keepCurrent ? current : [];
-
-      return [
-        ...base,
-        ...imported.map((detail, index) =>
-          separate
-            ? {
-                ...importedDetailToRow(detail, base.length + index + 1),
-                presetId: presetId!,
-              }
-            : importedDetailToRow(detail, base.length + index + 1),
-        ),
-      ];
+      const others = current.filter((row) => !isOld(row));
+      const keep = (again || mode === "append") && others.some(filledRow);
+      const ownBefore = keep ? others.length : 0;
+      const rows = imported.map((detail, index) => ({
+        ...importedDetailToRow(detail, ownBefore + index + 1),
+        ...(separate ? { presetId: presetId! } : {}),
+        ...(batch ? { importBatch: batch } : {}),
+      }));
+      if (!keep) return rows;
+      return again
+        ? replaceBatchRows(current, isOld, rows)
+        : [...current, ...rows];
     });
     setRestoredDraftAt(null);
   };
@@ -3436,13 +3449,17 @@ export function CutCalculator({
   // Все материалы файла одной заявкой. При замене списка первый материал
   // становится основным, остальные — материалами деталей. При добавлении
   // к списку основной материал не меняем: у старых деталей он остаётся.
+  // Повторное «Раскроить все» того же файла заменяет его строки (все
+  // материалы файла), ручные строки остаются.
   const importAllDetails = (
     groups: Array<{
       details: ImportedDetail[];
       presetId: string;
       decor?: string;
+      batch?: string;
     }>,
     mode: "append" | "replace",
+    batch?: string,
   ) => {
     const usable = groups
       .filter(
@@ -3455,11 +3472,12 @@ export function CutCalculator({
         presetId: withDecor(group.presetId, group.decor),
       }));
     if (usable.length === 0) return;
+    const isOld = (row: DetailRow) => isBatchRow(row, batch);
+    const oldRows = details.filter(isOld);
+    const again = oldRows.length > 0;
     const keepCurrent =
-      mode === "append" &&
-      details.some(
-        (row) => parsePositive(row.width) && parsePositive(row.height),
-      );
+      (again || mode === "append") &&
+      details.some((row) => !isOld(row) && filledRow(row));
     // Основным становится плита первого материала; с декором его детали
     // всё равно идут своей группой, чтобы декор был виден в заявке.
     const mainPresetId = keepCurrent ? null : usable[0].basePresetId;
@@ -3467,19 +3485,31 @@ export function CutCalculator({
     const ownPresetIds = usable
       .map((group) => group.presetId)
       .filter((id) => id !== mainPresetId);
-    setExtraPresetIds((current) => [
-      ...(keepCurrent ? current : []),
-      ...ownPresetIds.filter((id, index, all) => all.indexOf(id) === index),
-    ]);
+    const remaining = details.filter((row) => !isOld(row));
+    setExtraPresetIds((current) =>
+      [
+        ...(keepCurrent
+          ? current.filter(
+              // Материал, который был только у прежних строк этого файла,
+              // уходит вместе с ними.
+              (id) =>
+                !oldRows.some((row) => row.presetId === id) ||
+                remaining.some((row) => row.presetId === id),
+            )
+          : []),
+        ...ownPresetIds,
+      ].filter((id, index, all) => all.indexOf(id) === index),
+    );
     setDetails((current) => {
-      const base = keepCurrent ? current : [];
+      const others = current.filter((row) => !isOld(row));
+      const base = keepCurrent ? others : [];
       const rows: DetailRow[] = [];
       for (const group of usable) {
         for (const detail of group.details) {
-          const row = importedDetailToRow(
-            detail,
-            base.length + rows.length + 1,
-          );
+          const row = {
+            ...importedDetailToRow(detail, base.length + rows.length + 1),
+            ...(group.batch ? { importBatch: group.batch } : {}),
+          };
           rows.push(
             group.presetId === mainPresetId
               ? row
@@ -3487,7 +3517,10 @@ export function CutCalculator({
           );
         }
       }
-      return [...base, ...rows];
+      if (!keepCurrent) return rows;
+      return again
+        ? replaceBatchRows(current, isOld, rows)
+        : [...current, ...rows];
     });
     setRestoredDraftAt(null);
   };
@@ -3861,6 +3894,8 @@ export function CutCalculator({
         ...targetRow,
         id: createDetailId(`${targetIndex + 1}-copy`),
         title: `${targetRow.title} копия`,
+        // Копию сделали вручную: повторный импорт файла её не уберёт.
+        importBatch: undefined,
         ...(targetRow.hardware
           ? { hardware: cloneItems(targetRow.hardware) }
           : {}),
@@ -4710,7 +4745,6 @@ export function CutCalculator({
                           importMaterialMatching.matchable,
                           manualPresetId,
                         ),
-                      onSelect: applyImportedPreset,
                     }
               }
               onProjectFile={(file) => {

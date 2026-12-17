@@ -785,6 +785,25 @@ export function describeChamfers(milling: PartMilling | undefined) {
   ].join("; ");
 }
 
+// Скосы торцов для цеха: «скос 45° слева, скос 45° справа». Станок с ЧПУ
+// их не делает: торец режут пилой с наклоном.
+export function describeBevels(milling: PartMilling | undefined) {
+  if (!milling) return "";
+  const names: Record<PartSide, string> = {
+    top: "по верхнему краю",
+    right: "по правому торцу",
+    bottom: "по нижнему краю",
+    left: "по левому торцу",
+  };
+  return (Object.keys(milling.bevels) as PartSide[])
+    .filter((side) => milling.bevels[side] > 0)
+    .map(
+      (side) =>
+        `скос ${String(milling.bevels[side]).replace(".", ",")}° ${names[side]}`,
+    )
+    .join(", ");
+}
+
 // Есть ли на детали кромка по срезу или вырезу — её в GibLab не задать.
 export function hasCutEdge(milling: PartMilling | undefined) {
   return Boolean(
