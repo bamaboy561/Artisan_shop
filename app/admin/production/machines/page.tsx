@@ -1,3 +1,4 @@
+import { workshopOwner } from "@/lib/server/workshop-lease";
 import { requestStatusLabels } from "@/features/admin/operations-filters";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -66,6 +67,10 @@ const notices: Record<string, { tone: "success" | "error"; text: string }> = {
   "catalog-error": {
     tone: "error",
     text: "Не удалось сохранить настройки каталога.",
+  },
+  "orders-network": {
+    tone: "error",
+    text: "Для двух компьютеров нужен сетевой путь к общей папке. Настройки не сохранены.",
   },
   "orders-saved": {
     tone: "success",
@@ -141,6 +146,10 @@ export default async function MachinesPage({
     getGibLabCatalogSettings(),
     getGibLabCatalogStatus(),
   ]);
+  const owner =
+    orderSettings.dual && orderSettings.enabled
+      ? (await workshopOwner("projects"))?.split(":")[0]
+      : null;
   const orderRoot = orderSettings.root.replace(/\\+$/, "");
   const stale = isWatcherStale(status.lastSeenAt, now);
   const online = devices.filter(
@@ -227,6 +236,15 @@ export default async function MachinesPage({
 
       <section className={styles.section}>
         <h2>Связь с компьютером цеха</h2>
+        {orderSettings.dual && orderSettings.enabled && (
+          <p>
+            {owner
+              ? "Передаёт заказы в GibLab — " +
+                owner +
+                ". Остальные программы в резерве."
+              : "Ожидание программы с доступом к общей папке. Заказы остаются в очереди."}
+          </p>
+        )}
         {devices.length > 0 && (
           <>
             <p className={styles.hint}>
@@ -430,10 +448,12 @@ export default async function MachinesPage({
         <p className={styles.hint}>
           Новая заявка на распил после сохранения появляется в папке проектов
           GibLab: {orderRoot}\год\месяц\день (например 2026\Ноябрь\21-11), файл
-          «R-2045 Имя телефон.project». Для ручной заявки передаются листы и кромка с количеством. Для БАЗИС в конце имени проекта сохраняется код сборки для QR. Если файл переместили,
-          переименовали или удалили, статус заявки сохранится. Для двух
-          компьютеров укажите общую сетевую папку GibLab, доступную обоим по
-          одному пути. Перед повторной выгрузкой проверьте папку проекта.
+          «R-2045 Имя телефон.project». Для ручной заявки передаются листы и
+          кромка с количеством. Для БАЗИС в конце имени проекта сохраняется код
+          сборки для QR. Если файл переместили, переименовали или удалили,
+          статус заявки сохранится. Для двух компьютеров укажите общую сетевую
+          папку GibLab, доступную обоим по одному пути. Перед повторной
+          выгрузкой проверьте папку проекта.
         </p>
         <form action={saveGibLabOrderSettingsAction} className={styles.inline}>
           <label className={styles.field}>
@@ -445,6 +465,21 @@ export default async function MachinesPage({
               />{" "}
               Включено
             </span>
+          </label>
+          <label className={styles.field}>
+            <span>
+              <input
+                type="checkbox"
+                name="dual"
+                defaultChecked={orderSettings.dual}
+              />{" "}
+              Два компьютера · автоматическое переключение
+            </span>
+            <small>
+              Обновите программу на обоих ПК. Если общая папка недоступна,
+              заказы подождут на сайте. Для работы при выключении любого ПК
+              храните проекты на отдельном сервере.
+            </small>
           </label>
           <label className={styles.field}>
             <span>

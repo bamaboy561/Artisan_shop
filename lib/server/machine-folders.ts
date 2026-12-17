@@ -303,7 +303,10 @@ async function matchRequests(files: ReportedFile[]) {
 }
 
 // Приём списка файлов от наблюдателя.
-export async function ingestWatcherReport(report: WatcherReport) {
+export async function ingestWatcherReport(
+  report: WatcherReport,
+  backup = false,
+) {
   const now = new Date();
   const db = getDb();
   const folders = parseMachineFolders(await readSetting(foldersSetting));
@@ -311,6 +314,20 @@ export async function ingestWatcherReport(report: WatcherReport) {
   const reported = report.folders
     .filter((f) => known.has(f.id))
     .map((f) => (known.get(f.id)!.recurse ? f : filterTopLevel(f)));
+  if (backup) {
+    if (report.computer)
+      await writeSetting(
+        devicePrefix + report.computer.toUpperCase(),
+        JSON.stringify({
+          lastSeenAt: now.toISOString(),
+          computer: report.computer,
+          folders: Object.fromEntries(
+            reported.map((f) => [f.id, { ok: f.ok, files: f.files.length }]),
+          ),
+        }),
+      );
+    return { added: 0, removed: 0 };
+  }
   // Файлы из подпапок, попавшие раньше, убираем молча (без «снят»).
   const flat = folders.filter((f) => !f.recurse).map((f) => f.id);
   if (flat.length)

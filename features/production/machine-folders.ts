@@ -387,7 +387,9 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::
 # Kazhdyi zapros - novoe soedinenie: posle pereezda saita na drugoi server
 # (novyi IP) okno ne dolzhno ostavatsya na starom adrese.
 try { [Net.ServicePointManager]::DnsRefreshTimeout = 60000 } catch {}
-$Headers = @{ Authorization = "Bearer $Key" }
+$Headers = @{ Authorization = "Bearer $Key"; 'x-artisan-instance' = ([string]$env:COMPUTERNAME + ':' + [Guid]::NewGuid().ToString('N')) }
+$sharedRoot64 = ''
+$handover = @{ until = [datetime]::MinValue }
 $Host.UI.RawUI.WindowTitle = 'Artisan - papki stankov'
 Write-Host 'Artisan: slezhu za papkami stankov. Okno ne zakryvayte.' -ForegroundColor Green
 $seenProject = @{}
@@ -395,7 +397,17 @@ function Sync-GibLabOrders {
   # Novye zakazy saita -> papka proektov GibLab (imena v base64: kirillica).
   try {
     $OrdersApi = "$Site/api/production/giblab-orders"
+    if ($sharedRoot64) {
+      if ([datetime]::UtcNow -lt $handover.until) { return }
+      $share = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($sharedRoot64))
+      if (-not [IO.Directory]::Exists($share)) {
+        Write-Host 'GibLab: shared folder offline. Orders are queued on Artisan.' -ForegroundColor Yellow
+        return
+      }
+      $Headers['x-artisan-share'] = $sharedRoot64
+    } else { $Headers.Remove('x-artisan-share') }
     $res = Invoke-RestMethod -DisableKeepAlive -Uri $OrdersApi -Headers $Headers -TimeoutSec 60
+    if ($res.standby) { Write-Host 'GibLab: standby'; return }
     $acks = @()
     foreach ($o in @($res.orders)) {
       if (-not $o -or -not $o.requestId) { continue }
@@ -425,6 +437,7 @@ function Sync-GibLabOrders {
           Write-Host ((Get-Date -Format 'HH:mm:ss') + ' GibLab: ' + $file) -ForegroundColor Cyan
         }
       } catch {
+        if ($sharedRoot64) { $handover.until = [datetime]::UtcNow.AddSeconds(90) }
         $acks += @{ requestId = [string]$o.requestId; fileName64 = [string]$o.fileName64; status = 'failed'; error = $_.Exception.Message }
       }
     }
@@ -475,6 +488,7 @@ while ($true) {
   $wait = ${watcherIntervalSeconds}
   try {
     $cfg = Invoke-RestMethod -DisableKeepAlive -Uri $Api -Headers $Headers -TimeoutSec 30
+    $sharedRoot64 = [string]$cfg.sharedRoot64
     if ($cfg.intervalSeconds) { $wait = [int]$cfg.intervalSeconds }
     $report = @()
     foreach ($f in @($cfg.folders)) {
@@ -484,9 +498,10 @@ while ($true) {
       $files = @()
       $truncated = $false
       if ($ok) {
-        $prefix = (Get-Item -LiteralPath $root).FullName.TrimEnd('\') + '\'
-        if ($f.recurse) { $all = @(Get-ChildItem -LiteralPath $root -File -Recurse -ErrorAction SilentlyContinue) }
-        else { $all = @(Get-ChildItem -LiteralPath $root -File -ErrorAction SilentlyContinue) }
+        try {
+        $prefix = (Get-Item -LiteralPath $root -ErrorAction Stop).FullName.TrimEnd('\') + '\'
+        if ($f.recurse) { $all = @(Get-ChildItem -LiteralPath $root -File -Recurse -ErrorAction Stop) }
+        else { $all = @(Get-ChildItem -LiteralPath $root -File -ErrorAction Stop) }
         $truncated = $all.Count -gt ${maxFilesPerFolder}
         $items = @($all | Sort-Object LastWriteTime -Descending | Select-Object -First ${maxFilesPerFolder})
         foreach ($i in $items) {
@@ -494,6 +509,7 @@ while ($true) {
           if ($rel.StartsWith($prefix)) { $rel = $rel.Substring($prefix.Length) }
           $files += @{ name = $rel; size = $i.Length; modified = $i.LastWriteTimeUtc.ToString('o') }
         }
+        } catch { $ok = $false; $files = @() }
       }
       $report += @{ id = $f.id; ok = $ok; truncated = $truncated; files = $files }
     }
@@ -521,7 +537,7 @@ while ($true) {
           try {
             $catDir = Split-Path -Parent $catPath
             if ($catDir -and -not (Test-Path -LiteralPath $catDir)) { $null = [IO.Directory]::CreateDirectory($catDir) }
-            $tmp = $catPath + '.tmp'
+            $tmp = $catPath + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
             [IO.File]::WriteAllBytes($tmp, [Convert]::FromBase64String([string]$cat.content))
             Move-Item -LiteralPath $tmp -Destination $catPath -Force -ErrorAction Stop
             $CatHash = [string]$cat.hash

@@ -8,6 +8,7 @@ export type GibLabOrderTrigger = "in-progress" | "new";
 export type GibLabOrderSettings = {
   enabled: boolean;
   preview?: boolean;
+  dual?: boolean;
   root: string;
   trigger: GibLabOrderTrigger;
   // С какого момента выгружать: старые заявки не сыплются в папку разом.
@@ -65,6 +66,7 @@ export function normalizeGibLabOrderSettings(
   return {
     enabled: value.enabled === true,
     preview: value.preview === true,
+    ...(value.dual === true ? { dual: true } : {}),
     root: root || defaultGibLabOrderSettings.root,
     trigger: value.trigger === "in-progress" ? "in-progress" : "new",
     since,

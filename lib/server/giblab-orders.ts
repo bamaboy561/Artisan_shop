@@ -98,6 +98,8 @@ export async function saveGibLabOrderSettings(
   if (!(await prepare())) return "unavailable" as const;
   const previous = parseGibLabOrderSettings(await readSetting(settingsKey));
   const next = normalizeGibLabOrderSettings(input);
+  if (next.dual && !/^\\\\[^\\]+\\[^\\]+/.test(next.root))
+    return "network" as const;
   next.since =
     next.enabled && previous.enabled && previous.since
       ? previous.since
@@ -298,6 +300,7 @@ export async function getPendingGibLabOrders(limit = 10) {
       OR: [
         { status: { in: [...inFolderStatuses, "superseded", "deleted"] } },
         { attempts: { gte: maxAttempts } },
+        ...(settings.dual ? [{ root: { not: settings.root } }] : []),
       ],
     },
     select: { requestId: true },
@@ -517,7 +520,7 @@ export async function ackGibLabOrders(acks: GibLabOrderAck[]) {
         },
         data: {
           status: ack.status,
-          attempts: { increment: 1 },
+          attempts: { increment: settings.dual && !ok ? 0 : 1 },
           error: ok ? null : ack.error || "Не удалось записать файл",
           writtenAt: ok ? new Date() : null,
         },

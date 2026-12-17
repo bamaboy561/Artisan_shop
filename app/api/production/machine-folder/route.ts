@@ -1,3 +1,5 @@
+import { getGibLabOrderSettings } from "@/lib/server/giblab-orders";
+import { workshopInstance, claimWorkshop } from "@/lib/server/workshop-lease";
 import {
   parseWatcherReport,
   watcherIntervalSeconds,
@@ -27,12 +29,19 @@ async function guard(request: Request) {
   );
 }
 
+async function sharedRoot() {
+  const settings = await getGibLabOrderSettings();
+  return settings.dual && settings.enabled
+    ? Buffer.from(settings.root).toString("base64")
+    : "";
+}
 export async function GET(request: Request) {
   const denied = await guard(request);
   if (denied) return denied;
   const folders = (await getMachineFolders()).filter((f) => f.path);
   return Response.json({
     ok: true,
+    sharedRoot64: await sharedRoot(),
     intervalSeconds: watcherIntervalSeconds,
     folders: folders.map((f) => ({
       id: f.id,
@@ -59,7 +68,13 @@ export async function POST(request: Request) {
   if (!report)
     return Response.json({ ok: false, message: "Bad report" }, { status: 400 });
   try {
-    const result = await ingestWatcherReport(report);
+    const instance = workshopInstance(request);
+    const backup =
+      !!(await sharedRoot()) &&
+      (!instance ||
+        (report.folders.length > 0 && !report.folders.some((f) => f.ok)) ||
+        !(await claimWorkshop("machines", instance)));
+    const result = await ingestWatcherReport(report, backup);
     return Response.json({ ok: true, ...result });
   } catch (error) {
     console.error("[machine-folder] ingest failed", error);
