@@ -59,6 +59,16 @@ export function adoptTabProjectKey(product: string, key: string) {
   }
 }
 
+// «Начать новую кухню»: новый ключ вкладки, иначе новая кухня в
+// калькуляторе заменила бы прежнюю.
+export function resetTabProjectKey(product: string) {
+  try {
+    window.sessionStorage.removeItem(`artisan-konstruktor-key-${product}`);
+  } catch {
+    // Браузер без хранилища: ключа и не было.
+  }
+}
+
 export function tabProjectKey(product: string) {
   const storageKey = `artisan-konstruktor-key-${product}`;
   try {

@@ -84,6 +84,7 @@ import {
 import {
   adoptTabProjectKey,
   ProjectSaveBox,
+  resetTabProjectKey,
   tabProjectKey,
   useProjectKey,
   useProjectState,
@@ -1030,6 +1031,7 @@ export function KitchenConstructor({
   const startOver = () => {
     keepDraft.current = false;
     clearKitchenDraft();
+    if (!projectId) resetTabProjectKey("kitchen");
     setRestored(null);
     setSelected(null);
     setSpec(
