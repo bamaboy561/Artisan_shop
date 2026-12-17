@@ -6,6 +6,9 @@ export type InspectionBox = BazisViewerBox & {
   motionKey?: string;
   importedHinge?: import("@/features/bazis/preview-motion").DoorMotion;
   hinge?: { name: string; right: boolean; angle: number };
+  // Полку или перегородку можно тянуть пальцем: axis — ось детали, вдоль
+  // которой она двигается (y — высота, x — вдоль ширины корпуса).
+  handle?: { kind: "shelf" | "partition"; index: number; axis: "x" | "y" };
   runner?: {
     name: string; right: boolean; out: number; length: number;
     recess?: number; line: number;

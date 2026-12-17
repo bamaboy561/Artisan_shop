@@ -471,6 +471,7 @@ export function FurnitureScene({
   hint = "Крутите пальцем или мышью · нажмите на деталь",
   onBoxClick,
   onScenePick,
+  onHandleDrag,
   overlay,
   viewDirection,
   backWall = true,
@@ -492,6 +493,14 @@ export function FurnitureScene({
   showDimensions?: number[] | null;
   // Нажатие в макете: деталь и точка (в мм) на детали или на полу.
   onScenePick?: (pick: ScenePick) => void;
+  // Полку или перегородку (box.handle) тянут пальцем: номер детали и
+  // сдвиг вдоль её оси от начала жеста, мм. На "start" верните true,
+  // чтобы взять деталь; иначе жест крутит макет как обычно.
+  onHandleDrag?: (
+    index: number,
+    deltaMm: number,
+    phase: "start" | "move" | "end",
+  ) => boolean | void;
   // Своя панель внизу макета (вместо подсказки и карточки детали).
   overlay?: ReactNode;
   // Откуда смотрит камера при первом показе (и когда направление
@@ -518,10 +527,12 @@ export function FurnitureScene({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const onBoxClickRef = useRef(onBoxClick);
   const onScenePickRef = useRef(onScenePick);
+  const onHandleDragRef = useRef(onHandleDrag);
   useEffect(() => {
     onBoxClickRef.current = onBoxClick;
     onScenePickRef.current = onScenePick;
-  }, [onBoxClick, onScenePick]);
+    onHandleDragRef.current = onHandleDrag;
+  }, [onBoxClick, onScenePick, onHandleDrag]);
   const labelsRef = useRef<HTMLDivElement | null>(null);
   // Габаритные размеры: страница включает их, когда изделие собрано и
   // двери закрыты (открытая дверь «расширила» бы шкаф).
@@ -852,10 +863,103 @@ export function FurnitureScene({
       return { index: null, point: point ? toMm(point) : null };
     };
     let down: { x: number; y: number } | null = null;
+    // Перетаскивание полки или перегородки: плоскость экрана через точку
+    // касания, сдвиг считаем вдоль оси детали.
+    let drag: {
+      index: number;
+      pointer: number;
+      start: THREE.Vector3;
+      axis: THREE.Vector3;
+      plane: THREE.Plane;
+      frame: number;
+      last: number;
+    } | null = null;
     const onDown = (event: PointerEvent) => {
       down = { x: event.clientX, y: event.clientY };
+      if (!onHandleDragRef.current) return;
+      const hit = castAt(event.clientX, event.clientY);
+      const handle = hit?.object.userData.handle as
+        | InspectionBox["handle"]
+        | undefined;
+      if (!hit || !handle) return;
+      const index = hit.object.userData.index as number;
+      if (onHandleDragRef.current(index, 0, "start") !== true) return;
+      const mesh = hit.object as THREE.Mesh;
+      mesh.updateMatrixWorld();
+      const axis = new THREE.Vector3(
+        handle.axis === "x" ? 1 : 0,
+        handle.axis === "y" ? 1 : 0,
+        0,
+      )
+        .transformDirection(mesh.matrixWorld)
+        .normalize();
+      const normal = camera.getWorldDirection(new THREE.Vector3());
+      drag = {
+        index,
+        pointer: event.pointerId,
+        start: hit.point.clone(),
+        axis,
+        plane: new THREE.Plane().setFromNormalAndCoplanarPoint(
+          normal,
+          hit.point,
+        ),
+        frame: 0,
+        last: 0,
+      };
+      controls.enabled = false;
+      renderer.domElement.setPointerCapture(event.pointerId);
+    };
+    const dragDelta = (event: PointerEvent) => {
+      if (!drag) return 0;
+      const rect = renderer.domElement.getBoundingClientRect();
+      raycaster.setFromCamera(
+        new THREE.Vector2(
+          ((event.clientX - rect.left) / rect.width) * 2 - 1,
+          -((event.clientY - rect.top) / rect.height) * 2 + 1,
+        ),
+        camera,
+      );
+      const point = raycaster.ray.intersectPlane(
+        drag.plane,
+        new THREE.Vector3(),
+      );
+      if (!point) return drag.last;
+      return Math.round(point.sub(drag.start).dot(drag.axis) / MM);
+    };
+    const onMove = (event: PointerEvent) => {
+      if (!drag || event.pointerId !== drag.pointer) return;
+      drag.last = dragDelta(event);
+      if (drag.frame) return;
+      drag.frame = requestAnimationFrame(() => {
+        if (!drag) return;
+        drag.frame = 0;
+        onHandleDragRef.current?.(drag.index, drag.last, "move");
+      });
+    };
+    const endDrag = (event: PointerEvent) => {
+      if (!drag || event.pointerId !== drag.pointer) return false;
+      const current = drag;
+      drag = null;
+      if (current.frame) cancelAnimationFrame(current.frame);
+      controls.enabled = true;
+      onHandleDragRef.current?.(current.index, dragDelta(event) || current.last, "end");
+      return true;
+    };
+    const onCancel = (event: PointerEvent) => {
+      if (drag && event.pointerId === drag.pointer) {
+        const current = drag;
+        drag = null;
+        if (current.frame) cancelAnimationFrame(current.frame);
+        controls.enabled = true;
+        onHandleDragRef.current?.(current.index, current.last, "end");
+      }
     };
     const onUp = (event: PointerEvent) => {
+      const dragged = drag ? drag.last !== 0 : false;
+      if (endDrag(event) && dragged) {
+        down = null;
+        return;
+      }
       if (!down) return;
       const moved = Math.hypot(event.clientX - down.x, event.clientY - down.y);
       down = null;
@@ -890,6 +994,8 @@ export function FurnitureScene({
     renderer.domElement.addEventListener("webglcontextlost", lost);
     renderer.domElement.addEventListener("pointerdown", onDown);
     renderer.domElement.addEventListener("pointerup", onUp);
+    renderer.domElement.addEventListener("pointermove", onMove);
+    renderer.domElement.addEventListener("pointercancel", onCancel);
 
     stateRef.current = {
       controlled: false,
@@ -933,6 +1039,8 @@ export function FurnitureScene({
       sun.shadow.dispose();
       renderer.domElement.removeEventListener("pointerdown", onDown);
       renderer.domElement.removeEventListener("pointerup", onUp);
+      renderer.domElement.removeEventListener("pointermove", onMove);
+      renderer.domElement.removeEventListener("pointercancel", onCancel);
       scene.traverse((object) => {
         if (
           object instanceof THREE.Mesh ||
@@ -1137,6 +1245,7 @@ export function FurnitureScene({
         mesh.receiveShadow = true;
         mesh.matrixAutoUpdate = false;
         mesh.userData.info = box.info;
+        mesh.userData.handle = box.handle;
         mesh.userData.index = state.meshes.length;
         const kind = (box.info?.name ?? "").replace(/^[^:]*: /, "");
         mesh.userData.label = kind.charAt(0).toUpperCase() + kind.slice(1);
@@ -1189,6 +1298,7 @@ export function FurnitureScene({
       const mesh = state.meshes[index];
       if (!mesh) return;
       mesh.userData.info = box.info;
+      mesh.userData.handle = box.handle;
       mesh.userData.motionKey = box.motionKey;
       mesh.matrix.copy(boxMatrix(box));
       mesh.matrixWorldNeedsUpdate = true;
