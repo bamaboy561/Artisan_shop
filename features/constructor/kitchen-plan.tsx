@@ -1,3 +1,4 @@
+import type { Run } from "../services/kitchen-extras";
 import type {
   KitchenPlaced,
   KitchenWall,
@@ -6,6 +7,7 @@ import type {
 // Развёртка каждой стены, начало координат — левый нижний угол.
 // Для всех стен один масштаб, включая выступающие за стену блоки.
 export function KitchenPlan({
+  runs = [],
   walls,
   modules,
   selected,
@@ -13,6 +15,7 @@ export function KitchenPlan({
   failed,
   onReturn,
 }: {
+  runs?: Run[];
   walls: KitchenWall[];
   modules: KitchenPlaced[];
   selected: string | null;
@@ -48,6 +51,9 @@ export function KitchenPlan({
             3D недоступно. На плане можно выбирать блоки и менять их размеры.
           </p>
         )}
+        {runs.length > 0 && (
+          <p className="mb-3 text-xs">Тёмная полоса — GOLA · золотая — LED</p>
+        )}
         {walls.map((w, i) => {
           const row = modules.filter((m) => m.wall === i);
           const over = Math.max(
@@ -59,6 +65,20 @@ export function KitchenPlan({
             <section key={i} className="mx-auto mb-5 max-w-[800px]">
               <h3 className="flex flex-wrap justify-between gap-1 text-sm font-medium">
                 Стена {i + 1} · {mm(w.length)} мм
+                {runs
+                  .filter(
+                    (r) => r.zone === "Цоколь" && r.code === "Стена " + (i + 1),
+                  )
+                  .map((r, k) => (
+                    <rect
+                      key={k}
+                      x={20 + r.x * scale}
+                      y={floor - 5}
+                      width={r.length * scale}
+                      height={3}
+                      fill="#edaa27"
+                    />
+                  ))}
                 {over > 0.5 && (
                   <span className="text-red-700">Лишние {mm(over)} мм</span>
                 )}
@@ -111,7 +131,7 @@ export function KitchenPlan({
                       }}
                     >
                       <title>
-                        {m.label} · {m.width} × {m.height} × {m.depth} мм
+                        {`${m.label} · ${m.width} × ${m.height} × ${m.depth} мм`}
                       </title>
                       <rect
                         x={x + 1}
@@ -122,6 +142,28 @@ export function KitchenPlan({
                         fill={active ? "#ad4623" : color}
                         stroke={active ? "#843213" : "#948571"}
                       />
+                      {runs
+                        .filter((r) => r.code === m.code)
+                        .map((r, index) => {
+                          const gap =
+                            r.zone === "L"
+                              ? m.spec?.gola?.upper
+                              : r.zone === "S"
+                                ? m.spec?.gola?.middle
+                                : 0;
+                          return (
+                            <rect
+                              key={index}
+                              x={x + r.x * scale + 1}
+                              y={floor - (m.bottom + r.at + (gap || 0)) * scale}
+                              width={Math.max(1, r.length * scale - 2)}
+                              height={gap ? Math.max(2, gap * scale) : 3}
+                              fill={gap ? "#302d29" : "#edaa27"}
+                            >
+                              <title>{`${r.zone} · ${r.length} мм`}</title>
+                            </rect>
+                          );
+                        })}
                       {b >= 42 && h >= 40 && (
                         <text
                           x={x + b / 2}

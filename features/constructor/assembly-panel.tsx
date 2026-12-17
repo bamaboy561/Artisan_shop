@@ -82,7 +82,7 @@ function matches(line: FittingLine, product: ConstructorFittingProduct) {
       return false;
   }
   const name = product.name;
-  if (!line.search.test(name)) return false;
+  if (line.manualSelection || !line.search.test(name)) return false;
   if (
     line.requiredBrand &&
     product.brand &&
@@ -372,7 +372,9 @@ export function FittingsPanel({
               </span>
             ) : (
               <span className="col-span-2 text-[12px] text-[var(--muted)]">
-                Точное совпадение не найдено. Уточните у менеджера.
+                {line.manualSelection
+                  ? "Подбор по схеме проекта. Стоимость уточняется отдельно."
+                  : "Точное совпадение не найдено. Уточните у менеджера."}
               </span>
             )}
           </li>

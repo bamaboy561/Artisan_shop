@@ -187,7 +187,7 @@ export function buildCabinetModel(
   const rail = byTitle("царга");
   if (rail) {
     // Тумба под мойку: царги сзади и спереди вместо крыши.
-    for (const z of [0, D - rail.width]) {
+    for (const z of [0, D - rail.width - (spec.gola?.recess ?? 0)]) {
       boxes.push(
         brick(
           t,
@@ -425,8 +425,8 @@ export function buildCabinetModel(
     name: `${spec.name || "Корпус"}: подсветка`,
     material: "Профиль и лента — фурнитура",
     length: Math.round(length),
-    width: 10,
-    thickness: 10,
+    width: spec.ledSlot?.width ?? 10,
+    thickness: spec.ledSlot?.depth ?? 10,
   });
   const grooveOf = (part: CabinetPart | undefined) =>
     part?.milling?.grooves?.find((groove) => groove.side === "top");
@@ -552,7 +552,7 @@ export function buildCabinetModel(
     kupe || leaves.length
       ? []
       : result.parts.filter((part) => /: дверь/.test(part.title));
-  const doorBottom = round(H - result.doorHeight);
+  const doorBottom = round(H - result.doorHeight - (spec.gola?.upper ?? 0));
 
   const singleRight =
     (leaves.length ? leaves.length === 2 : doors.length === 1) &&

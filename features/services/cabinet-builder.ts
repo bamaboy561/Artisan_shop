@@ -409,7 +409,9 @@ export function placeShelves(
   const placed: number[] = [];
   sorted.forEach((value, index) => {
     const low =
-      index === 0 ? from + SHELF_MIN_GAP : placed[index - 1] + t + SHELF_MIN_GAP;
+      index === 0
+        ? from + SHELF_MIN_GAP
+        : placed[index - 1] + t + SHELF_MIN_GAP;
     const high = roofBottom - (n - index) * (t + SHELF_MIN_GAP);
     placed.push(round(Math.max(low, Math.min(value, high))));
   });
@@ -456,6 +458,8 @@ export type CabinetSpec = {
   // По умолчанию — минификс со шкантами.
   joint?: CabinetJoint;
   led?: CabinetLed;
+  ledSlot?: { width: number; depth: number; indent: number };
+  gola?: { upper: number; middle: number; recess: number };
   // Ящики внизу корпуса под накладными фасадами. У тумбы без дверей
   // фасады ящиков занимают всю высоту.
   drawers?: number;
@@ -914,11 +918,11 @@ export type CabinetPart = ImportedDetail & {
 
 // Фрезеровка детали с одним пазом под LED-профиль вдоль переднего торца
 // (сторона top).
-function ledMilling(indent: number): PartMilling {
+function ledMilling(indent: number, slot = LED_GROOVE): PartMilling {
   return {
     corners: { topLeft: 0, topRight: 0, bottomRight: 0, bottomLeft: 0 },
     bevels: { top: 0, right: 0, bottom: 0, left: 0 },
-    grooves: [{ side: "top", indent, ...LED_GROOVE }],
+    grooves: [{ side: "top", indent, width: slot.width, depth: slot.depth }],
   };
 }
 
@@ -1391,11 +1395,13 @@ export function buildCabinet(
 
   const joint: CabinetJoint = spec.joint ?? "minifix";
   // Паз 10 мм глубиной режем в плите от 14 мм: под пазом остаётся 4 мм.
-  const ledFits = t >= LED_GROOVE.depth + 4;
+  const slot =
+    spec.led === "bottom" && spec.ledSlot ? spec.ledSlot : LED_GROOVE;
+  const ledFits = t >= slot.depth + 4;
   const led: CabinetLed = ledFits ? (spec.led ?? "none") : "none";
   if (!ledFits && (spec.led ?? "none") !== "none") {
     problems.push(
-      `Паз ${LED_GROOVE.width}×${LED_GROOVE.depth} под подсветку не сделать в плите ${t} мм: нужна толщина от ${LED_GROOVE.depth + 4} мм.`,
+      `Паз ${slot.width}×${slot.depth} под подсветку не сделать в плите ${t} мм: нужна толщина от ${slot.depth + 4} мм.`,
     );
   }
   const { sideHardware, roofHardware, confirmatPlaces } = bodyJoints(
@@ -1417,11 +1423,16 @@ export function buildCabinet(
       : Math.max(0, Math.min(6, Math.round(spec.drawers ?? 0)));
   const fill =
     drawerCount > 0 && doors === 0 && spec.kind === "base" && !spec.openAbove;
+  const upperGap = spec.gola?.upper ?? 0;
+  const frontGap = spec.gola?.middle ?? DOOR_GAP;
   const frontHeight =
     drawerCount === 0
       ? 0
       : fill
-        ? round((H - plinth) / drawerCount - DOOR_GAP)
+        ? round(
+            (H - plinth - upperGap - DOOR_GAP - (drawerCount - 1) * frontGap) /
+              drawerCount,
+          )
         : spec.openAbove && spec.niche
           ? Math.floor(
               ((H - t - plinth - DOOR_GAP - spec.niche) / drawerCount -
@@ -1429,7 +1440,9 @@ export function buildCabinet(
                 10,
             ) / 10
           : DRAWER_FRONT;
-  const drawerBlock = drawerCount * (frontHeight + DOOR_GAP);
+  const drawerBlock =
+    drawerCount * (frontHeight + DOOR_GAP) +
+    Math.max(0, drawerCount - 1) * (frontGap - DOOR_GAP);
   const bottomTop = plinth + t;
   const roofBottom = H - t;
   const fixedShelfAt =
@@ -1524,7 +1537,7 @@ export function buildCabinet(
   // ответные планки — на тех же высотах на боковине, к которой навешена
   // дверь.
   const doorBottom = round(plinth + DOOR_GAP + drawerBlock);
-  const doorHeight = round(H - doorBottom);
+  const doorHeight = round(H - doorBottom - (doors > 0 ? upperGap : 0));
   const blind =
     doors === 1 && spec.blind && spec.blind.width > 0
       ? {
@@ -1672,7 +1685,9 @@ export function buildCabinet(
     edgedSides: ["top"],
     fixedGrain: true,
     hardware: [...roofHardware(), ...partitionScrews()],
-    ...(led === "bottom" ? { milling: ledMilling(LED_BOTTOM_INDENT) } : {}),
+    ...(led === "bottom"
+      ? { milling: ledMilling(spec.ledSlot?.indent ?? LED_BOTTOM_INDENT, slot) }
+      : {}),
   });
   if (partitionAt !== null) {
     parts.push({
@@ -1687,7 +1702,10 @@ export function buildCabinet(
         // одному в переднюю и заднюю царгу.
         ...(rails
           ? [
-              { ...createHardware("confirmatEdge", "left"), ...confirmatPlaces },
+              {
+                ...createHardware("confirmatEdge", "left"),
+                ...confirmatPlaces,
+              },
               {
                 ...createHardware("confirmatEdge", "right"),
                 count: 2,
@@ -1732,7 +1750,8 @@ export function buildCabinet(
             round(partitionAt - t - 2 * SHELF_CLEARANCE),
             round(W - t - partitionAt - t - 2 * SHELF_CLEARANCE),
           ];
-    const same = lengths.length === 1 || Math.abs(lengths[0] - lengths[1]) < 0.5;
+    const same =
+      lengths.length === 1 || Math.abs(lengths[0] - lengths[1]) < 0.5;
     (same ? [lengths[0]] : lengths).forEach((length, index) => {
       parts.push({
         title: `${name}: полка${index > 0 ? ", секция 2" : ""}`,
@@ -1741,9 +1760,7 @@ export function buildCabinet(
         quantity: shelfCount * (same ? lengths.length : 1),
         edgedSides: ["top"],
         fixedGrain: true,
-        ...(led === "shelves"
-          ? { milling: ledMilling(LED_SHELF_INDENT) }
-          : {}),
+        ...(led === "shelves" ? { milling: ledMilling(LED_SHELF_INDENT) } : {}),
       });
     });
   }
@@ -1772,7 +1789,9 @@ export function buildCabinet(
     const hingeProblem = hingeSystemProblem(hingeKind, facadeThickness ?? t);
     if (hingeProblem) problems.push(hingeProblem);
     else if ((facadeThickness ?? t) <= hingeKind.cupDepth)
-      problems.push(`Фасад слишком тонкий для чашки петли глубиной ${hingeKind.cupDepth} мм. Выберите более толстый фасад или другую петлю.`);
+      problems.push(
+        `Фасад слишком тонкий для чашки петли глубиной ${hingeKind.cupDepth} мм. Выберите более толстый фасад или другую петлю.`,
+      );
   }
   // Складные двери: створки вдвое уже двери, механизм (WingLine L или
   // аналог) держит створку 250–600 мм и высотой до 2400 мм.
@@ -1925,7 +1944,7 @@ export function buildCabinet(
     if (systemProblem) problems.push(systemProblem);
     if (boxHeight < 60) problems.push("Фасад ящика слишком низкий для короба.");
     const frontsAt = Array.from({ length: drawerCount }, (_, index) =>
-      round(plinth + DOOR_GAP + index * (frontHeight + DOOR_GAP)),
+      round(plinth + DOOR_GAP + index * (frontHeight + frontGap)),
     );
     const boxesAt = frontsAt.map((at, index) =>
       round(Math.max(at, index === 0 ? bottomTop : at) + lift),

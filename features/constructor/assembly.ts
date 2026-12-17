@@ -1,3 +1,4 @@
+import { extrasSummary } from "../services/kitchen-extras";
 // Фурнитура и инструкция сборки корпуса из конструктора. Всё считается
 // по присадке деталей (cabinet-builder): сколько отверстий под шканты —
 // столько шкантов, сколько эксцентриков — столько штоков и т. д.
@@ -35,6 +36,10 @@ export type FittingKey =
   | "handleScrew"
   | "backNail"
   | "hanger"
+  | "golaL"
+  | "golaS"
+  | "ledSurface"
+  | "ledDriver"
   | "ledProfile"
   | "ledStrip"
   | "slide"
@@ -75,6 +80,7 @@ export type FittingLine = {
   unit?: "м";
   // Слова для поиска товара в каталоге фурнитуры.
   search: RegExp;
+  manualSelection?: boolean;
   slideLength?: number;
   runnerId?: import("../services/hardware-systems").DrawerSystemId;
   requiredBrand?: string;
@@ -292,6 +298,19 @@ const FITTING_INFO: Record<
     note: "3,5×16 мм",
     search: /саморез/i,
   },
+  golaL: { label: "GOLA L", note: "верхний", unit: "м", search: /^$/ },
+  golaS: { label: "GOLA S", note: "между ящиками", unit: "м", search: /^$/ },
+  ledSurface: {
+    label: "Накладной профиль LED",
+    note: "с рассеивателем",
+    unit: "м",
+    search: /^$/,
+  },
+  ledDriver: {
+    label: "Блок питания LED",
+    note: "подбор по нагрузке",
+    search: /^$/,
+  },
   ledProfile: {
     label: "Профиль для LED-ленты",
     note: "врезной 10×10 мм, с рассеивателем",
@@ -363,6 +382,10 @@ const FITTING_ORDER: FittingKey[] = [
   "hanger",
   "moduleTie",
   "backNail",
+  "golaL",
+  "golaS",
+  "ledSurface",
+  "ledDriver",
   "ledProfile",
   "ledStrip",
   "kitchenLeg",
@@ -562,7 +585,7 @@ export function cabinetFittings(
           break;
       }
     }
-    if (hasHandle(part.title) || isDrawerFront(part.title)) {
+    if (!spec.gola && (hasHandle(part.title) || isDrawerFront(part.title))) {
       add("handle", part.quantity);
       add("handleScrew", part.quantity * 2);
     }
@@ -1372,6 +1395,7 @@ export function kitchenFittings(
   for (const item of modules) {
     if (item.spec && item.result) {
       for (const line of cabinetFittings(item.spec, item.result, thickness)) {
+        if (line.key === "ledProfile" || line.key === "ledStrip") continue;
         if (
           line.key === "slide" ||
           line.key === "slideRight" ||
@@ -1426,7 +1450,27 @@ export function kitchenFittings(
     add("kitchenLeg", legs);
     add("plinthClip", clips);
   }
+  const e = result.extras;
+  const summary = extrasSummary(
+    result.runs.filter((r) => !only || r.code === only),
+    e,
+  );
+  const specific: Partial<Record<FittingKey, string>> = {
+    golaL: e.finish + " · верхний зазор " + e.upper + " мм",
+    golaS: e.finish + " · зазор " + e.middle + " мм",
+    ledProfile: "паз " + e.slotWidth + "×" + e.slotDepth + " мм",
+    ledStrip: e.kelvin + " К · " + e.watts + " Вт/м",
+    ledDriver:
+      "суммарно от " + summary.power + " Вт, сверить напряжение и схему",
+  };
+  add("golaL", summary.l);
+  add("golaS", summary.s);
+  add("ledProfile", summary.inset);
+  add("ledSurface", summary.surface);
+  add("ledStrip", summary.meters);
+  if (!only && summary.power > 0) add("ledDriver", 1);
   const noteFor = (key: FittingKey) => {
+    if (specific[key]) return specific[key];
     const byNote = notes.get(key);
     if (!byNote) return null;
     const all = [...byNote];
@@ -1438,6 +1482,7 @@ export function kitchenFittings(
     key,
     ...FITTING_INFO[key],
     ...hardwareInfo(key, hardware),
+    ...(specific[key] || key === "ledSurface" ? { manualSelection: true } : {}),
     ...(key === "kitchenLeg"
       ? { note: `${result.legs} мм, под цоколь` }
       : noteFor(key)

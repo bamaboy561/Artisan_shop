@@ -52,6 +52,8 @@ import {
   type KitchenTopType,
   type KitchenWall,
 } from "@/features/services/kitchen-builder";
+import { ExtrasPanel } from "./kitchen-extras-panel";
+import { extrasSummary } from "../services/kitchen-extras";
 import { Field, inputClass } from "@/features/services/number-field";
 import { cn } from "@/lib/utils";
 import type {
@@ -148,6 +150,7 @@ import {
   TONE_APPLIANCE,
   TONE_BODY,
   TONE_BURNER,
+  TONE_GOLA,
   TONE_COUNTERTOP,
   TONE_FACADE,
   TONE_GLASS,
@@ -460,12 +463,33 @@ export function KitchenConstructor({
         : undefined,
     [boxes, selected],
   );
+  const extras = extrasSummary(result.runs, result.extras);
+  const golaModules = new Set(
+    result.modules.filter((m) => m.spec?.gola).map((m) => m.code),
+  );
   const tones = useMemo(() => {
     const list: SceneTone[] = [];
     list[TONE_BODY] = decorTone(bodyDecor);
     list[TONE_FACADE] = decorTone(facadeDecor);
     list[TONE_BACK] = { color: BACK_COLOR };
-    list[TONE_LED] = { color: [255, 190, 80], glow: true };
+    list[TONE_LED] = {
+      color:
+        result.extras.kelvin === 6000
+          ? [215, 235, 255]
+          : result.extras.kelvin === 4000
+            ? [255, 242, 210]
+            : [255, 190, 80],
+      glow: true,
+    };
+    list[TONE_GOLA] = {
+      color:
+        result.extras.finish === "Бронза"
+          ? [164, 110, 64]
+          : result.extras.finish === "Алюминий"
+            ? [196, 199, 204]
+            : [45, 45, 46],
+      metal: true,
+    };
     list[TONE_SLIDING] = list[TONE_FACADE];
     list[TONE_ROD] = { color: [200, 202, 206], metal: true };
     list[TONE_COUNTERTOP] = { color: COUNTERTOP_COLOR };
@@ -476,7 +500,7 @@ export function KitchenConstructor({
     list[TONE_GLASS] = { color: [22, 22, 24] };
     list[TONE_BURNER] = { color: [78, 78, 82] };
     return list;
-  }, [bodyDecor, facadeDecor]);
+  }, [bodyDecor, facadeDecor, result.extras]);
   const fittings = useMemo(
     () => kitchenFittings(result, thickness),
     [result, thickness],
@@ -561,7 +585,12 @@ export function KitchenConstructor({
     .filter((m) => m.result?.drawers?.drilling?.warning)
     .map((m) => m.code);
   const send = (block?: string) => {
-    if (blocked || !result.parts.length) return;
+    if (
+      blocked ||
+      !result.parts.length ||
+      (block ? golaModules.has(block) : golaModules.size > 0)
+    )
+      return;
     const kitchen = spec.name.trim() || "Кухня";
     const name = block ? `${kitchen}, блок ${block}` : kitchen;
     const sheets = block
@@ -594,6 +623,10 @@ export function KitchenConstructor({
           : countertopNote,
         hdfNote,
         lines.some((line) => line.key === "handle") ? handleNote : "",
+        ...extrasSummary(
+          result.runs.filter((r) => !block || r.code === block),
+          result.extras,
+        ).notes,
         fittingsNote,
       ]
         .filter(Boolean)
@@ -642,6 +675,9 @@ export function KitchenConstructor({
         .map((wall) => sizeFormatter.format(wall.length))
         .join(" + ")} мм`,
       subtitle: [
+        golaModules.size
+          ? "Только расчёт GOLA · вырезы и присадка царг не подтверждены"
+          : "",
         incomplete.length
           ? `Только расчёт · без присадки направляющих в блоках ${incomplete.join(", ")}`
           : "",
@@ -662,7 +698,11 @@ export function KitchenConstructor({
             thickness: part.t,
             quantity: part.quantity,
             edgedSides: part.edgedSides,
-            manual: needsHandle(part.title) ? handleNote : undefined,
+            manual: golaModules.has(code ?? "")
+              ? "GOLA · проверить вырезы и присадку по схеме производителя. Без накладных ручек."
+              : needsHandle(part.title)
+                ? handleNote
+                : undefined,
             edgeText: edgeDescription(part.edgedSides),
             material: part.hdf ? "ХДФ 3 мм" : facade ? facadeName : bodyName,
             hardware: part.hardware,
@@ -679,7 +719,11 @@ export function KitchenConstructor({
         })),
       fittings,
       steps: [],
-      notes: [...runnerNotes(), ...(countertopNote ? [countertopNote] : [])],
+      notes: [
+        ...extras.notes,
+        ...runnerNotes(),
+        ...(countertopNote ? [countertopNote] : []),
+      ],
     });
     tab.document.open();
     tab.document.write(html);
@@ -868,7 +912,9 @@ export function KitchenConstructor({
         ).matched.every((m) => !!m.product),
     );
   }, [blockFittings, result, selected, fittingProducts]);
-  const patchBlock = (patch: DrawerOptions & { width?: number }) =>
+  const patchBlock = (
+    patch: DrawerOptions & { width?: number; gola?: boolean },
+  ) =>
     editSelected((list, index) =>
       list.map((it, i) => (i === index ? { ...it, ...patch } : it)),
     );
@@ -1394,27 +1440,16 @@ export function KitchenConstructor({
           hinges={result.modules.some((item) => (item.spec?.doors ?? 0) > 0)}
           lift={result.modules.some((item) => item.type === "lift")}
         />
-        <Segmented
-          label="Подсветка под навесными"
-          value={spec.topLed ? 1 : 0}
-          options={[
-            { value: 0, label: "Без паза" },
-            { value: 1, label: "Паз на весь ряд" },
-          ]}
-          onChange={(on) => set({ topLed: on === 1 })}
-        />
-        {spec.topLed ? (
-          <p className="-mt-2 text-[13px] leading-5 text-[var(--muted)]">
-            Паз 10×10 в дне каждого навесного, в 30 мм от переднего края,
-            снаружи. Кроме шкафа над вытяжкой. Профиль и лента — в фурнитуре.
-          </p>
-        ) : null}
+        <ExtrasPanel spec={spec} result={result} set={set} />
       </div>
     </>
   );
 
   const priceScope = "Предварительно: материалы, обработка и фурнитура";
-  const excluded = "Не входит: столешница, ХДФ, техника, сборка и доставка.";
+  const excluded =
+    "Не входит: столешница, ХДФ, техника, сборка и доставка." +
+    (extras.l ? " GOLA подбирается отдельно." : "") +
+    (extras.meters ? " Комплект LED подбирается отдельно." : "");
   const measurement = [
     "Здравствуйте! Хочу получить расчёт кухни после замера.",
     `${KITCHEN_LAYOUTS[spec.layout]} кухня, стены ${walls.map((w) => w.length).join(" + ")} мм.`,
@@ -1425,6 +1460,7 @@ export function KitchenConstructor({
           .map((m) => m.code + " " + m.label + " " + m.width)
           .join(", ")}`,
     ),
+    ...extras.notes.filter((n) => n.startsWith("GOLA") || n.startsWith("LED")),
     bodyDecor && `Корпус · ${bodyDecor.name} ${thickness} мм`,
     facadeDecor && `Фасады · ${facadeDecor.name} ${facadeThickness} мм`,
     total !== null && `${priceScope} ≈ ${formatSom(total)}. ${excluded}`,
@@ -1440,6 +1476,20 @@ export function KitchenConstructor({
           .map((wall) => sizeFormatter.format(wall.length))
           .join(" + ")} мм, ${plural(bodies, ["блок", "блока", "блоков"])}`}
       />
+      {result.runs.length > 0 && (
+        <div className="rounded-xl bg-[var(--surface-strong)] p-3 text-sm leading-6">
+          {extras.notes
+            .filter((n) => n.startsWith("GOLA") || n.startsWith("LED"))
+            .map((n) => (
+              <p key={n}>{n}</p>
+            ))}
+          {golaModules.size > 0 && (
+            <p className="text-amber-800">
+              GOLA · до проверки схемы доступна только предварительная печать.
+            </p>
+          )}
+        </div>
+      )}
       {estimate ? (
         <EstimateRows
           estimate={estimate}
@@ -1532,7 +1582,7 @@ export function KitchenConstructor({
             className={secondaryButton}
           >
             <FileText className="size-4" />
-            {incomplete.length
+            {incomplete.length || golaModules.size
               ? "Распечатать предварительный расчёт"
               : "Комплект для цеха · чертежи и присадка"}
           </button>
@@ -1642,6 +1692,31 @@ export function KitchenConstructor({
           <X className="size-4" />
         </button>
       </div>
+      {block &&
+        ["doors", "sink", "bottle", "drawers", "hob"].includes(block.type) && (
+          <div className="rounded-xl border border-[var(--line)] px-3">
+            <Segmented
+              label="Ручки этого блока"
+              value={block.gola === undefined ? 0 : block.gola ? 1 : 2}
+              options={[
+                { value: 0, label: "Как в кухне" },
+                { value: 1, label: "GOLA" },
+                { value: 2, label: "Ручки" },
+              ]}
+              onChange={(v) =>
+                patchBlock({ gola: v === 0 ? undefined : v === 1 })
+              }
+            />
+            {selectedModule.spec?.gola && (
+              <p className="pb-3 text-xs leading-5">
+                Высота фасада{" "}
+                {drawer?.frontHeight ?? selectedModule.result?.doorHeight} мм.
+                Зазоры и цвет задаются в разделе «Фурнитура». До проверки
+                вырезов доступна предварительная печать.
+              </p>
+            )}
+          </div>
+        )}
       {block && drawer && (
         <div
           key={selectedModule.code}
@@ -1959,7 +2034,7 @@ export function KitchenConstructor({
         <div className="grid gap-2 sm:grid-cols-2">
           <button
             type="button"
-            disabled={blocked}
+            disabled={blocked || golaModules.has(selectedModule.code)}
             onClick={() => send(selectedModule.code)}
             className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-4 text-[13px] font-semibold text-[var(--accent-ink)] disabled:opacity-40 sm:col-span-2"
           >
@@ -1987,7 +2062,7 @@ export function KitchenConstructor({
   const next = last ? (
     <button
       type="button"
-      disabled={blocked || !result.parts.length}
+      disabled={blocked || !result.parts.length || golaModules.size > 0}
       onClick={() => send()}
       className={cn(primaryButton, "px-3 text-[14px]")}
     >
@@ -2033,6 +2108,7 @@ export function KitchenConstructor({
       <div className={cn(styles.stage, styles.stageTall)}>
         {plan !== "3d" ? (
           <KitchenPlan
+            runs={result.runs}
             walls={walls}
             modules={result.modules}
             selected={selected}

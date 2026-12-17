@@ -13,6 +13,7 @@ import {
 import {
   TONE_BODY,
   TONE_FACADE,
+  TONE_LED,
   TONE_PLAIN,
   BACK_THICKNESS,
   buildCabinetModel,
@@ -27,6 +28,7 @@ export const TONE_WALL = 9;
 export const TONE_STEEL = 10;
 export const TONE_GLASS = 11;
 export const TONE_BURNER = 12;
+export const TONE_GOLA = 13;
 const WALL_THICKNESS = 20;
 
 // Корпус стоит задней стенкой ХДФ к стене.
@@ -172,8 +174,74 @@ export function buildKitchenModel(
       )) {
         boxes.push({
           ...box,
+          tone:
+            item.spec.gola && box.tone === TONE_FACADE ? TONE_PLAIN : box.tone,
           matrix: compose(compose(transform, offWall), box.matrix),
         });
+      }
+    }
+    for (const r of result.runs.filter((r) => r.code === item.code)) {
+      const z = KITCHEN_BACK + item.depth;
+      const e = result.extras;
+      if (r.zone === "Внутри") {
+        boxes.push(
+          block(transform, r.x, r.at - 8, z - 55, r.length, 8, 12, TONE_LED, {
+            name: name + ", " + item.code + ": подсветка внутри",
+            material: "LED " + e.kelvin + " К",
+            length: r.length,
+            width: 12,
+            thickness: 8,
+          }),
+        );
+      }
+      if (r.zone === "L" || r.zone === "S") {
+        const h = r.zone === "L" ? e.upper : e.middle;
+        const info = {
+          name: name + ", " + item.code + ": GOLA " + r.zone,
+          material: e.finish,
+          length: r.length,
+          width: h,
+          thickness: e.recess,
+        };
+        // Условное сечение по введённому зазору, без заводских креплений.
+        boxes.push(
+          block(
+            transform,
+            0,
+            r.at,
+            z - e.recess,
+            r.length,
+            h,
+            2,
+            TONE_GOLA,
+            info,
+          ),
+          block(
+            transform,
+            0,
+            r.at + h - 2,
+            z - e.recess,
+            r.length,
+            2,
+            e.recess,
+            TONE_GOLA,
+            info,
+          ),
+        );
+        if (r.zone === "S")
+          boxes.push(
+            block(
+              transform,
+              0,
+              r.at,
+              z - e.recess,
+              r.length,
+              2,
+              e.recess,
+              TONE_GOLA,
+              info,
+            ),
+          );
       }
     }
     if (item.type === "dishwasher" && item.facade) {
@@ -472,6 +540,28 @@ export function buildKitchenModel(
         0,
         backLength,
       );
+      if (result.extras.plinthLed && result.legs >= 25) {
+        const length = piece.to - piece.from;
+        boxes.push(
+          block(
+            transform,
+            0,
+            8,
+            KITCHEN_BACK + spec.baseDepth - PLINTH_SETBACK + t,
+            length,
+            12,
+            8,
+            TONE_LED,
+            {
+              name: "Цоколь: подсветка",
+              material: "LED " + result.extras.kelvin + " К",
+              length,
+              width: 12,
+              thickness: 8,
+            },
+          ),
+        );
+      }
       boxes.push(
         block(
           transform,

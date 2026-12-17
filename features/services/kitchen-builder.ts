@@ -1,3 +1,4 @@
+import { optionsFor, makeRuns, type Extras, type Run } from "./kitchen-extras";
 import type { RunnerTools, YouthSetup } from "./runner-drilling";
 // Кухня целиком: прямая, угловая или П-образная. Вдоль каждой стены ряд
 // нижних модулей (тумбы и пеналы) и ряд верхних (навесные шкафы). Каждый
@@ -162,6 +163,7 @@ export type KitchenModule<T> = {
   type: T;
   width: number;
   workId?: string;
+  gola?: boolean;
 } & DrawerOptions &
   InteriorOptions;
 
@@ -219,6 +221,7 @@ export type KitchenSpec = {
   // Паз под LED-профиль в дне всех навесных (кроме шкафа над вытяжкой):
   // свет на столешницу, включается сразу на весь верхний ряд.
   topLed?: boolean;
+  extras?: Partial<Extras>;
   // Листы выбранных плит корпуса и фасадов: проверка деталей и длина
   // кусков цоколя.
   sheets?: CabinetSheets;
@@ -385,6 +388,8 @@ export type KitchenPlaced = {
 };
 
 export type KitchenResult = {
+  extras: Extras;
+  runs: Run[];
   modules: KitchenPlaced[];
   parts: CabinetPart[];
   problems: string[];
@@ -486,6 +491,7 @@ export function buildKitchen(
   const t = facadeThickness ?? bodyThickness;
   const walls = kitchenWalls(spec);
   const problems: string[] = [];
+  const extras = optionsFor(spec, problems, bodyThickness);
   const modules: KitchenPlaced[] = [];
   const parts: CabinetPart[] = [];
   const legs = Math.max(0, spec.legs);
@@ -626,6 +632,19 @@ export function buildKitchen(
         if (item.type === "sink") cabinetSpec.noBack = true;
       }
       if (cabinetSpec) applyInterior(cabinetSpec, item);
+      if (
+        (item.gola ?? extras.gola) &&
+        cabinetSpec &&
+        ["doors", "sink", "drawers", "hob", "bottle"].includes(item.type)
+      ) {
+        cabinetSpec.gola = {
+          upper: extras.upper,
+          middle: extras.middle,
+          recess: extras.recess,
+        };
+        if (height - extras.upper < 250)
+          problems.push(code + ": слишком мало места под профиль GOLA.");
+      }
       if (cabinetSpec?.drawers) {
         if (item.drawerSystem)
           cabinetSpec.hardware = {
@@ -769,6 +788,11 @@ export function buildKitchen(
       if (cabinetSpec) applyInterior(cabinetSpec, item);
       if (cabinetSpec && spec.topLed && item.type !== "hood") {
         cabinetSpec.led = "bottom";
+        cabinetSpec.ledSlot = {
+          width: extras.slotWidth,
+          depth: extras.slotDepth,
+          indent: extras.indent,
+        };
       }
       const result = cabinetSpec
         ? buildCabinet(cabinetSpec, bodyThickness, t)
@@ -1004,7 +1028,11 @@ export function buildKitchen(
     )
       problems.push(`${p.title} не помещается на лист фасадов.`);
   }
+  const runs = makeRuns(extras, modules, plinths, bodyThickness);
+
   return {
+    extras,
+    runs,
     modules,
     parts: mergeParts(parts),
     problems,
