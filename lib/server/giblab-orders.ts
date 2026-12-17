@@ -211,8 +211,7 @@ export type WatchedGibLabOrder = {
   fileName64: string;
 };
 
-// Уже положенные файлы открытых заявок, которые ещё не в работе: если
-// оператор удалил файл в GibLab, заявку отменяем (клиент передумал).
+// Проверяем путь к проекту. Один компьютер может не видеть файл другого.
 export async function getWatchedGibLabOrders(): Promise<WatchedGibLabOrder[]> {
   const settings = await getGibLabOrderSettings();
   if (!settings.enabled) return [];
@@ -220,6 +219,7 @@ export async function getWatchedGibLabOrders(): Promise<WatchedGibLabOrder[]> {
   const rows = await db.productionGibLabOrder.findMany({
     where: {
       status: { in: inFolderStatuses },
+      error: null,
       writtenAt: { gte: new Date(Date.now() - 30 * 86_400_000) },
     },
     select: { requestId: true, root: true, folder: true, fileName: true },
@@ -270,7 +270,7 @@ export async function getPendingGibLabOrders(limit = 10) {
   const done = await db.productionGibLabOrder.findMany({
     where: {
       OR: [
-        { status: { in: [...inFolderStatuses, "superseded"] } },
+        { status: { in: [...inFolderStatuses, "superseded", "deleted"] } },
         { attempts: { gte: maxAttempts } },
       ],
     },
@@ -401,11 +401,38 @@ export async function ackGibLabOrders(acks: GibLabOrderAck[]) {
       });
       if (!row) break;
       if (ack.status === "missing") {
-        if (inFolderStatuses.includes(row.status))
-          await cancelDeletedOrder(row);
+        // Сохраняем факт передачи и защиту от повторной выдачи старой ревизии.
+        if (!inFolderStatuses.includes(row.status) || row.error !== null) break;
+        const marked = await db.productionGibLabOrder.updateMany({
+          where: {
+            requestId: row.requestId,
+            queuedAt: row.queuedAt,
+            status: row.status,
+            error: null,
+          },
+          data: {
+            error:
+              "Программа цеха не нашла файл. Проверьте путь и доступ с обоих компьютеров. Статус заявки сохранён.",
+          },
+        });
+        if (marked.count)
+          await logOperationEvent({
+            entityType: "request",
+            entityId: row.requestId,
+            eventType: "system",
+            title: "Файл GibLab не найден по прежнему пути",
+            description: gibLabOrderPath(
+              row.root ?? settings.root,
+              row.folder,
+              row.fileName,
+            ),
+            isVisibleToClient: false,
+            actorName: "Программа цеха",
+          });
         break;
       }
-      if (inFolderStatuses.includes(row.status)) break;
+      if (inFolderStatuses.includes(row.status) || row.status === "deleted")
+        break;
       const ok = ack.status !== "failed";
       // Программа успела положить файл, пока пришла новая ревизия: файл
       // не трогаем, предупреждаем оператора.
@@ -545,56 +572,38 @@ async function warnStaleGibLabFile(
   }).catch(() => undefined);
 }
 
-async function cancelDeletedOrder(row: {
-  requestId: string;
-  folder: string;
-  fileName: string;
-}) {
+// Старое правило оставляло точную запись в журнале. Отдельно проверяем,
+// что заявка всё ещё отменена, чтобы не показывать восстановленные.
+export async function getGibLabCancellationsForReview() {
   const db = getDb();
-  const request = await db.request.findUnique({
-    where: { id: row.requestId },
-    select: { id: true, number: true, status: true, contactName: true },
-  });
-  await db.productionGibLabOrder.update({
-    where: { requestId: row.requestId },
-    data: { status: "deleted" },
-  });
-  if (!request) return;
-  // Только пока распил не начат: та же проверка, что и в списке.
-  const cancelled = await db.request.updateMany({
+  const events = await db.operationEvent.findMany({
     where: {
-      id: row.requestId,
-      status: { notIn: [RequestStatus.COMPLETED, RequestStatus.CANCELED] },
-      OR: [{ cuttingStage: null }, { cuttingStage: CuttingStage.ACCEPTED }],
+      entityType: "request",
+      eventType: "status",
+      actorName: "Программа цеха",
+      title: "Заявка отменена: файл удалён в GibLab",
+      toStatus: RequestStatus.CANCELED,
+      createdAt: { gte: new Date(Date.now() - 30 * 86_400_000) },
     },
-    data: { status: RequestStatus.CANCELED },
+    orderBy: { createdAt: "desc" },
+    select: { entityId: true, createdAt: true, fromStatus: true },
   });
-  if (!cancelled.count) return;
-  await logOperationEvent({
-    entityType: "request",
-    entityId: row.requestId,
-    eventType: "status",
-    title: "Заявка отменена: файл удалён в GibLab",
-    description: `${row.folder}\\${row.fileName}`,
-    fromStatus: request.status,
-    toStatus: RequestStatus.CANCELED,
-    actorName: "Программа цеха",
+  if (!events.length) return [];
+  const requests = await db.request.findMany({
+    where: {
+      id: { in: events.map((e) => e.entityId) },
+      type: RequestType.CUTTING_SERVICE,
+      status: RequestStatus.CANCELED,
+    },
+    select: { id: true, number: true },
   });
-  await sendStaffNotice({
-    title: `Artisan · распил ${request.number ?? ""}: отменена`,
-    threadKey: "cutting",
-    lines: [
-      `Клиент: ${request.contactName}`,
-      `Файл удалили в GibLab: ${row.fileName}`,
-      "Если по ошибке — верните статус заявки в карточке.",
-    ],
-    actions: [
-      {
-        label: "Открыть заявку",
-        url: absoluteUrl(`/admin/requests/${row.requestId}`),
-      },
-    ],
-  }).catch(() => undefined);
+  const remaining = new Map(requests.map((r) => [r.id, r]));
+  return events.flatMap((event) => {
+    const request = remaining.get(event.entityId);
+    if (!request) return [];
+    remaining.delete(event.entityId);
+    return [{ ...request, ...event }];
+  });
 }
 
 export async function getRecentGibLabOrders() {

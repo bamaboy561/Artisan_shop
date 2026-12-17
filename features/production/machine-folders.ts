@@ -417,7 +417,7 @@ function Sync-GibLabOrders {
         $acks += @{ requestId = [string]$o.requestId; status = 'failed'; error = $_.Exception.Message }
       }
     }
-    # Fail zakaza udalili v GibLab -> soobshaem saitu (klient peredumal).
+    # Report an unavailable path only. The order stays active.
     foreach ($w in @($res.watch)) {
       if (-not $w -or -not $w.requestId) { continue }
       try {

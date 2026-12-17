@@ -1,3 +1,4 @@
+import { requestStatusLabels } from "@/features/admin/operations-filters";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { HardDrive } from "lucide-react";
@@ -30,6 +31,7 @@ import {
 import {
   getGibLabOrderSettings,
   getRecentGibLabOrders,
+  getGibLabCancellationsForReview,
 } from "@/lib/server/giblab-orders";
 import {
   linkMachineFileAction,
@@ -46,13 +48,13 @@ export const dynamic = "force-dynamic";
 const basePath = "/admin/production/machines";
 
 const orderStatusLabels: Record<string, string> = {
+  superseded: "не отправлен: есть новая ревизия",
+  stale: "⚠ есть новая ревизия — проверьте старый файл",
   pending: "ждёт программу",
   written: "положен",
   exists: "файл уже был",
   failed: "ошибка",
-  deleted: "удалён в GibLab → заявка отменена",
-  superseded: "не отправлен: есть новая ревизия",
-  stale: "⚠ есть новая ревизия — старый файл в папке, удалите вручную",
+  deleted: "старое событие · проверьте историю заявки",
 };
 
 const notices: Record<string, { tone: "success" | "error"; text: string }> = {
@@ -122,6 +124,7 @@ export default async function MachinesPage({
     removed,
     orderSettings,
     orders,
+    cancellations,
     catalogSettings,
     catalogStatus,
   ] = await Promise.all([
@@ -131,6 +134,7 @@ export default async function MachinesPage({
     getRemovedMachineFiles(new Date(now.getTime() - 7 * 86_400_000)),
     getGibLabOrderSettings(),
     getRecentGibLabOrders(),
+    getGibLabCancellationsForReview(),
     getGibLabCatalogSettings(),
     getGibLabCatalogStatus(),
   ]);
@@ -168,6 +172,31 @@ export default async function MachinesPage({
           Доска распила
         </Link>
       </header>
+      {cancellations.length > 0 && (
+        <section className={styles.section}>
+          <h2>
+            Проверить автоотмены GibLab за 30 дней · {cancellations.length}
+          </h2>
+          <p className={styles.hint}>
+            Эти заявки сейчас отменены. В истории есть автоматическая отмена
+            из-за отсутствия файла. Перед восстановлением проверьте более
+            поздние действия менеджера и решение клиента.
+          </p>
+          <ul>
+            {cancellations.map((r) => (
+              <li key={r.id}>
+                <Link href={`/admin/requests/${encodeURIComponent(r.id)}`}>
+                  {r.number ?? "Открыть заявку"}
+                </Link>{" "}
+                · {when(r.createdAt)} · до автоотмены{" "}
+                {Object.entries(requestStatusLabels).find(
+                  ([key]) => key === r.fromStatus,
+                )?.[1] ?? "статус неизвестен"}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {notice ? (
         <p
           role={notice.tone === "error" ? "alert" : "status"}
@@ -325,10 +354,10 @@ export default async function MachinesPage({
           Новая заявка на распил через минуту появляется в папке проектов
           GibLab: {orderRoot}\год\месяц\день (например 2026\Ноябрь\21-11), файл
           «R-2045 Имя телефон.project». Если клиент считал распил в калькуляторе
-          — с деталями, иначе пустой проект. Удалили файл в GibLab до начала
-          распила — заявка на сайте становится «Отменена» (её можно вернуть).
-          Работает с программой, скачанной после 21.11 — перекачайте её один
-          раз.
+          — с деталями, иначе пустой проект. Если файл переместили,
+          переименовали или удалили, статус заявки сохранится. Для двух
+          компьютеров укажите общую сетевую папку GibLab, доступную обоим по
+          одному пути. Перед повторной выгрузкой проверьте папку проекта.
         </p>
         <form action={saveGibLabOrderSettingsAction} className={styles.inline}>
           <label className={styles.field}>
