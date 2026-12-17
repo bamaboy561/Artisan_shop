@@ -2,6 +2,10 @@ import "server-only";
 
 import { CategoryKind, ProductStatus } from "@/generated/prisma";
 import { isEdgeBandProduct } from "@/lib/calculator-edge-band";
+import {
+  matchEdgeTapes,
+  type EdgeTapeOption,
+} from "@/lib/calculator-edge-tape";
 import { getDb, hasDatabaseUrl } from "@/lib/db";
 
 export type CalculatorMaterialDto = {
@@ -35,6 +39,9 @@ export type CalculatorPresetDto = {
   // калькулятор считает материал по ней, а не по общей цене за м² из
   // «Калькулятора». null — у товара нет цены или это общий материал.
   sheetPrice?: number | null;
+  // Кромочные ленты с декором плиты из категории «Кромка» и их цены за
+  // метр: стоимость ленты входит в «Ориентир» калькулятора распила.
+  edgeTapes?: EdgeTapeOption[];
 };
 
 const DEFAULT_MATERIALS: CalculatorMaterialDto[] = [
@@ -932,27 +939,56 @@ export async function getCalculatorSheetFormats(): Promise<
 export async function getCalculatorPresets(): Promise<CalculatorPresetDto[]> {
   return withCalculatorDbFallback("getCalculatorPresets", [], async () => {
     const db = getDb();
-    const rows = await db.product.findMany({
-      where: {
-        status: ProductStatus.ACTIVE,
-        category: {
-          kind: CategoryKind.PLATE,
+    const [rows, edgeRows] = await Promise.all([
+      db.product.findMany({
+        where: {
+          status: ProductStatus.ACTIVE,
+          category: {
+            kind: CategoryKind.PLATE,
+          },
         },
-      },
-      orderBy: [{ isFeatured: "desc" }, { name: "asc" }],
-      select: {
-        slug: true,
-        sku: true,
-        name: true,
-        price: true,
-        format: true,
-        thicknessMm: true,
-        calculatorMaterialId: true,
-        calculatorSheetPresetId: true,
-        brand: { select: { slug: true, name: true } },
-        category: { select: { slug: true, name: true } },
-      },
-    });
+        orderBy: [{ isFeatured: "desc" }, { name: "asc" }],
+        select: {
+          slug: true,
+          sku: true,
+          name: true,
+          price: true,
+          format: true,
+          thicknessMm: true,
+          calculatorMaterialId: true,
+          calculatorSheetPresetId: true,
+          brand: { select: { slug: true, name: true } },
+          category: { select: { slug: true, name: true } },
+        },
+      }),
+      db.product.findMany({
+        where: {
+          status: ProductStatus.ACTIVE,
+          category: { slug: "kromka" },
+          price: { gt: 0 },
+        },
+        select: {
+          sku: true,
+          name: true,
+          price: true,
+          stockQuantity: true,
+          inventoryStatus: true,
+          edgeThicknessMm: true,
+          brand: { select: { name: true } },
+        },
+      }),
+    ]);
+    const edges = edgeRows.map((edge) => ({
+      sku: edge.sku,
+      name: edge.name,
+      price: edge.price,
+      brand: edge.brand?.name ?? "",
+      edgeThicknessMm: edge.edgeThicknessMm,
+      inStock:
+        edge.inventoryStatus === "IN_STOCK" ||
+        edge.inventoryStatus === "LIMITED" ||
+        (edge.stockQuantity ?? 0) > 0,
+    }));
 
     return rows
       .filter((row) => !isEdgeBandProduct(row))
@@ -971,6 +1007,10 @@ export async function getCalculatorPresets(): Promise<CalculatorPresetDto[]> {
           materialId,
           sheetPresetId,
           sheetPrice: row.price && row.price > 0 ? row.price : null,
+          edgeTapes: matchEdgeTapes(
+            { name: row.name, brand: row.brand?.name ?? "" },
+            edges,
+          ),
         };
         return preset;
       })

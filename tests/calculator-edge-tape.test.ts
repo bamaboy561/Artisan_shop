@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  matchEdgeTapes,
+  parseEdgeTapeThickness,
+  pickEdgeTape,
+} from "../lib/calculator-edge-tape";
+
+const edges = [
+  {
+    name: "Дуб Вотан 1*19мм",
+    sku: "SWISSKRONOKROMKADU",
+    price: 12,
+    brand: "Swiss Krono",
+    inStock: true,
+  },
+  {
+    name: "Дуб Вотан 2х22",
+    sku: "DV-2",
+    price: 30,
+    brand: "Swiss Krono",
+    inStock: true,
+  },
+  {
+    name: "Дуб Вотан 0,4x19",
+    sku: "EG-04",
+    price: 6,
+    brand: "Egger",
+    inStock: true,
+  },
+  {
+    name: "Белый 1*19мм",
+    sku: "W-1",
+    price: 10,
+    brand: "Swiss Krono",
+    inStock: true,
+  },
+  { name: "Дуб Вотан 1*22", sku: "NP", price: null, brand: "", inStock: true },
+];
+
+test("толщина ленты читается из названия", () => {
+  assert.equal(parseEdgeTapeThickness("Дуб Вотан 1*19мм"), 1);
+  assert.equal(parseEdgeTapeThickness("Кромка 0,4х19"), 0.4);
+  assert.equal(parseEdgeTapeThickness("ПВХ 2 x 22 мм"), 2);
+  assert.equal(parseEdgeTapeThickness("Дуб Вотан"), null);
+});
+
+test("к плите подбираются ленты того же декора, без цены — нет", () => {
+  const tapes = matchEdgeTapes(
+    { name: "Дуб Вотан", brand: "Swiss Krono" },
+    edges,
+  );
+  assert.deepEqual(
+    tapes.map((tape) => tape.sku),
+    ["SWISSKRONOKROMKADU", "DV-2", "EG-04"],
+  );
+});
+
+test("R-2460: 1 мм — лента Дуб Вотан 1*19 по 12 сом", () => {
+  const tapes = matchEdgeTapes(
+    { name: "Дуб Вотан", brand: "Swiss Krono" },
+    edges,
+  );
+  const tape = pickEdgeTape(tapes, 1);
+  assert.equal(tape?.sku, "SWISSKRONOKROMKADU");
+  assert.equal(Math.round(129.36 * (tape?.price ?? 0)), 1552);
+  assert.equal(pickEdgeTape(tapes, 2)?.sku, "DV-2");
+  assert.equal(pickEdgeTape(tapes, 0.4)?.sku, "EG-04");
+});
+
+test("нет такой толщины — ближайшая; нет ленты — null", () => {
+  const tapes = matchEdgeTapes(
+    { name: "Дуб Вотан", brand: "Swiss Krono" },
+    edges,
+  );
+  assert.equal(pickEdgeTape(tapes, 0.8)?.sku, "SWISSKRONOKROMKADU");
+  assert.equal(pickEdgeTape([], 1), null);
+  assert.equal(
+    pickEdgeTape(matchEdgeTapes({ name: "Орех Пацифик", brand: "" }, edges), 1),
+    null,
+  );
+});
