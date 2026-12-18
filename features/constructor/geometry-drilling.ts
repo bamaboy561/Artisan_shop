@@ -10,6 +10,7 @@ import {
   outsideHoles,
   type HardwareItem,
 } from "../services/drilling-hardware";
+import { mountFor, canSwing } from "../services/hinge-linkage";
 import { hingeSystem, hingeSystemProblem } from "../services/hardware-systems";
 import {
   hingeHeights,
@@ -118,6 +119,18 @@ export function recalculate<T extends CabinetPart>(
       continue;
     }
     const columns = new Set(cells.map((c) => c.x)).size;
+    if (
+      columns === 2 &&
+      !canSwing(
+        mountFor(
+          spec.hardware,
+          t - Math.max(result.gaps?.right ?? 3, result.gaps?.left ?? 3),
+        ),
+      )
+    ) {
+      fail("Проверьте наложение обеих створок и высоту монтажной планки.");
+      continue;
+    }
     if (
       columns > 2 ||
       (columns === 2 &&

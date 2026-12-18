@@ -226,10 +226,27 @@ test("Opening a single split door leaves its siblings fixed, including after ope
   assert.deepEqual(one[0], closed[0]);
   assert.deepEqual(one[2], closed[2]);
   assert.ok(one[1].matrix[0] < 0);
-  assert.ok(
-    Math.abs(one[1].matrix[3] + one[1].thickness * one[1].matrix[2] - 596) <
-      1e-8,
-  );
+  // The outside corner now travels with the linkage. Verify the two fixed
+  // pin distances in module coordinates instead of a fixed outside axis.
+  const leaf = one[1],
+    origin = closed[1].matrix[3];
+  assert.equal(origin, 596);
+  assert.ok(leaf.hinge?.right);
+  const mount = leaf.hinge.mount!;
+  for (const [u, v, b] of [
+    [7, 2.5, -15],
+    [10, 5.5, -2],
+  ]) {
+    const a = 36 + mount.overlay - 17.5 + mount.plateHeight;
+    const x = leaf.matrix[3] - u * leaf.matrix[0] + v * leaf.matrix[2];
+    const z = leaf.matrix[11] - u * leaf.matrix[8] + v * leaf.matrix[10];
+    assert.ok(
+      Math.abs(
+        Math.hypot(x - origin + a, z - closed[1].matrix[11] - b) -
+          Math.hypot(a - u, b - v),
+      ) < 1e-7,
+    );
+  }
   const except = leaves(1, { [key]: 0 });
   assert.ok(Math.abs(except[1].matrix[0] - 1) < 1e-8);
   assert.equal(

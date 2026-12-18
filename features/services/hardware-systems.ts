@@ -540,6 +540,8 @@ export type CabinetHardware = {
   drawers?: DrawerSystemId;
   hinges?: HingeSystemId;
   hingeSku?: string;
+  cupGap?: number;
+  plateHeight?: number;
   shelves?: ShelfSupportId;
   lift?: LiftSystemId;
   connector?: ConnectorId;

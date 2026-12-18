@@ -247,7 +247,7 @@ test("Intermat DXF reference, mirrored motion and stationary plate through the s
     const m = hingeFrame(
       "9005604",
       right,
-      sign * Math.atan2(6.1401, -17.9805),
+      sign * Math.atan2(17.9805, -6.1401),
       19,
     );
     assert.ok(
@@ -322,4 +322,66 @@ test("Selected variant reaches the door and Hettich rail plates remain stationar
         (drawers === "hettich-quadro-25-you" ? 5 : 6),
     );
   }
+});
+
+import {
+  canSwing,
+  linkage,
+  mountFor,
+} from "../features/services/hinge-linkage";
+test("Both link lengths remain constant across mounting settings and all angles", () => {
+  for (const sku of ["9005604", "9071205", undefined])
+    for (const cupGap of [3, 5, 7])
+      for (const plateHeight of [0, 3, 6])
+        for (const overlay of [9.5, 13, 17.5, 22]) {
+          const m = { cupGap, plateHeight, overlay };
+          const lengths = (a: number) =>
+            linkage(a, 18, m, sku).links.map((l) =>
+              Math.hypot(l.a - l.endX, l.b - l.endZ),
+            );
+          const base = lengths(0);
+          for (let i = 0; i <= 110; i++)
+            lengths((i * Math.PI) / 180).forEach((l, j) =>
+              assert.ok(Math.abs(l - base[j]) < 1e-7),
+            );
+        }
+  const m = mountFor(undefined, 13);
+  const a = linkage(Math.PI / 2, 16, m);
+  assert.equal(a.outerX - linkage(Math.PI / 2, 20, m).outerX, 4);
+  for (const p of [{ plateHeight: 3 }, { overlay: 16 }, { cupGap: 4 }])
+    assert.notEqual(linkage(Math.PI / 2, 16, { ...m, ...p }).x, a.x);
+  assert.equal(canSwing({ ...m, overlay: 3 }), false);
+});
+test("Unequal reveals and a changed cup setback propagate to both hands including screw drilling", () => {
+  const spec: CabinetSpec = {
+    kind: "wall",
+    ...CABINET_KINDS.wall.defaults,
+    doors: 2,
+    width: 800,
+    gaps: { left: 2, right: 4, top: 3, bottom: 3, between: 3 },
+    hardware: { hinges: "hettich-sensys", cupGap: 4, plateHeight: 2 },
+  };
+  const res = buildCabinet(spec, 16, 18);
+  const doors = buildCabinetModel(spec, 16, res, {
+    ...opts,
+    facadeThickness: 18,
+    doorOpen: 0,
+  }).filter((b) => b.hinge);
+  assert.deepEqual(
+    doors.map((b) => b.hinge?.mount?.overlay),
+    [14, 12],
+  );
+  for (const b of doors) {
+    assert.equal(b.hinge?.mount?.plateHeight, 2);
+    const holes = b.info!.drillHoles!.filter((h) => h.kind === "face");
+    assert.ok(holes.some((h) => h.diameter === 35));
+    for (const h of holes)
+      assert.equal(Math.abs(h.x), h.diameter === 35 ? 21.5 : 27);
+  }
+  const bad = buildCabinet(
+    { ...spec, gaps: { ...spec.gaps!, left: 14 } },
+    16,
+    18,
+  );
+  assert.ok(bad.problems.some((x) => x.includes("наложения")));
 });

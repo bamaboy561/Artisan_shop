@@ -1,3 +1,4 @@
+import {hingeBars,type Mount} from "../services/hinge-linkage";
 import {hingeFrame} from "../services/motion-profiles";
 import {railParts} from "./fitting-envelope";
 import * as THREE from "three";
@@ -9,7 +10,7 @@ export type InspectionBox = BazisViewerBox & {
   fittingOwner?:number;
   projection?:'handle'|'hinge'|'runner';
   importedHinge?: import("@/features/bazis/preview-motion").DoorMotion;
-  hinge?: { sku?:string; name: string; right: boolean; degrees?:number; angle: number };
+  hinge?: { mount?:Mount; oppositeOverlay?:number; sku?:string; name: string; right: boolean; degrees?:number; angle: number };
   // Полку или перегородку можно тянуть пальцем: axis — ось детали, вдоль
   // которой она двигается (y — высота, x — вдоль ширины корпуса).
   handle?: { kind: "shelf" | "partition"; index: number; axis: "x" | "y" };
@@ -150,12 +151,14 @@ export function inspectionLayer() {
         if (!hardware || !hinge || h.kind !== "face" || h.diameter < 30) continue;
         if (!targets.has("hinge")) targets.set("hinge", at([x,y,z]).multiplyScalar(0.001));
         // Чашка с фасадом, планка на неподвижной боковине, плечо между ними.
-        const side = hinge.right ? -1 : 1;
-        const u = hingeFrame(hinge.sku,hinge.right,-hinge.angle,box.thickness);
+
+        const u = hingeFrame(hinge.sku,hinge.right,-hinge.angle,box.thickness,0,0,0,hinge.mount);
         const fixed = base.clone().multiply(new THREE.Matrix4().set(u[0],0,u[2],u[3],0,1,0,0,u[8],0,u[10],u[11],0,0,0,1));
-        const plate = side * (box.thickness - 3);
-        bar([plate + side * 2, y, -37], [4, 49, 19], silver, fixed);
-        bar([plate + side * 6, y, -32], [6, 17, 32], steel, fixed);
+        for(const link of hingeBars(hinge.right,hinge.angle,box.thickness,hinge.mount,hinge.sku)){
+          const len=Math.hypot(link.dx,link.dz);
+          const frame=fixed.clone().multiply(new THREE.Matrix4().makeTranslation(link.x,y,link.z)).multiply(new THREE.Matrix4().makeRotationY(Math.atan2(link.dx,link.dz)));
+          bar([0,0,0],[link.w,link.h,len],silver,frame);
+        }
         bar([x,y,-1.6], [18, 57, 3], silver);
         cylinder([x,y,-2], [0,0,1], h.diameter, 5, silver);
         cylinder([x,y,-5], [0,0,1], h.diameter - 6, 2, graphite);
@@ -163,11 +166,6 @@ export function inspectionLayer() {
           if (pin.kind !== "face" || pin.diameter > 10 || Math.abs(pin.y - y) > 30) continue;
           cylinder([pin.x,pin.y,-3.5], [0,0,1], 6, 2, steel);
         }
-        const a = at([x,y,-7]);
-        const b = new THREE.Vector3(plate + side * 9,y,-32).applyMatrix4(fixed);
-        const rotation = new THREE.Quaternion().setFromUnitVectors(unitY, b.clone().sub(a).normalize());
-        const length = a.distanceTo(b);
-        rails.add(new THREE.Matrix4().compose(a.lerp(b, 0.5), rotation, scale([13,length,10])), silver);
       }
       if (!hardware || !runner) continue;
       const {right,out,line}=runner;

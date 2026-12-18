@@ -478,6 +478,15 @@ function hardwareInfo(
     }
     case "hingePlate": {
       const plate = hingeSystem(hardware?.hinges).plate;
+      if (hardware?.plateHeight)
+        return {
+          label:
+            (plate?.label ?? "Монтажная планка") +
+            " · D " +
+            hardware.plateHeight +
+            " мм",
+          manualSelection: true,
+        };
       return plate ? { label: plate.label, search: plate.search } : {};
     }
     case "shelfPin": {

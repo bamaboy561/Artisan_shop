@@ -150,6 +150,50 @@ export function HardwarePicker({
           </span>
         </label>
       ) : null}
+      {hinges && (
+        <fieldset className="grid gap-2 rounded-lg border p-2 text-xs text-[var(--muted)]">
+          <legend>Четырёхзвенная петля</legend>
+          <div className="grid grid-cols-2 gap-2">
+            <label>
+              От края до чашки C
+              <select
+                className={inputClass}
+                value={current.cupGap ?? 5}
+                onChange={(e) => set({ cupGap: Number(e.target.value) })}
+              >
+                {Array.from({ length: 9 }, (_, i) => 3 + i / 2).map((v) => (
+                  <option key={v} value={v}>
+                    {mm(v)} мм
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Высота планки D
+              <select
+                className={inputClass}
+                value={current.plateHeight ?? 0}
+                onChange={(e) => set({ plateHeight: Number(e.target.value) })}
+              >
+                {Array.from({ length: 13 }, (_, i) => i / 2).map((v) => (
+                  <option key={v} value={v}>
+                    {mm(v)} мм
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <p>
+            Центр чашки Ø35 в {mm(17.5 + (current.cupGap ?? 5))} мм от края.
+            Наложение задаётся боковым зазором в геометрии фасада и считается
+            отдельно слева и справа.
+          </p>
+          <p>
+            Для прямых распашных дверей. Оси рычагов расчётные. До сверления
+            сверьте C, D и наложение с картой конкретной петли.
+          </p>
+        </fieldset>
+      )}
       {hinges && sku && (
         <div className="grid gap-1 text-xs text-[var(--muted)]">
           {articles.length > 1 ? (
@@ -286,6 +330,14 @@ export function drillingNotes(
   if (show.hinges) {
     const hinge = HINGE_SYSTEMS[value?.hinges ?? "standard"];
     const model = hingeModel(hinge.model);
+    if (value?.cupGap !== undefined || value?.plateHeight !== undefined)
+      notes.push(
+        "Центр чашки от края " +
+          mm(17.5 + (value?.cupGap ?? 5)) +
+          " мм, высота планки " +
+          mm(value?.plateHeight ?? 0) +
+          " мм.",
+      );
     notes.push(
       model
         ? `Петли: чашка Ø35 × ${mm(hinge.cupDepth)} и крепёж ${model.pattern.spacing} × ${mm(model.pattern.offset)} мм (Ø${mm(hinge.pilot?.diameter)}); планка на боковине — 37 мм от края, шаг 32.`

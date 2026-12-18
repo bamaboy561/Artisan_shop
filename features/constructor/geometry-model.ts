@@ -88,7 +88,14 @@ export function resizeModel(
           const right = change.cells.some((other) => other.x !== c.x)
             ? c.x + c.width / 2 > (change.edit?.width ?? box.sizeX) / 2
             : box.hinge.right;
-          hinge = { ...box.hinge, right, angle: right ? angle : -angle };
+          const parent = box.hinge;
+          const mount =
+            parent.mount &&
+            right !== parent.right &&
+            parent.oppositeOverlay !== undefined
+              ? { ...parent.mount, overlay: parent.oppositeOverlay }
+              : parent.mount;
+          hinge = { ...parent, mount, right, angle: right ? angle : -angle };
           x = right ? -c.width : 0;
           y = 0;
           matrix = composeMatrix(
@@ -99,6 +106,10 @@ export function resizeModel(
                 box.hinge.right,
                 -box.hinge.angle,
                 box.thickness,
+                0,
+                0,
+                0,
+                box.hinge.mount,
               ),
             ),
             hingeFrame(
@@ -108,6 +119,8 @@ export function resizeModel(
               box.thickness,
               left - x,
               bottom,
+              0,
+              hinge.mount,
             ),
           );
         } else {

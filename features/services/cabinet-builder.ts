@@ -1,3 +1,4 @@
+import {mountFor,canSwing} from "./hinge-linkage";
 import { divide, faceGaps } from "./part-geometry";
 import type { GeometrySettings } from "./part-geometry";
 import {
@@ -1834,6 +1835,11 @@ export function buildCabinet(
   }
 
   const hingeKind = hingeSystem(spec.hardware?.hinges);
+  if(doors>0&&!lift&&!foldingDoor){
+ const mount=mountFor(spec.hardware,t-(blind?DOOR_GAP:doors===2?Math.max(gaps.left,gaps.right):hingeRight?gaps.right:gaps.left))
+ if(!canSwing(mount))problems.push("Недостаточно наложения для расчётной петли. Уменьшите боковой зазор или отступ чашки и проверьте планку.")
+ if((spec.hardware?.cupGap??5)!==mount.cupGap||(spec.hardware?.plateHeight??0)!==mount.plateHeight)problems.push("Проверьте отступ чашки (3–7 мм) и высоту планки (0–6 мм).")
+ }
   if (doors > 0 && !lift) {
     const hingeProblem = hingeSystemProblem(hingeKind, facadeThickness ?? t);
     if (hingeProblem) problems.push(hingeProblem);
@@ -1908,7 +1914,7 @@ export function buildCabinet(
         "left",
       ] as CabinetPart["edgedSides"],
       fixedGrain: true,
-      hardware: lift ? [] : [hingeItem(hingeKind, hingeSide, hingePlaces)],
+      hardware: lift ? [] : [hingeItem(hingeKind, hingeSide,{...hingePlaces,indent:17.5+mountFor(spec.hardware,0).cupGap})],
     });
     if (doors === 1) {
       // Одна дверь — зеркальная деталь: подпись говорит, с какой стороны

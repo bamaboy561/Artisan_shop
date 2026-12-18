@@ -1,3 +1,4 @@
+import { mountFor } from "../services/hinge-linkage";
 import { hingeFrame, hingeArticles } from "../services/motion-profiles";
 // Объёмная модель корпуса из конструктора: те же детали, что уходят в
 // раскрой (features/services/cabinet-builder.ts), разложенные в
@@ -590,6 +591,10 @@ export function buildCabinetModel(
     const sku =
       articles.find((v) => v === spec.hardware?.hingeSku) ?? articles[0];
     const hingeX = hingeOnRight ? left + result.doorWidth : left;
+    const mount = mountFor(
+      spec.hardware,
+      t - (hingeOnRight ? W - hingeX : hingeX),
+    );
     // Выдвижной фасад карго уезжает вперёд вместе с корзиной.
     if (spec.pullOut && doors.length === 1) {
       boxes.push({
@@ -653,6 +658,11 @@ export function buildCabinetModel(
       motionKey,
       hinge: {
         name: hingeSystem(spec.hardware?.hinges).label,
+        mount,
+        oppositeOverlay:
+          doors.length === 1
+            ? t - (hingeOnRight ? left : W - left - result.doorWidth)
+            : undefined,
         sku,
         angle: a,
         degrees,
@@ -663,7 +673,16 @@ export function buildCabinetModel(
       sizeX: result.doorWidth,
       sizeY: result.doorHeight,
       thickness: frontT,
-      matrix: hingeFrame(sku, hingeOnRight, a, frontT, hingeX, doorBottom, D),
+      matrix: hingeFrame(
+        sku,
+        hingeOnRight,
+        a,
+        frontT,
+        hingeX,
+        doorBottom,
+        D,
+        mount,
+      ),
       tone: TONE_FACADE,
       info: info(door, "Дверь", facade),
     });

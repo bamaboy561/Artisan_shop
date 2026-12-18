@@ -1,3 +1,4 @@
+import { hingeBars } from "../services/hinge-linkage";
 import { hingeFrame, runnerMotion } from "../services/motion-profiles";
 import { composeMatrix, TONE_FACADE } from "./cabinet-model";
 import type { InspectionBox } from "./inspection";
@@ -200,50 +201,34 @@ export function withFittings(
     }
     if (runner) railParts(box, (p, s) => add("runner", runner.name, p, s));
     if (!hinge) return;
-    const side = hinge.right ? -1 : 1,
-      plate = side * (t - 3);
-    const c = Math.cos(hinge.angle),
-      s = Math.sin(hinge.angle);
     const fixed = composeMatrix(
       matrix,
-      hingeFrame(hinge.sku, hinge.right, -hinge.angle, t),
+      hingeFrame(hinge.sku, hinge.right, -hinge.angle, t, 0, 0, 0, hinge.mount),
     );
-    const frame = hingeFrame(hinge.sku, hinge.right, hinge.angle, t);
+    const bars = hingeBars(hinge.right, hinge.angle, t, hinge.mount, hinge.sku);
     for (const hole of box.info?.drillHoles ?? []) {
       if (hole.kind !== "face" || hole.diameter < 30) continue;
       const { x, y } = hole;
       add("hinge", "чашка", [x, y, -3.5], [hole.diameter, hole.diameter, 7]);
       add("hinge", "фланец петли", [x, y, -1.6], [18, 57, 3]);
-      add("hinge", "планка", [plate + side * 2, y, -37], [4, 49, 19], fixed);
-      add(
-        "hinge",
-        "основание петли",
-        [plate + side * 6, y, -32],
-        [6, 17, 32],
-        fixed,
-      );
-      // Link from the moving cup to the stationary mounting plate, in closed coordinates.
-      const ax = c * x - s * 7 + frame[3],
-        az = frame[11] - s * x - c * 7;
-      const bx = plate + side * 9,
-        dx = bx - ax,
-        dz = -32 - az,
-        len = Math.hypot(dx, dz) || 0.001;
-      const link = composeMatrix(fixed, [
-        dz / len,
-        0,
-        dx / len,
-        (ax + bx) / 2,
-        0,
-        1,
-        0,
-        y,
-        -dx / len,
-        0,
-        dz / len,
-        (az - 32) / 2,
-      ]);
-      add("hinge", "плечо петли", [0, 0, 0], [13, 13, len], link);
+      for (const b of bars) {
+        const len = Math.hypot(b.dx, b.dz);
+        const link = composeMatrix(fixed, [
+          b.dz / len,
+          0,
+          b.dx / len,
+          b.x,
+          0,
+          1,
+          0,
+          y,
+          -b.dx / len,
+          0,
+          b.dz / len,
+          b.z,
+        ]);
+        add("hinge", b.name, [0, 0, 0], [b.w, b.h, len], link);
+      }
     }
   });
   return all;

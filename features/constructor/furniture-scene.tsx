@@ -584,7 +584,7 @@ export function FurnitureScene({
   const alpha = inspection && seeThrough ? opacity / 100 : 1;
   const holeCount = boxes.reduce((sum, box) => sum + (box.info?.drillHoles?.length ?? 0), 0);
   const fittings = [...new Set(boxes.flatMap((box) =>
-    box.importedHinge ? box.importedHinge.names : box.hinge ? [box.hinge.name] : box.runner ? [box.runner.name] : [],
+    box.importedHinge ? box.importedHinge.names : box.hinge ? [box.hinge.name + (box.hinge.mount ? ` · фасад ${box.thickness} мм, C ${box.hinge.mount.cupGap}, D ${box.hinge.mount.plateHeight}, наложение ${Number(box.hinge.mount.overlay.toFixed(2))} мм` : "")] : box.runner ? [box.runner.name] : [],
   ))];
   const hasOverlay = Boolean(overlay);
   const [expanded, setExpanded] = useState(false);

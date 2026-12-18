@@ -24,42 +24,7 @@ export const hingeDocs: Record<string, string> = {
   8022161:
     "https://nuomihome.com/product/luxuriance-series-three-section-force-damping-hinge/",
 };
-// Hettich 67_Intermat_9943_B125_D0.dxf linked from 9005604.
-// Door 19, C5, D0. Inner edge (317.6884,137.4842) -> (312.2871,114.3937).
-// Interpolate the inner corner. A fixed axis through these poses would
-// drive the corner into the carcass mid-swing. Inverse undoes the same pose.
-const theta = Math.atan2(6.1401, -17.9805);
-export function hingeFrame(
-  sku: string | undefined,
-  right: boolean,
-  a: number,
-  t: number,
-  x = 0,
-  y = 0,
-  z = 0,
-) {
-  const c = Math.cos(a),
-    s = Math.sin(a);
-  const cad = sku === "9005604";
-  const angle = Math.abs(a);
-  const dx = cad ? ((right ? -1 : 1) * 23.0905 * angle) / theta : -s * t;
-  const dz = cad ? (5.4013 * (1 - c)) / (1 - Math.cos(theta)) : (1 - c) * t;
-  const inverse = cad && (right ? a < 0 : a > 0);
-  return [
-    c,
-    0,
-    s,
-    x + (inverse ? -c * dx - s * dz : dx),
-    0,
-    1,
-    0,
-    y,
-    -s,
-    0,
-    c,
-    z + (inverse ? s * dx - c * dz : dz),
-  ];
-}
+export { hingeFrame } from "./hinge-linkage";
 // CAD top/side views. Longitudinal coordinate zero = first fixing at 37 mm.
 // Only the continuous straight sections are measured. Clamps and intermediate
 // stage position remain approximate. The opposite hand mirrors the left.
