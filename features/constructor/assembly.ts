@@ -10,6 +10,7 @@ import {
   type CabinetResult,
   type CabinetSpec,
 } from "../services/cabinet-builder";
+import { hingeArticles } from "../services/motion-profiles";
 import { hardwareHoles } from "../services/drilling-hardware";
 import {
   CONNECTOR_SYSTEMS,
@@ -82,6 +83,7 @@ export type FittingLine = {
   search: RegExp;
   manualSelection?: boolean;
   slideLength?: number;
+  hingeSku?: string;
   runnerId?: import("../services/hardware-systems").DrawerSystemId;
   requiredBrand?: string;
 };
@@ -464,7 +466,15 @@ function hardwareInfo(
     case "hinge": {
       const system = hingeSystem(hardware?.hinges);
       if (system.id === "standard") return {};
-      return { label: `Петля ${system.label}`, search: system.search };
+      const articles = hingeArticles[system.id];
+      const hingeSku =
+        articles.find((v) => v === hardware?.hingeSku) ?? articles[0];
+      return {
+        label: `Петля ${system.label} · ${hingeSku}`,
+        search: system.search,
+        hingeSku,
+        requiredBrand: system.brand,
+      };
     }
     case "hingePlate": {
       const plate = hingeSystem(hardware?.hinges).plate;

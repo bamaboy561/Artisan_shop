@@ -82,7 +82,8 @@ function matches(line: FittingLine, product: ConstructorFittingProduct) {
       return false;
   }
   const name = product.name;
-  if (line.manualSelection || !line.search.test(name)) return false;
+  const byArticle = line.key === "hinge" && line.hingeSku;
+  if (line.manualSelection || (byArticle ? line.hingeSku!==product.sku : !line.search.test(name))) return false;
   if (
     line.requiredBrand &&
     product.brand &&

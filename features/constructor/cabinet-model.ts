@@ -1,3 +1,4 @@
+import { hingeFrame, hingeArticles } from "../services/motion-profiles";
 // Объёмная модель корпуса из конструктора: те же детали, что уходят в
 // раскрой (features/services/cabinet-builder.ts), разложенные в
 // пространстве для просмотра в BazisViewer.
@@ -386,6 +387,7 @@ export function buildCabinetModel(
           right,
           out,
           length: drawers.slide,
+          system: system.id,
           name: system.label,
           recess: system.box?.bottomRecess,
           line: system.screwLine ?? h / 2,
@@ -584,8 +586,9 @@ export function buildCabinetModel(
       index * (result.doorWidth + (result.gaps?.between ?? DOOR_GAP));
     const hingeOnRight = (doors.length === 2 && index === 1) || singleRight;
     const a = hingeOnRight ? angle : -angle;
-    const cos = Math.cos(a);
-    const sin = Math.sin(a);
+    const articles = hingeArticles[hingeSystem(spec.hardware?.hinges).id];
+    const sku =
+      articles.find((v) => v === spec.hardware?.hingeSku) ?? articles[0];
     const hingeX = hingeOnRight ? left + result.doorWidth : left;
     // Выдвижной фасад карго уезжает вперёд вместе с корзиной.
     if (spec.pullOut && doors.length === 1) {
@@ -650,6 +653,7 @@ export function buildCabinetModel(
       motionKey,
       hinge: {
         name: hingeSystem(spec.hardware?.hinges).label,
+        sku,
         angle: a,
         degrees,
         right: hingeOnRight,
@@ -659,21 +663,7 @@ export function buildCabinetModel(
       sizeX: result.doorWidth,
       sizeY: result.doorHeight,
       thickness: frontT,
-      // Approximate a concealed hinge by pivoting at the outer face.
-      matrix: [
-        cos,
-        0,
-        sin,
-        hingeX - sin * frontT,
-        0,
-        1,
-        0,
-        doorBottom,
-        -sin,
-        0,
-        cos,
-        D + (1 - cos) * frontT,
-      ],
+      matrix: hingeFrame(sku, hingeOnRight, a, frontT, hingeX, doorBottom, D),
       tone: TONE_FACADE,
       info: info(door, "Дверь", facade),
     });
@@ -994,6 +984,7 @@ function kupeInterior(
           right,
           out: extension,
           length: drawers.slide,
+          system: system.id,
           name: system.label,
           recess: system.box?.bottomRecess,
           line: system.screwLine ?? h / 2,

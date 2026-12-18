@@ -1,22 +1,9 @@
+import { hingeFrame } from "../services/motion-profiles";
 import type { Change } from "../services/part-geometry";
 import type { InspectionBox } from "./inspection";
 import { composeMatrix, OPEN_DOOR_ANGLE } from "./cabinet-model";
 
 type Pose = { all: number; parts: Record<string, number> };
-const yaw = (a: number, x = 0, y = 0, t = 0) => [
-  Math.cos(a),
-  0,
-  Math.sin(a),
-  x - t * Math.sin(a),
-  0,
-  1,
-  0,
-  y,
-  -Math.sin(a),
-  0,
-  Math.cos(a),
-  t * (1 - Math.cos(a)),
-];
 const tilt = (a: number, x = 0, y = 0, t = 0) => [
   1,
   0,
@@ -107,9 +94,21 @@ export function resizeModel(
           matrix = composeMatrix(
             composeMatrix(
               box.matrix,
-              yaw(-box.hinge.angle, 0, 0, box.thickness),
+              hingeFrame(
+                box.hinge.sku,
+                box.hinge.right,
+                -box.hinge.angle,
+                box.thickness,
+              ),
             ),
-            yaw(right ? angle : -angle, left - x, bottom, box.thickness),
+            hingeFrame(
+              hinge.sku,
+              right,
+              hinge.angle,
+              box.thickness,
+              left - x,
+              bottom,
+            ),
           );
         } else {
           const parent =

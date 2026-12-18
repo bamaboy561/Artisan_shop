@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  hingeArticles,
+  hingeDocs,
+  runnerMotion,
+} from "../services/motion-profiles";
 import { inputClass } from "@/features/services/number-field";
 import { connectorModel } from "@/features/services/connector-models";
 import { openingAngle } from "../services/hardware-systems";
@@ -48,6 +53,8 @@ export function HardwarePicker({
     onChange({ ...current, ...patch });
   const drawer = DRAWER_SYSTEMS[current.drawers ?? "ball"];
   const hinge = HINGE_SYSTEMS[current.hinges ?? "standard"];
+  const articles = hingeArticles[hinge.id];
+  const sku = articles.find((v) => v === current.hingeSku) ?? articles[0];
   const liftSystem = LIFT_SYSTEMS[current.lift ?? "any"];
 
   return (
@@ -78,6 +85,46 @@ export function HardwarePicker({
           </span>
         </label>
       ) : null}
+      {drawers && drawer.id !== "ball" && (
+        <details className="text-xs text-[var(--muted)]">
+          <summary className="cursor-pointer">
+            Артикулы и ход направляющих
+          </summary>
+          <p>
+            В 3D показаны упрощённые профили. Перед изготовлением сверьте зазоры
+            и крепления с чертежом.
+          </p>
+          {drawer.lengths.map((n) => {
+            const m = runnerMotion(drawer.id, n);
+            return (
+              <p key={n} className="my-2">
+                {n} мм · {m.skus.join(" / ")} · ход {m.stroke} мм{" "}
+                {m.measured ? "по каталогу" : "расчётный"}{" "}
+                {m.source && (
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline"
+                    href={m.source}
+                  >
+                    Каталог
+                  </a>
+                )}{" "}
+                {m.profile && (
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline"
+                    href={m.profile.url}
+                  >
+                    CAD (ZIP)
+                  </a>
+                )}
+              </p>
+            );
+          })}
+        </details>
+      )}
       {hinges ? (
         <label className="grid gap-1 text-[12px] text-[var(--muted)]">
           Петли
@@ -85,7 +132,10 @@ export function HardwarePicker({
             className={inputClass}
             value={hinge.id}
             onChange={(event) =>
-              set({ hinges: event.target.value as typeof hinge.id })
+              set({
+                hinges: event.target.value as typeof hinge.id,
+                hingeSku: undefined,
+              })
             }
           >
             {HINGE_SYSTEM_ORDER.map((id) => (
@@ -100,6 +150,48 @@ export function HardwarePicker({
           </span>
         </label>
       ) : null}
+      {hinges && sku && (
+        <div className="grid gap-1 text-xs text-[var(--muted)]">
+          {articles.length > 1 ? (
+            <label>
+              Артикул петли
+              <select
+                className={inputClass}
+                value={sku}
+                onChange={(e) => set({ hingeSku: e.target.value })}
+              >
+                {articles.map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <span>Артикул {sku}</span>
+          )}
+          {hinge.id === "nuomi" && (
+            <span>
+              Проверьте планку и присадку по образцу. Для 8022061 и 8022161
+              комплектация различается.
+            </span>
+          )}
+          {sku === "9005604" && (
+            <span>
+              По двум положениям Intermat 9943 (фасад 19 мм, C5, D0). Для 9973
+              путь приближённый. Проверьте разметку 52 × 5,5 мм по упаковке.
+            </span>
+          )}
+          <a
+            href={hingeDocs[sku]}
+            target="_blank"
+            rel="noreferrer"
+            className="underline"
+          >
+            {hingeDocs[sku].endsWith(".zip")
+              ? "Чертёж производителя (ZIP)"
+              : "Материалы производителя"}
+          </a>
+        </div>
+      )}
       {shelves ? (
         <label className="grid gap-1 text-[12px] text-[var(--muted)]">
           Полкодержатели

@@ -233,3 +233,93 @@ test("Kitchen fittings do not jam on their mounts, handle collisions stop and re
   );
   assert.deepEqual(travel(stop.pose, closed, model)(1).reports, []);
 });
+
+import {
+  hingeFrame,
+  hingeArticles,
+  hingeDocs,
+  runnerMotion,
+} from "../features/services/motion-profiles";
+import { composeMatrix } from "../features/constructor/cabinet-model";
+test("Intermat DXF reference, mirrored motion and stationary plate through the swing", () => {
+  for (const right of [false, true]) {
+    const sign = right ? 1 : -1;
+    const m = hingeFrame(
+      "9005604",
+      right,
+      sign * Math.atan2(6.1401, -17.9805),
+      19,
+    );
+    assert.ok(
+      Math.abs(m[3] + sign * 23.0905) < 1e-6 && Math.abs(m[11] - 5.4013) < 1e-6,
+    );
+    for (let i = 0; i <= 110; i++) {
+      const angle = (sign * i * Math.PI) / 180;
+      const a = hingeFrame("9005604", right, angle, 19);
+      assert.ok(a[11] >= 0);
+      const fixed = composeMatrix(a, hingeFrame("9005604", right, -angle, 19));
+      fixed.forEach((v, j) =>
+        assert.ok(Math.abs(v - (j % 5 === 0 ? 1 : 0)) < 1e-8),
+      );
+    }
+  }
+});
+test("Every supported branded length resolves its own articles and evidence", () => {
+  const codes = new Set<string>();
+  for (const id of DRAWER_SYSTEM_ORDER) {
+    if (id === "ball") continue;
+    for (const n of DRAWER_SYSTEMS[id].lengths) {
+      const p = runnerMotion(id, n);
+      assert.ok(p.skus.length && p.source);
+      for (const sku of p.skus) {
+        assert.ok(!codes.has(sku));
+        codes.add(sku);
+      }
+      assert.equal(!!p.profile, id.startsWith("hettich-"));
+      assert.equal(
+        p.measured,
+        id === "samet-so-class" || id === "hettich-quadro-25-you",
+      );
+    }
+  }
+  assert.equal(codes.size, 42);
+  assert.equal(runnerMotion("hettich-quadro-25-you", 350).measured, false);
+  for (const sku of Object.values(hingeArticles).flat())
+    assert.ok(hingeDocs[sku]);
+});
+test("Selected variant reaches the door and Hettich rail plates remain stationary", () => {
+  for (const drawers of [
+    "hettich-actro-you",
+    "hettich-quadro-25-you",
+    "hettich-quadro-v6-you",
+  ] as const) {
+    const spec = {
+      ...k,
+      hardware: {
+        drawers,
+        hinges: "hettich-sensys" as const,
+        hingeSku: "9117734",
+      },
+    };
+    const res = buildKitchen(spec, 16, 18);
+    const pose = (doorOpen: number) =>
+      withFittings(
+        buildKitchenModel(spec, 16, res, { ...opts, doorOpen }),
+        kitchenHandlePlacement,
+      );
+    const start = pose(0),
+      end = pose(1);
+    assert.ok(start.some((b) => b.hinge?.sku === "9117734"));
+    const rails = (boxes: typeof start) =>
+      boxes.filter((b) => b.projection === "runner");
+    const a = rails(start),
+      b = rails(end);
+    assert.ok(a.length);
+    assert.deepEqual(a[0].matrix, b[0].matrix);
+    assert.equal(
+      a.length,
+      start.filter((v) => v.runner).length *
+        (drawers === "hettich-quadro-25-you" ? 5 : 6),
+    );
+  }
+});

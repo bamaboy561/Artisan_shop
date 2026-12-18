@@ -1,3 +1,4 @@
+import { hingeFrame, runnerMotion } from "../services/motion-profiles";
 import { composeMatrix, TONE_FACADE } from "./cabinet-model";
 import type { InspectionBox } from "./inspection";
 type Point = [number, number, number];
@@ -40,10 +41,79 @@ export function railParts(
   const center = front - length / 2;
   if (recess) {
     const x = outer + sign * (box.sizeX + 11);
-    bar([outer - sign * 3, line, center - out], [4, 20, length], steel);
-    bar([x, -5, center - out], [21, 7, length], graphite);
-    bar([x, 1, center - out / 2], [18, 6, length - 8], steel);
-    bar([x, recess - 4, center], [16, 7, length - 12], silver);
+    const profile = runnerMotion(runner.system, length).profile;
+    if (profile) {
+      const actro = !!profile.middle,
+        partial = runner.system === "hettich-quadro-25-you";
+      // EB21. Depth from front edge, height from fixing line.
+      function section(
+        offset: number,
+        w: number,
+        top: number,
+        h: number,
+        start: number,
+        end: number,
+        lag: number,
+        color: number,
+      ) {
+        bar(
+          [
+            outer + sign * (box.sizeX - 21 + offset + w / 2),
+            line + top - h / 2,
+            front - 37 - (start + end) / 2 - lag,
+          ],
+          [w, h, end - start],
+          color,
+        );
+      }
+      const start = actro ? -32.5 : partial ? -29 : -29.5;
+      section(
+        0,
+        actro ? 2.5 : 1.75,
+        actro ? 14.31 : partial ? 5.65 : 8.05,
+        actro ? 34 : 29,
+        start,
+        profile.end,
+        out,
+        steel,
+      );
+      section(
+        0,
+        actro ? 40 : 33,
+        -21,
+        actro ? 15.69 : partial ? 6.37 : 14.75,
+        start,
+        profile.end,
+        out,
+        graphite,
+      );
+      if (!partial)
+        section(
+          21,
+          actro ? 26 : 14,
+          -14.6,
+          actro ? 18 : 10,
+          actro ? -10.85 : -16.6,
+          profile.middle ?? length - 34.5,
+          out / 2,
+          steel,
+        );
+      section(
+        21,
+        actro ? 32 : partial ? 14 : 14.496,
+        -9.5,
+        actro ? 21 : partial ? 14 : 14.5,
+        actro ? -31.7 : partial ? -33 : -16.6,
+        length - (actro ? 34.2 : partial ? 37.7 : 34.5),
+        0,
+        silver,
+      );
+    } else {
+      bar([outer - sign * 3, line, center - out], [4, 20, length], steel);
+      bar([x, -5, center - out], [21, 7, length], graphite);
+      bar([x, 1, center - out / 2], [18, 6, length - 8], steel);
+      bar([x, recess - 4, center], [16, 7, length - 12], silver);
+    }
     bar([x + sign * 12, 1, front - 45], [34, 15, 47], graphite);
     bar([x + sign * 25, -6, front - 42], [11, 5, 32], 0xe77427);
   } else {
@@ -134,20 +204,11 @@ export function withFittings(
       plate = side * (t - 3);
     const c = Math.cos(hinge.angle),
       s = Math.sin(hinge.angle);
-    const fixed = composeMatrix(matrix, [
-      c,
-      0,
-      -s,
-      s * t,
-      0,
-      1,
-      0,
-      0,
-      s,
-      0,
-      c,
-      t * (1 - c),
-    ]);
+    const fixed = composeMatrix(
+      matrix,
+      hingeFrame(hinge.sku, hinge.right, -hinge.angle, t),
+    );
+    const frame = hingeFrame(hinge.sku, hinge.right, hinge.angle, t);
     for (const hole of box.info?.drillHoles ?? []) {
       if (hole.kind !== "face" || hole.diameter < 30) continue;
       const { x, y } = hole;
@@ -162,8 +223,8 @@ export function withFittings(
         fixed,
       );
       // Link from the moving cup to the stationary mounting plate, in closed coordinates.
-      const ax = c * x - s * (7 + t),
-        az = t - s * x - c * (7 + t);
+      const ax = c * x - s * 7 + frame[3],
+        az = frame[11] - s * x - c * 7;
       const bx = plate + side * 9,
         dx = bx - ax,
         dz = -32 - az,

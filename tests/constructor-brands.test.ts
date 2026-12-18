@@ -63,3 +63,28 @@ test("chosen brand wins, missing items fall back to any brand", () => {
     "Петля Boyard накладная",
   );
 });
+
+import { kitchenFittings } from "../features/constructor/assembly";
+import {
+  buildKitchen,
+  KITCHEN_DEFAULTS,
+} from "../features/services/kitchen-builder";
+test("Kitchen hinge variant must match by article even if another Sensys has the same title", () => {
+  const kitchen = buildKitchen(
+    {
+      ...KITCHEN_DEFAULTS,
+      hardware: { hinges: "hettich-sensys", hingeSku: "9117734" },
+    },
+    16,
+  );
+  const line = kitchenFittings(kitchen, 16).find((l) => l.key === "hinge")!;
+  assert.equal(line.hingeSku, "9117734");
+  const same = product("Петля Hettich Sensys 8645i накладная", "Hettich");
+  const wrong = [same, { ...same, sku: "9071205" }];
+  assert.equal(matchFittingProduct(line, wrong).product, null);
+  assert.equal(
+    matchFittingProduct(line, [...wrong, { ...same, sku: "9117734" }]).product
+      ?.sku,
+    "9117734",
+  );
+});

@@ -1,3 +1,4 @@
+import { runnerMotion } from "./motion-profiles";
 // Системы фурнитуры, которые продаёт магазин: от выбранной системы
 // зависят размеры коробов ящиков, глубина корпуса, сверловка петель и
 // товары в списке фурнитуры. Цифры — из каталогов производителей
@@ -538,6 +539,7 @@ export function liftSystemProblem(id: LiftSystemId, height: number) {
 export type CabinetHardware = {
   drawers?: DrawerSystemId;
   hinges?: HingeSystemId;
+  hingeSku?: string;
   shelves?: ShelfSupportId;
   lift?: LiftSystemId;
   connector?: ConnectorId;
@@ -556,9 +558,6 @@ const angles: Record<HingeSystemId, number> = {
 export const openingAngle = (id?: HingeSystemId) => angles[hingeSystem(id).id];
 // Hettich CVD_Runners_Cat_Master_Complete_LR, p.35, NL / EL (mm).
 // Use the nominal envelope where the supplier gives no measured stroke.
-const loss: Record<number, number> = { 400: 74, 450: 95, 500: 105 };
 export function runnerStroke(id: DrawerSystemId | undefined, nl: number) {
-  // SAMET 1599208994418c.pdf p.97: SO CLASS Soft Close 46, Slide Travel
-  if (id === "samet-so-class" && (nl === 350 || nl === 400)) return nl - 15;
-  return id === "hettich-quadro-25-you" ? nl - (loss[nl] ?? 0) : nl;
+  return runnerMotion(id, nl).stroke;
 }

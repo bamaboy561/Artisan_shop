@@ -1,3 +1,4 @@
+import {hingeFrame} from "../services/motion-profiles";
 import {railParts} from "./fitting-envelope";
 import * as THREE from "three";
 import type { BazisViewerBox } from "@/components/bazis/bazis-viewer";
@@ -8,11 +9,11 @@ export type InspectionBox = BazisViewerBox & {
   fittingOwner?:number;
   projection?:'handle'|'hinge'|'runner';
   importedHinge?: import("@/features/bazis/preview-motion").DoorMotion;
-  hinge?: { name: string; right: boolean; degrees?:number; angle: number };
+  hinge?: { sku?:string; name: string; right: boolean; degrees?:number; angle: number };
   // Полку или перегородку можно тянуть пальцем: axis — ось детали, вдоль
   // которой она двигается (y — высота, x — вдоль ширины корпуса).
   handle?: { kind: "shelf" | "partition"; index: number; axis: "x" | "y" };
-  runner?: {
+  runner?: { system?:import("../services/hardware-systems").DrawerSystemId;
     name: string; right: boolean; out: number; length: number;
     recess?: number; line: number;
   };
@@ -150,7 +151,8 @@ export function inspectionLayer() {
         if (!targets.has("hinge")) targets.set("hinge", at([x,y,z]).multiplyScalar(0.001));
         // Чашка с фасадом, планка на неподвижной боковине, плечо между ними.
         const side = hinge.right ? -1 : 1;
-        const fixed = base.clone().multiply(new THREE.Matrix4().makeTranslation(0,0,box.thickness)).multiply(new THREE.Matrix4().makeRotationY(-hinge.angle)).multiply(new THREE.Matrix4().makeTranslation(0,0,-box.thickness));
+        const u = hingeFrame(hinge.sku,hinge.right,-hinge.angle,box.thickness);
+        const fixed = base.clone().multiply(new THREE.Matrix4().set(u[0],0,u[2],u[3],0,1,0,0,u[8],0,u[10],u[11],0,0,0,1));
         const plate = side * (box.thickness - 3);
         bar([plate + side * 2, y, -37], [4, 49, 19], silver, fixed);
         bar([plate + side * 6, y, -32], [6, 17, 32], steel, fixed);
