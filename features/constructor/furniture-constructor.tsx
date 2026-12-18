@@ -3,6 +3,7 @@ import { SceneDimensions } from "./scene-dimensions";
 import { resizeWardrobeModule } from "./linked-dimensions";
 import { geometryFor, review } from "../services/part-geometry";
 import { GeometryPanel } from "./geometry-panel";
+import { withFittings } from "./fitting-envelope";
 import { checkMotion } from "./motion-check";
 import { recalculate } from "./geometry-drilling";
 import { ProductionCheck, productionCheck } from "./production-check";
@@ -624,7 +625,7 @@ export function FurnitureConstructor({
   // двери» сдвигает передние.
   const kupeDoors = result.kupe?.doors;
   const slideSpan = kupeDoors ? kupeDoors.width - kupeDoors.overlap : 1;
-  const interactive = useMemo<MotionModel>(
+  const sceneModel = useMemo<MotionModel>(
     () => (position) =>
       resizeModel(
         buildCabinetModel(spec, thickness, result, {
@@ -658,6 +659,18 @@ export function FurnitureConstructor({
       facadeDecor,
       geo,
     ],
+  );
+  const interactive = useMemo<MotionModel>(
+    () => (position) =>
+      withFittings(
+        geo.drilling.display(sceneModel(position)),
+        spec.kind === "wall"
+          ? "bottom"
+          : spec.kind === "base"
+            ? "top"
+            : "middle",
+      ),
+    [geo, sceneModel, spec.kind],
   );
   const {
     pose,
@@ -699,17 +712,26 @@ export function FurnitureConstructor({
       : [undefined];
     const motion = shifts.flatMap((kupeShift) =>
       checkMotion((doorOpen) =>
-        resizeModel(
-          buildCabinetModel(spec, thickness, result, {
-            kupeShift,
-            doorOpen,
-            fullTravel: true,
-            facadeThickness: faceT,
-            bodyMaterial: "",
-            facadeMaterial: "",
-          }),
-          geo.changes,
-          { all: doorOpen, parts: {} },
+        withFittings(
+          geo.drilling.display(
+            resizeModel(
+              buildCabinetModel(spec, thickness, result, {
+                kupeShift,
+                doorOpen,
+                fullTravel: true,
+                facadeThickness: faceT,
+                bodyMaterial: "",
+                facadeMaterial: "",
+              }),
+              geo.changes,
+              { all: doorOpen, parts: {} },
+            ),
+          ),
+          spec.kind === "wall"
+            ? "bottom"
+            : spec.kind === "base"
+              ? "top"
+              : "middle",
         ),
       ),
     );
@@ -720,8 +742,8 @@ export function FurnitureConstructor({
     );
   }, [kupeDoors, geo, spec, thickness, result, faceT]);
   const boxes = useMemo(
-    () => geo.drilling.display(interactive(pose)),
-    [interactive, geo, pose],
+    () => geo.drilling.display(sceneModel(pose)),
+    [sceneModel, geo, pose],
   );
   const tones = useMemo(() => {
     const list: SceneTone[] = [];

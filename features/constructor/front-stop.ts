@@ -1,5 +1,5 @@
 import type { InspectionBox } from "./inspection";
-import { volume, intersects } from "./motion-check";
+import { volume, intersects, installation } from "./motion-check";
 
 export type Pose = { all: number; parts: Record<string, number> };
 export type MotionModel = (pose: Pose) => InspectionBox[];
@@ -57,19 +57,39 @@ function contacts(
 ) {
   const hits: Hit[] = [];
   const volumes = boxes.map(volume);
-  for (let i = 0; i < boxes.length; i++) {
-    const key = boxes[i].motionKey;
-    if (!key || !active.has(key)) continue;
-    for (let j = 0; j < boxes.length; j++) {
-      const other = boxes[j];
+
+  // Sweep along X, then reject disjoint Y/Z intervals before testing rotated solids.
+  const order = volumes
+    .map(({ center, radius }, i) => ({
+      i,
+      lo: center[0] - radius[0],
+      hi: center[0] + radius[0],
+      moving: active.has(boxes[i].motionKey ?? ""),
+    }))
+    .sort((a, b) => a.lo - b.lo);
+  for (let a = 0; a < order.length; a++) {
+    const u = order[a],
+      v = volumes[u.i];
+    for (let b = a + 1; b < order.length && order[b].lo < u.hi; b++) {
+      const w = order[b];
+      if (!u.moving && !w.moving) continue;
+      const z = volumes[w.i];
       if (
-        (!other.motionKey && !other.info) ||
-        key === other.motionKey ||
-        (other.motionKey && active.has(other.motionKey) && i > j)
+        Math.abs(v.center[1] - z.center[1]) >= v.radius[1] + z.radius[1] ||
+        Math.abs(v.center[2] - z.center[2]) >= v.radius[2] + z.radius[2]
       )
         continue;
-      if (intersects(volumes[i], volumes[j]) && !ignore.has(pairKey(i, j)))
-        hits.push({ i, j });
+      const first = u.moving && (!w.moving || u.i < w.i);
+      const i = first ? u.i : w.i,
+        j = first ? w.i : u.i,
+        other = boxes[j];
+      if (
+        (!other.motionKey && !other.info) ||
+        boxes[i].motionKey === other.motionKey ||
+        installation(boxes[i], other)
+      )
+        continue;
+      if (intersects(v, z) && !ignore.has(pairKey(i, j))) hits.push({ i, j });
     }
   }
   return hits;
@@ -161,13 +181,20 @@ export function travel(from: Pose, target: Pose, model: MotionModel) {
           if (k && active.delete(k)) stops.set(k, position(safe, k));
         reports.push({
           keys: [key, other].filter(Boolean),
-          indices: [i, j],
+          indices: [a.fittingOwner ?? i, b.fittingOwner ?? j],
           pair: describe(a) + " и " + describe(b),
-          advice: advice(
-            key,
-            other,
-            !!other && Math.abs(position(safe, other)) > 0.001,
-          ),
+          advice: [a.projection, b.projection].includes("handle")
+            ? "Проверьте вылет ручки. Сместите её или подберите врезную модель."
+            : [a.projection, b.projection].includes("hinge")
+              ? "Проверьте отступ петли от полок и ящиков и положение монтажной планки."
+              : [a.projection, b.projection].includes("runner") &&
+                  ![key, other].some((k) => k.startsWith("slide/"))
+                ? "Проверьте боковой зазор, высоту направляющей и полный ход ящика."
+                : advice(
+                    key,
+                    other,
+                    !!other && Math.abs(position(safe, other)) > 0.001,
+                  ),
           at: Math.round(Math.abs(position(safe, key)) * 100),
         });
       }

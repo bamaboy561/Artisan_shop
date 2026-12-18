@@ -7,6 +7,7 @@ import {
   type GeometrySettings,
 } from "../services/part-geometry";
 import { GeometryPanel } from "./geometry-panel";
+import { withFittings } from "./fitting-envelope";
 import { checkMotion } from "./motion-check";
 import { recalculate } from "./geometry-drilling";
 import { ProductionCheck, productionCheck } from "./production-check";
@@ -481,17 +482,22 @@ export function KitchenConstructor({
     () =>
       productionCheck(
         checkMotion((doorOpen) =>
-          resizeModel(
-            buildKitchenModel(spec, thickness, result, {
-              doorOpen,
-              facadeThickness,
-              fullTravel: true,
-              walls: true,
-              bodyMaterial: "",
-              facadeMaterial: "",
-            }),
-            geo.changes,
-            { all: doorOpen, parts: {} },
+          withFittings(
+            geo.drilling.display(
+              resizeModel(
+                buildKitchenModel(spec, thickness, result, {
+                  doorOpen,
+                  facadeThickness,
+                  fullTravel: true,
+                  walls: true,
+                  bodyMaterial: "",
+                  facadeMaterial: "",
+                }),
+                geo.changes,
+                { all: doorOpen, parts: {} },
+              ),
+            ),
+            kitchenHandlePlacement,
           ),
         ),
         geo.drilling.errors,
@@ -508,7 +514,7 @@ export function KitchenConstructor({
       : geo.review;
   const [editPart, setEditPart] = useState<KitchenPiece | null>(null);
   const walls = kitchenWalls(spec);
-  const interactive = useMemo<MotionModel>(
+  const sceneModel = useMemo<MotionModel>(
     () => (position) =>
       resizeModel(
         buildKitchenModel(spec, thickness, result, {
@@ -525,6 +531,14 @@ export function KitchenConstructor({
       ),
     [spec, thickness, result, bodyDecor, facadeDecor, facadeThickness, geo],
   );
+  const interactive = useMemo<MotionModel>(
+    () => (position) =>
+      withFittings(
+        geo.drilling.display(sceneModel(position)),
+        kitchenHandlePlacement,
+      ),
+    [geo, sceneModel],
+  );
   const {
     pose,
     target: frontTarget,
@@ -533,8 +547,8 @@ export function KitchenConstructor({
     contacts,
   } = useFrontMotion(DOOR_ANIMATION_MS, interactive);
   const boxes = useMemo(
-    () => geo.drilling.display(interactive(pose)),
-    [interactive, geo, pose],
+    () => geo.drilling.display(sceneModel(pose)),
+    [sceneModel, geo, pose],
   );
   const doorsOpen = boxes.some(
     (box) =>

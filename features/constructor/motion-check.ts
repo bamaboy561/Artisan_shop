@@ -52,7 +52,16 @@ type Track = {
   hi: number[];
 };
 const steps = 40;
-export type MotionIssue = { text: string; simultaneous: boolean };
+export type MotionIssue = {
+  text: string;
+  simultaneous: boolean;
+  review?: boolean;
+};
+// The approximate hinge swings through its own mounting panel. Its fit to fixed
+// parts needs a separate installation review, not a stop at zero travel.
+export function installation(a: InspectionBox, b: InspectionBox) {
+  return a.projection === "hinge" && !b.motionKey;
+}
 export function checkMotion(
   model: (open: number) => InspectionBox[],
 ): MotionIssue[] {
@@ -69,7 +78,10 @@ export function checkMotion(
   const unknown = [
     conflict("Не удалось проверить весь ход фасадов. Проверьте геометрию."),
   ];
-  if (tracks.length > 1500 || tracks.filter((t) => t.key).length > 400)
+  if (
+    tracks.length > 3000 ||
+    closed.filter((b) => b.motionKey && !b.projection).length > 400
+  )
     return unknown;
   for (let step = 0; step <= steps; step++) {
     const boxes =
@@ -91,6 +103,8 @@ export function checkMotion(
       }
     }
   }
+  const review = new Set<string>();
+  const earliest = new Map<string, number>();
   const hits = new Map<string, string>(),
     warnings = new Map<string, string>();
   const label = (t: Track, i: number) =>
@@ -112,14 +126,24 @@ export function checkMotion(
       )
         continue;
       const id = [p.key, q.key || q.name].sort().join("|");
-      if (hits.has(id)) continue;
+      if (installation(closed[a], closed[b])) {
+        if (
+          !/боковина (левая|правая)$/i.test(q.name) &&
+          p.poses.some((v) => intersects(v, q.poses[0]))
+        )
+          review.add("Сверьте монтаж: " + p.name + " и " + q.name);
+        continue;
+      }
+      const until = earliest.get(id) ?? steps + 1;
       // Closed neighbours have priority over conflicts that need two open fronts.
-      for (let k = 0; k <= steps; k++) {
+      for (let k = 0; k < until; k++) {
         if (intersects(p.poses[k], q.poses[0])) {
+          earliest.set(id, k);
           hits.set(id, label(p, k) + " и " + label(q, 0));
           break;
         }
         if (q.key && intersects(p.poses[0], q.poses[k])) {
+          earliest.set(id, k);
           hits.set(id, label(p, 0) + " и " + label(q, k));
           break;
         }
@@ -141,6 +165,7 @@ export function checkMotion(
   }
   return [
     ...[...hits.values()].map(conflict),
+    ...[...review].map((text) => ({ text, simultaneous: false, review: true })),
     ...[...warnings]
       .filter(([key]) => !hits.has(key))
       .map(([, text]) => ({ text, simultaneous: true })),

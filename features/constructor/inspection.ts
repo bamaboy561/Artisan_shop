@@ -1,11 +1,14 @@
+import {railParts} from "./fitting-envelope";
 import * as THREE from "three";
 import type { BazisViewerBox } from "@/components/bazis/bazis-viewer";
 
 export type InspectionBox = BazisViewerBox & {
   lengthAlongX?: boolean;
   motionKey?: string;
+  fittingOwner?:number;
+  projection?:'handle'|'hinge'|'runner';
   importedHinge?: import("@/features/bazis/preview-motion").DoorMotion;
-  hinge?: { name: string; right: boolean; angle: number };
+  hinge?: { name: string; right: boolean; degrees?:number; angle: number };
   // Полку или перегородку можно тянуть пальцем: axis — ось детали, вдоль
   // которой она двигается (y — высота, x — вдоль ширины корпуса).
   handle?: { kind: "shelf" | "partition"; index: number; axis: "x" | "y" };
@@ -165,24 +168,9 @@ export function inspectionLayer() {
         rails.add(new THREE.Matrix4().compose(a.lerp(b, 0.5), rotation, scale([13,length,10])), silver);
       }
       if (!hardware || !runner) continue;
-      const { right, out, length, recess, line } = runner;
-      const sign = right ? -1 : 1;
-      const outer = right ? box.sizeX : 0;
-      const front = box.thickness;
-      const center = front - length / 2;
-      if (recess) {
-        const x = outer + sign * (box.sizeX + 11);
-        bar([outer - sign*3, line, center-out], [4,20,length], steel);
-        bar([x, -5, center-out], [21,7,length], graphite);
-        bar([x, 1, center-out/2], [18,6,length-8], steel);
-        bar([x, recess-4, center], [16,7,length-12], silver);
-        bar([x+sign*12, 1, front-45], [34,15,47], graphite);
-        bar([x+sign*25, -6, front-42], [11,5,32], 0xe77427);
-      } else {
-        bar([outer-sign*11, line, center-out], [4,44,length], steel);
-        bar([outer-sign*7, line, center-out/2], [4,31,length-5], silver);
-        bar([outer-sign*3, line, center], [5,20,length-9], graphite);
-      }
+      const {right,out,line}=runner;
+      const outer=right?box.sizeX:0,front=box.thickness;
+      railParts(box,bar);
       if (out > mostOpen) {
         mostOpen = out;
         targets.set("runner", at([outer,line,front-70]).multiplyScalar(0.001));

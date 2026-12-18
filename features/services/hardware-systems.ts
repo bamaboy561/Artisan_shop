@@ -141,8 +141,8 @@ export const DRAWER_SYSTEMS: Record<DrawerSystemId, DrawerSystem> = {
   },
   "hettich-quadro-25-you": {
     id: "hettich-quadro-25-you",
-    label: "Hettich Quadro 25 YOU S, скрытые 25 кг",
-    hint: "Под дном, с доводчиком, нагрузка до 25 кг. Короб уже проёма на 42 мм внутри.",
+    label: "Hettich Quadro 25 YOU S, частичное выдвижение 25 кг",
+    hint: "Ход 326 / 355 / 395 мм при длине 400 / 450 / 500 мм. Короб уже проёма на 42 мм внутри.",
     ...hettichYou,
     catch: quadroCatch,
     lengths: [400, 450, 500],
@@ -542,3 +542,23 @@ export type CabinetHardware = {
   lift?: LiftSystemId;
   connector?: ConnectorId;
 };
+
+// Terminal angles for the overlay variants, not pivot offsets or a linkage model.
+// SAMET Master /en-EN/detail/412/, Star /us-EN/services/support.
+const angles: Record<HingeSystemId, number> = {
+  standard: 100,
+  "hettich-sensys": 110,
+  "hettich-intermat": 110,
+  "samet-master": 110,
+  "samet-star": 110,
+  nuomi: 105,
+};
+export const openingAngle = (id?: HingeSystemId) => angles[hingeSystem(id).id];
+// Hettich CVD_Runners_Cat_Master_Complete_LR, p.35, NL / EL (mm).
+// Use the nominal envelope where the supplier gives no measured stroke.
+const loss: Record<number, number> = { 400: 74, 450: 95, 500: 105 };
+export function runnerStroke(id: DrawerSystemId | undefined, nl: number) {
+  // SAMET 1599208994418c.pdf p.97: SO CLASS Soft Close 46, Slide Travel
+  if (id === "samet-so-class" && (nl === 350 || nl === 400)) return nl - 15;
+  return id === "hettich-quadro-25-you" ? nl - (loss[nl] ?? 0) : nl;
+}

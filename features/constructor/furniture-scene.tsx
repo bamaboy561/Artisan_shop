@@ -166,9 +166,7 @@ function parquetTexture() {
   texture.repeat.set(24 / 1.44, 24 / 1.44);
   return texture;
 }
-const HANDLE_LENGTH = 160;
-const HANDLE_FROM_EDGE = 45;
-const HANDLE_FROM_END = 90;
+import {handlePosition,HANDLE_LENGTH} from "./fitting-envelope";
 
 // Фото с другого сайта WebGL не возьмёт без CORS, поэтому идём через
 // оптимизатор картинок Next на своём домене. Качество только 75: Next 16
@@ -311,20 +309,7 @@ function boxMatrix(box: BazisViewerBox) {
 }
 
 function handleMatrix(box: BazisViewerBox, placement: HandlePlacement) {
-  // Ручка у края, противоположного петлям. Петли на x = 0 детали.
-  const hingeAtStart = box.x >= 0;
-  const x = hingeAtStart
-    ? box.x + box.sizeX - HANDLE_FROM_EDGE
-    : box.x + HANDLE_FROM_EDGE;
-  const y =
-    box.y +
-    (placement === "top"
-      ? box.sizeY - HANDLE_FROM_END - HANDLE_LENGTH / 2
-      : placement === "bottom"
-        ? HANDLE_FROM_END + HANDLE_LENGTH / 2
-        : Math.min(box.sizeY / 2, 1000));
-  // Фасад ящика (шире, чем выше): ручка лёжа по центру.
-  const drawerFront = box.sizeX > box.sizeY * 1.2;
+  const {x,y,drawerFront}=handlePosition(box,placement);
   const m = box.matrix;
   const placementMatrix = new THREE.Matrix4().set(
     m[0],

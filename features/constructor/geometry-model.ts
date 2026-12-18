@@ -1,6 +1,6 @@
 import type { Change } from "../services/part-geometry";
 import type { InspectionBox } from "./inspection";
-import { TONE_PLAIN, composeMatrix, OPEN_DOOR_ANGLE } from "./cabinet-model";
+import { composeMatrix, OPEN_DOOR_ANGLE } from "./cabinet-model";
 
 type Pose = { all: number; parts: Record<string, number> };
 const yaw = (a: number, x = 0, y = 0, t = 0) => [
@@ -86,28 +86,31 @@ export function resizeModel(
       let matrix = box.matrix,
         x = left,
         y = bottom,
-        motionKey = box.motionKey;
+        motionKey = box.motionKey,
+        hinge = box.hinge;
       if (split && (box.hinge || lift)) {
         motionKey = box.motionKey + "/leaf/" + c.label;
         const open = pose?.parts[motionKey] ?? pose?.all ?? 0;
         const angle =
-          (Math.min(1, Math.max(0, open)) * OPEN_DOOR_ANGLE * Math.PI) / 180;
+          (Math.min(1, Math.max(0, open)) *
+            (box.hinge?.degrees ?? OPEN_DOOR_ANGLE) *
+            Math.PI) /
+          180;
         // Undo only the original door rotation in module coordinates. Wall transforms remain intact.
         if (box.hinge) {
           const right = change.cells.some((other) => other.x !== c.x)
             ? c.x + c.width / 2 > (change.edit?.width ?? box.sizeX) / 2
             : box.hinge.right;
-          if (angle !== 0 || box.hinge.angle !== 0) {
-            x = right ? -c.width : 0;
-            y = 0;
-            matrix = composeMatrix(
-              composeMatrix(
-                box.matrix,
-                yaw(-box.hinge.angle, 0, 0, box.thickness),
-              ),
-              yaw(right ? angle : -angle, left - x, bottom, box.thickness),
-            );
-          }
+          hinge = { ...box.hinge, right, angle: right ? angle : -angle };
+          x = right ? -c.width : 0;
+          y = 0;
+          matrix = composeMatrix(
+            composeMatrix(
+              box.matrix,
+              yaw(-box.hinge.angle, 0, 0, box.thickness),
+            ),
+            yaw(right ? angle : -angle, left - x, bottom, box.thickness),
+          );
         } else {
           const parent =
             (Math.min(
@@ -138,8 +141,7 @@ export function resizeModel(
         sizeX: size[0],
         sizeY: size[1],
         thickness: size[2],
-        tone: change.cells.length > 1 ? TONE_PLAIN : box.tone,
-        hinge: undefined,
+        hinge,
         grooves: undefined,
         info: {
           ...info,

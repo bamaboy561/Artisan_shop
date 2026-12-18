@@ -103,15 +103,19 @@ test("Sliding door stops at an extended internal drawer", () => {
   const spec: CabinetSpec = { kind: "kupe", ...CABINET_KINDS.kupe.defaults };
   const result = buildCabinet(spec, 16),
     doors = result.kupe!.doors;
+  assert.equal(result.drawers?.inset, 36);
   const shift = slideKupeDoor(doors, [], 0)[0];
   const model: MotionModel = ({ parts }) =>
-    buildCabinetModel(spec, 16, result, {
-      ...opts,
-      interactiveSlides: true,
-      doorOpen: 0,
-      frontOpen: parts,
-      kupeShift: [shift * (parts["slide/0"] ?? 0), 0],
-    });
+    withFittings(
+      buildCabinetModel(spec, 16, result, {
+        ...opts,
+        interactiveSlides: true,
+        doorOpen: 0,
+        frontOpen: parts,
+        kupeShift: [shift * (parts["slide/0"] ?? 0), 0],
+      }),
+      "middle",
+    );
   const key = model(closed).find((b) => b.runner)!.motionKey!;
   const open = { all: 0, parts: { "slide/0": 1 } };
   assert.deepEqual(travel(closed, open, model)(1).reports, []);
@@ -120,4 +124,112 @@ test("Sliding door stops at an extended internal drawer", () => {
   const hit = travel(extended, { all: 0, parts: { [key]: 1 } }, model)(1);
   assert.ok(hit.reports.length);
   assert.match(hit.reports[0].advice, /задвиньте/);
+});
+
+import { withFittings } from "../features/constructor/fitting-envelope";
+import { kitchenHandlePlacement } from "../features/constructor/kitchen-model";
+import { checkMotion } from "../features/constructor/motion-check";
+import {
+  runnerStroke,
+  openingAngle,
+  HINGE_SYSTEM_ORDER,
+  DRAWER_SYSTEM_ORDER,
+  DRAWER_SYSTEMS,
+} from "../features/services/hardware-systems";
+test("Each hinge selection reaches its rated or generic terminal angle, mirrored on the other side", () => {
+  assert.deepEqual(
+    HINGE_SYSTEM_ORDER.map(openingAngle),
+    [100, 110, 110, 110, 110, 105],
+  );
+  for (const hinges of HINGE_SYSTEM_ORDER) {
+    const spec = { ...k, hardware: { hinges } },
+      res = buildKitchen(spec, 16, 18);
+    const doors = buildKitchenModel(spec, 16, res, {
+      ...opts,
+      doorOpen: 1,
+    }).filter((b) => b.hinge);
+    assert.ok(
+      doors.some((b) => b.hinge!.right) && doors.some((b) => !b.hinge!.right),
+    );
+    for (const d of doors)
+      assert.ok(
+        Math.abs(
+          (d.hinge!.angle * 180) / Math.PI -
+            (d.hinge!.right ? 1 : -1) * openingAngle(hinges),
+        ) < 0.001,
+      );
+  }
+});
+test("Quadro 25 YOU and SO CLASS use catalog travel; other systems retain their nominal envelope", () => {
+  for (const id of DRAWER_SYSTEM_ORDER) {
+    const values = DRAWER_SYSTEMS[id].lengths.map((n) => runnerStroke(id, n));
+    assert.deepEqual(
+      values,
+      id === "samet-so-class"
+        ? [335, 385, 450, 500]
+        : id === "hettich-quadro-25-you"
+          ? [326, 355, 395]
+          : DRAWER_SYSTEMS[id].lengths,
+    );
+  }
+  const spec = {
+      ...k,
+      hardware: { drawers: "hettich-quadro-25-you" as const },
+    },
+    res = buildKitchen(spec, 16, 18);
+  const rails = buildKitchenModel(spec, 16, res, {
+    ...opts,
+    doorOpen: 1,
+  }).filter((b) => b.runner);
+  assert.ok(rails.length);
+  for (const b of rails) assert.equal(b.runner!.out, 395);
+});
+test("Handle touches before front, maps to owner, leaves space between posts and disappears on plain fronts", () => {
+  const model: MotionModel = ({ all, parts }) =>
+    withFittings(
+      [
+        {
+          ...box(0, 0, "A"),
+          sizeX: 400,
+          sizeY: 200,
+          tone: 1,
+          matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 100 * (parts.A ?? all)],
+        },
+        { ...box(195, 95), matrix: [1, 0, 0, 195, 0, 1, 0, 95, 0, 0, 1, 92] },
+      ],
+      "top",
+    );
+  const m = model(closed);
+  assert.equal(m.length, 5);
+  assert.equal(withFittings([{ ...m[0], tone: 8 }], "top").length, 1);
+  const stop = travel(closed, all, model)(1);
+  assert.ok(Math.abs(stop.pose.parts.A - 0.4) < 0.001);
+  assert.deepEqual(stop.reports[0].indices, [0, 1]);
+  assert.match(stop.reports[0].advice, /ручки/);
+  assert.match(
+    checkMotion((all) => model({ all, parts: {} }))[0].text,
+    /ручка/,
+  );
+  assert.deepEqual(travel(stop.pose, closed, model)(1).reports, []);
+});
+test("Kitchen fittings do not jam on their mounts, handle collisions stop and release", () => {
+  const model: MotionModel = (p) =>
+    withFittings(kitchen(p), kitchenHandlePlacement);
+  const b = model(closed);
+  for (const kind of ["handle", "hinge", "runner"])
+    assert.ok(b.some((x) => x.projection === kind));
+  assert.deepEqual(
+    checkMotion((all) => model({ all, parts: {} })).filter(
+      (x) => !x.simultaneous && !x.review,
+    ),
+    [],
+  );
+  const stop = travel(closed, all, model)(1);
+  assert.ok(stop.reports.some((x) => x.pair.includes("ручка")));
+  assert.ok(
+    stop.reports.every(
+      (x) => x.at > 0 && x.indices.every((i) => i < kitchen(closed).length),
+    ),
+  );
+  assert.deepEqual(travel(stop.pose, closed, model)(1).reports, []);
 });

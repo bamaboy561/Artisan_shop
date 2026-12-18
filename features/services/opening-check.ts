@@ -4,8 +4,8 @@
 //
 // На сколько выходит фасад вперёд:
 // - распашная дверь — на свою ширину;
-// - ящик на направляющих полного выдвижения — на длину направляющей плюс
-//   фасад с ручкой (толщина плиты + 30 мм);
+// - ящик — на ход направляющей плюс
+//   фасад с ручкой (толщина плиты + 36 мм);
 // - посудомойка и духовка — дверь откидывается вниз: посудомойка на высоту
 //   фасада, духовка — около 550 мм (типовая, сверяйте с паспортом);
 // - холодильник — дверь на ширину места;
@@ -13,6 +13,7 @@
 // Проход, где можно стоять с открытым ящиком, — от 900 мм, вдвоём — от
 // 1200 мм (обычная рекомендация для кухонь).
 
+import { runnerStroke } from "./hardware-systems";
 import type { CabinetResult, CabinetSpec } from "./cabinet-builder";
 import type {
   KitchenPlaced,
@@ -21,7 +22,7 @@ import type {
 } from "./kitchen-builder";
 import type { SiteNote, SiteRoom } from "./site-measure";
 
-export const HANDLE_REACH = 30;
+export const HANDLE_REACH = 36;
 // Карго выдвигается на глубину корпуса минус 60 мм (cabinet-model.ts).
 export const CARGO_REAR = 60;
 export const OVEN_DOOR = 550;
@@ -43,7 +44,10 @@ type Swing = { what: string; reach: number };
 
 // На сколько выходит вперёд самый длинный фасад корпуса.
 function cabinetSwing(
-  spec: Pick<CabinetSpec, "kind" | "doors" | "doorStyle" | "depth" | "pullOut">,
+  spec: Pick<
+    CabinetSpec,
+    "kind" | "doors" | "doorStyle" | "depth" | "pullOut" | "gola"
+  >,
   result: CabinetResult,
   t: number,
 ): Swing | null {
@@ -53,7 +57,8 @@ function cabinetSwing(
   if (spec.pullOut) {
     swings.push({
       what: "выдвижной фасад (карго)",
-      reach: Math.max(0, spec.depth - CARGO_REAR) + HANDLE_REACH,
+      reach:
+        Math.max(0, spec.depth - CARGO_REAR) + (spec.gola ? 0 : HANDLE_REACH),
     });
   } else if (spec.kind !== "kupe" && spec.doors > 0 && result.doorWidth > 0) {
     swings.push(
@@ -65,7 +70,10 @@ function cabinetSwing(
   if (result.drawers && result.drawers.slide > 0) {
     swings.push({
       what: "ящик",
-      reach: result.drawers.slide + t + HANDLE_REACH,
+      reach:
+        runnerStroke(result.drawers.system, result.drawers.slide) +
+        t +
+        (spec.gola ? 0 : HANDLE_REACH),
     });
   }
   return swings.sort((a, b) => b.reach - a.reach)[0] ?? null;

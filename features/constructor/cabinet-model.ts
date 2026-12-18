@@ -18,7 +18,12 @@ import {
   type CabinetSpec,
   type WardrobeSet,
 } from "@/features/services/cabinet-builder";
-import { drawerSystem, hingeSystem } from "../services/hardware-systems";
+import {
+  drawerSystem,
+  hingeSystem,
+  openingAngle,
+  runnerStroke,
+} from "../services/hardware-systems";
 
 // Номера материалов для цвета на макете.
 export const TONE_BODY = 0;
@@ -308,7 +313,10 @@ export function buildCabinetModel(
         "фасад ящика" + (drawers.heights ? " (ряд " + (index + 1) + ")" : ""),
       );
       const { motionKey, open } = frontPose(options, "drawer", index);
-      const out = open * drawers.slide * (options.fullTravel ? 1 : 0.75);
+      const out =
+        open *
+        runnerStroke(drawers.system, drawers.slide) *
+        (options.fullTravel ? 1 : 0.75);
       const z = D + out;
       const first = boxes.length;
       if (front) {
@@ -564,7 +572,13 @@ export function buildCabinetModel(
     (leaves.length ? leaves.length === 2 : doors.length === 1) &&
     (spec.blind ? spec.blind.side === "left" : spec.hinge === "right");
   doors.forEach((door, index) => {
-    const { motionKey, open, angle } = frontPose(options, "door", index);
+    const {
+      motionKey,
+      open,
+      angle: defaultAngle,
+    } = frontPose(options, "door", index);
+    const degrees = openingAngle(spec.hardware?.hinges);
+    const angle = spec.lift ? defaultAngle : (open * degrees * Math.PI) / 180;
     const left =
       (result.doorLeft ?? DOOR_GAP) +
       index * (result.doorWidth + (result.gaps?.between ?? DOOR_GAP));
@@ -637,6 +651,7 @@ export function buildCabinetModel(
       hinge: {
         name: hingeSystem(spec.hardware?.hinges).label,
         angle: a,
+        degrees,
         right: hingeOnRight,
       },
       x: hingeOnRight ? -result.doorWidth : 0,
@@ -886,7 +901,8 @@ function kupeInterior(
     if (!drawers || !box) continue;
     const accessible = isOpen(box.frontLeft, box.frontLeft + box.frontWidth);
     const out = accessible
-      ? (options.fullTravel ? open : moved * 0.75) * drawers.slide
+      ? (options.fullTravel ? open : moved * 0.75) *
+        runnerStroke(drawers.system, drawers.slide)
       : 0;
     const spacerZ = D - (drawers.inset ?? 0) - drawers.slide;
     for (const [kind, block] of [
@@ -1028,7 +1044,7 @@ function kupeInterior(
       );
       // В режиме инструкции сохраняем автоматическое выдвижение.
       const extension = options.interactiveSlides
-        ? open * drawers.slide
+        ? open * runnerStroke(drawers.system, drawers.slide)
         : options.frontOpen
           ? open * out
           : out;
@@ -1060,7 +1076,9 @@ function kupeInterior(
         "tray-" + section.index,
         index,
       );
-      const extension = options.interactiveSlides ? open * drawers.slide : out;
+      const extension = options.interactiveSlides
+        ? open * runnerStroke(drawers.system, drawers.slide)
+        : out;
       boxAt(
         at,
         KUPE_TRAY_BOX,

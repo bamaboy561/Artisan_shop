@@ -5,7 +5,9 @@ export function productionCheck(
   count: number,
 ) {
   const conflicts = [
-    ...new Set(motion.filter((x) => !x.simultaneous).map((x) => x.text)),
+    ...new Set(
+      motion.filter((x) => !x.simultaneous && !x.review).map((x) => x.text),
+    ),
   ];
   const warnings = [
     ...new Set(
@@ -17,8 +19,17 @@ export function productionCheck(
     ? "Проверьте проект перед распилом"
     : warnings.length
       ? "Открывайте по очереди"
-      : "Присадка пересчитана";
-  const summary = [...drilling, ...conflicts, ...warnings];
+      : motion.some((x) => x.review)
+        ? "Сверьте монтаж фурнитуры"
+        : count
+          ? "Присадка пересчитана"
+          : "Расчётная проверка открывания";
+  const summary = [
+    ...drilling,
+    ...conflicts,
+    ...motion.filter((x) => x.review).map((x) => x.text),
+    ...warnings,
+  ];
   const note = [
     blocked ? "Передача в распил остановлена." : "",
     count ? "Петли и ответные планки пересчитаны." : "",
@@ -26,6 +37,7 @@ export function productionCheck(
       ? "Риск столкновения при одновременном открывании. Проверьте ограничители."
       : "",
     ...summary.slice(0, 4),
+    "Кинематика расчётная. Сверьте траектории и выступы с паспортами фурнитуры.",
     summary.length > 4 ? "Остальные конфликты смотрите в конструкторе." : "",
   ]
     .filter(Boolean)
@@ -48,7 +60,7 @@ export function ProductionCheck({
           ? "border-red-200 bg-red-50 text-red-900"
           : check.summary.length
             ? "border-amber-200 bg-amber-50 text-amber-950"
-            : "border-green-200 bg-green-50 text-green-900")
+            : "border-stone-200 bg-stone-50 text-stone-800")
       }
     >
       <summary className="cursor-pointer font-semibold">
@@ -70,9 +82,10 @@ export function ProductionCheck({
         ))}
       </ul>
       <p>
-        «Вместе» означает конфликт только при одновременном открывании.
-        Проверьте ограничители. Траектории в 3D приближённые, без ручек и точной
-        кинематики механизмов.
+        «Вместе» означает конфликт только при одновременном открывании. Проверка
+        учитывает ручки 3D-модели (вылет 36 мм), петли и направляющие. Поворот
+        вокруг фиксированной оси и габариты механизмов расчётные. Перед
+        изготовлением сверьте с паспортом фурнитуры.
       </p>
     </details>
   );

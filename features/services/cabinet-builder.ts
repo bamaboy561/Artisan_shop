@@ -664,7 +664,8 @@ const KUPE_TROUSERS_HEIGHT = 700;
 const KUPE_MIN_SECTION = 250;
 const KUPE_FRONT_GAP = 2; // вкладной фасад ящика от боковин секции, мм
 const KUPE_DRAWER_FRONT = 180;
-const KUPE_FRONT_SETBACK = 30;
+// Keep the modelled 36 mm pull behind the case edge, leaving the track gap free.
+const KUPE_FRONT_SETBACK = 36;
 // Зазор ящика до кромки двери-купе в открытом проёме, мм.
 const KUPE_DOOR_CLEARANCE = 5;
 

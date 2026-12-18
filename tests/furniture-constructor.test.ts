@@ -400,7 +400,10 @@ test("kupe: antresol, two rods, drawers between spacers", () => {
   assert.equal(part("фасад ящика, секция 1")?.width, 856);
   assert.ok(box.frontLeft + box.frontWidth <= 887.5 - 5);
   assert.equal(part("проставка ящиков, секция 1")?.quantity, 1);
-  assert.equal(result.drawers?.slide, 550);
+  // 550 + 4 мм запаса + 16 мм фасад + 36 мм отступ = 606 мм.
+  assert.equal(result.drawers?.slide, 500);
+  assert.equal(buildCabinet({ ...kupe, depth: 605 }, 16).drawers?.slide, 500);
+  assert.equal(buildCabinet({ ...kupe, depth: 606 }, 16).drawers?.slide, 550);
   // Крыша: сквозные Ø7 под конфирматы перегородки по центру её толщины.
   const roof = part("крыша")!;
   const roofHoles = hardwareHoles(roof.hardware, roof.length, roof.width, 16);

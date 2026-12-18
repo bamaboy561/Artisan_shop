@@ -2,6 +2,7 @@
 
 import { inputClass } from "@/features/services/number-field";
 import { connectorModel } from "@/features/services/connector-models";
+import { openingAngle } from "../services/hardware-systems";
 import { hingeModel } from "@/features/services/hinge-models";
 import {
   CONNECTOR_ORDER,
@@ -67,7 +68,14 @@ export function HardwarePicker({
               </option>
             ))}
           </select>
-          <span className="text-[11px] leading-4">{drawer.hint}</span>
+          <span className="text-[11px] leading-4">
+            {drawer.hint}{" "}
+            {drawer.id === "hettich-quadro-25-you"
+              ? "Ход по таблице Hettich NL − EL."
+              : drawer.id === "samet-so-class"
+                ? "По каталогу SAMET ход 335 / 385 / 450 / 500 мм для длин 350 / 400 / 450 / 500 мм."
+                : "Расчётный ход равен номинальной длине. Сверьте с паспортом."}
+          </span>
         </label>
       ) : null}
       {hinges ? (
@@ -86,7 +94,10 @@ export function HardwarePicker({
               </option>
             ))}
           </select>
-          <span className="text-[11px] leading-4">{hinge.hint}</span>
+          <span className="text-[11px] leading-4">
+            {hinge.hint} В 3D до {openingAngle(hinge.id)}° по расчётной
+            траектории.
+          </span>
         </label>
       ) : null}
       {shelves ? (

@@ -103,5 +103,5 @@ test("карго выдвигается на ход механизма, а не 
     pullOut: true,
   };
   const notes = cabinetNotes({ ...cargo, room: { front: 400 } });
-  assert.match(notes[0].text, /выдвижной фасад \(карго\) выходит на 530 мм/);
+  assert.match(notes[0].text, /выдвижной фасад \(карго\) выходит на 536 мм/);
 });
