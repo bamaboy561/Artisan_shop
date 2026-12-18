@@ -1,3 +1,4 @@
+import { kitchenFittings } from "../features/constructor/assembly";
 import {
   linkedPart,
   resizeKitchenModule,
@@ -190,6 +191,7 @@ test("GOLA: two doors side by side keep the normal gap, not the S profile gap", 
   const dw = r.modules.find((m) => m.type === "dishwasher")!;
   assert.equal(dw.facade?.height, 720 - 3 - 30);
   assert.ok(r.runs.some((x) => x.code === dw.code && x.zone === "L"));
+  assert.ok(!kitchenFittings(r, 16, dw.code).some((l) => l.key === "handle"));
 });
 
 test("Opening a single split door leaves its siblings fixed, including after open all", () => {
