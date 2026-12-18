@@ -737,8 +737,6 @@ export function FurnitureConstructor({
   // TONE_SLIDING, по порядку слева направо.
 
   const [dimensionPick, pickDimension] = useState<string | null>(null);
-  const dimModule = result.set?.modules.find((b) => b.code === activeCode) ??
-    result.set?.modules[0] ?? { code: "Корпус", spec, result };
   const clickBox = (index: number) => {
     const box = stepView.boxes[index];
     if (dimensionPick !== null) {
@@ -835,6 +833,8 @@ export function FurnitureConstructor({
   const activeCode = moduleCodes.includes(moduleCode)
     ? moduleCode
     : (moduleCodes[0] ?? "М1");
+  const dimModule = result.set?.modules.find((b) => b.code === activeCode) ??
+    result.set?.modules[0] ?? { code: "Корпус", spec, result };
   const activeSide = activeCode.startsWith("Б");
   const activeIndex = Number(activeCode.slice(1)) - 1;
   const activeModule = (activeSide ? sideRow : mainRow)[activeIndex];
