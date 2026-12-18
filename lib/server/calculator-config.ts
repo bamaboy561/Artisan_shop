@@ -4,6 +4,7 @@ import { CategoryKind, ProductStatus } from "@/generated/prisma";
 import { isEdgeBandProduct } from "@/lib/calculator-edge-band";
 import {
   matchEdgeTapes,
+  prepareEdgeTapes,
   type EdgeTapeOption,
 } from "@/lib/calculator-edge-tape";
 import { getDb, hasDatabaseUrl } from "@/lib/db";
@@ -979,18 +980,20 @@ export async function getCalculatorPresets(): Promise<CalculatorPresetDto[]> {
         },
       }),
     ]);
-    const edges = edgeRows.map((edge) => ({
-      sku: edge.sku,
-      name: edge.name,
-      price: edge.price,
-      brand: edge.brand?.name ?? "",
-      edgeThicknessMm: edge.edgeThicknessMm,
-      edgeWidthMm: edge.edgeWidthMm,
-      inStock:
-        edge.inventoryStatus === "IN_STOCK" ||
-        edge.inventoryStatus === "LIMITED" ||
-        (edge.stockQuantity ?? 0) > 0,
-    }));
+    const edges = prepareEdgeTapes(
+      edgeRows.map((edge) => ({
+        sku: edge.sku,
+        name: edge.name,
+        price: edge.price,
+        brand: edge.brand?.name ?? "",
+        edgeThicknessMm: edge.edgeThicknessMm,
+        edgeWidthMm: edge.edgeWidthMm,
+        inStock:
+          edge.inventoryStatus === "IN_STOCK" ||
+          edge.inventoryStatus === "LIMITED" ||
+          (edge.stockQuantity ?? 0) > 0,
+      })),
+    );
 
     return rows
       .filter((row) => !isEdgeBandProduct(row))
