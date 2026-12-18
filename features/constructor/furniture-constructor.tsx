@@ -8,7 +8,7 @@ import { recalculate } from "./geometry-drilling";
 import { ProductionCheck, productionCheck } from "./production-check";
 import { resizeModel } from "./geometry-model";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   ArrowDown,
@@ -90,6 +90,7 @@ import type {
   ConstructorFittingProduct,
 } from "@/lib/server/constructor-decors";
 
+import type { MotionModel } from "./front-stop";
 import { useFrontMotion } from "./use-front-motion";
 import { cabinetAssembly, cabinetFittings, partKind } from "./assembly";
 import {
@@ -481,12 +482,7 @@ export function FurnitureConstructor({
   const [facadeId, setFacadeId] = useState(
     knownDecor(initial?.facadeId) ?? defaultDecor?.id ?? "",
   );
-  const {
-    pose,
-    target: frontTarget,
-    setDoorsOpen,
-    toggleFront,
-  } = useFrontMotion(DOOR_ANIMATION_MS);
+
   const [error, setError] = useState("");
 
   const bodyDecor = decors.find((decor) => decor.id === bodyId);
@@ -625,65 +621,75 @@ export function FurnitureConstructor({
   const [step, setStep] = useState<number | null>(null);
 
   // Двери-купе: каждая сдвигается по нажатию на неё, кнопка «Открыть
-  // двери» сдвигает передние. Сдвиги сбрасываются, если поменялись
-  // число или ширина дверей.
+  // двери» сдвигает передние.
   const kupeDoors = result.kupe?.doors;
-  const kupeKey = kupeDoors ? `${kupeDoors.count}:${kupeDoors.width}` : "";
-  const [kupeState, setKupeState] = useState({
-    key: "",
-    shifts: [] as number[],
-  });
-  const kupeTarget = useMemo(
-    () =>
-      kupeState.key === kupeKey
-        ? kupeState.shifts
-        : Array.from({ length: kupeDoors?.count ?? 0 }, () => 0),
-    [kupeState, kupeKey, kupeDoors?.count],
+  const slideSpan = kupeDoors ? kupeDoors.width - kupeDoors.overlap : 1;
+  const interactive = useMemo<MotionModel>(
+    () => (position) =>
+      resizeModel(
+        buildCabinetModel(spec, thickness, result, {
+          doorOpen: position.all,
+          facadeThickness: faceT,
+          fullTravel: true,
+          frontOpen: step === null || !kupeDoors ? position.parts : undefined,
+          interactiveSlides: !!kupeDoors && step === null,
+          kupeShift:
+            kupeDoors && step === null
+              ? Array.from(
+                  { length: kupeDoors.count },
+                  (_, i) => (position.parts["slide/" + i] ?? 0) * slideSpan,
+                )
+              : undefined,
+          bodyMaterial: bodyDecor?.label ?? "ЛДСП " + thickness + " мм",
+          facadeMaterial: facadeDecor?.label ?? "ЛДСП " + thickness + " мм",
+        }),
+        geo.changes,
+        position,
+      ),
+    [
+      spec,
+      thickness,
+      result,
+      faceT,
+      step,
+      kupeDoors,
+      slideSpan,
+      bodyDecor,
+      facadeDecor,
+      geo,
+    ],
   );
-  const [kupeShown, setKupeShown] = useState<number[]>([]);
-  const kupeShownNow = useRef<{ key: string; shifts: number[] }>({
-    key: "",
-    shifts: [],
-  });
-  const kupeFrame = useRef(0);
-  useEffect(() => {
-    const from =
-      kupeShownNow.current.key === kupeKey
-        ? kupeShownNow.current.shifts
-        : kupeTarget;
-    const startedAt = performance.now();
-    const tick = (now: number) => {
-      const progress = Math.min(1, (now - startedAt) / DOOR_ANIMATION_MS);
-      const eased = 1 - (1 - progress) ** 3;
-      const shifts = kupeTarget.map(
-        (target, index) =>
-          (from[index] ?? 0) + (target - (from[index] ?? 0)) * eased,
-      );
-      kupeShownNow.current = { key: kupeKey, shifts };
-      setKupeShown(shifts);
-      if (progress < 1) kupeFrame.current = requestAnimationFrame(tick);
-    };
-    kupeFrame.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(kupeFrame.current);
-  }, [kupeTarget, kupeKey]);
-  const kupeOpen = kupeTarget.some((shift) => shift !== 0);
+  const {
+    pose,
+    target: frontTarget,
+    setDoorsOpen,
+    toggleFront,
+    contacts,
+    moveSlides,
+  } = useFrontMotion(DOOR_ANIMATION_MS, interactive);
+  const kupeTarget = Array.from(
+    { length: kupeDoors?.count ?? 0 },
+    (_, i) => (frontTarget.parts["slide/" + i] ?? 0) * slideSpan,
+  );
+  const kupeOpen =
+    kupeTarget.some((x, i) => x !== 0 || !!pose.parts["slide/" + i]) ||
+    !!(kupeDoors && contacts.length);
   const slideDoor = (index: number) => {
     if (!kupeDoors) return;
-    setKupeState({
-      key: kupeKey,
-      shifts: slideKupeDoor(kupeDoors, kupeTarget, index),
-    });
+    moveSlides(
+      slideKupeDoor(kupeDoors, kupeTarget, index).map((v) => v / slideSpan),
+    );
   };
   const toggleKupeDoors = () => {
     if (!kupeDoors) return;
-    let shifts = kupeTarget.map(() => 0);
-    if (!kupeOpen) {
-      for (let index = 1; index < kupeDoors.count; index += 2) {
-        shifts = slideKupeDoor(kupeDoors, shifts, index);
-      }
+    if (kupeOpen) {
+      setDoorsOpen(false);
+      return;
     }
-    setDoorsOpen(!kupeOpen);
-    setKupeState({ key: kupeKey, shifts });
+    let shifts = kupeTarget.map(() => 0);
+    for (let i = 1; i < kupeDoors.count; i += 2)
+      shifts = slideKupeDoor(kupeDoors, shifts, i);
+    moveSlides(shifts.map((v) => v / slideSpan));
   };
   const check = useMemo(() => {
     const shifts = kupeDoors
@@ -714,39 +720,8 @@ export function FurnitureConstructor({
     );
   }, [kupeDoors, geo, spec, thickness, result, faceT]);
   const boxes = useMemo(
-    () =>
-      geo.drilling.display(
-        resizeModel(
-          buildCabinetModel(spec, thickness, result, {
-            doorOpen: pose.all,
-            facadeThickness: faceT,
-            frontOpen: step === null ? pose.parts : undefined,
-            // В шагах сборки двери-купе открываются кнопкой шага.
-            kupeShift:
-              isKupe && step === null && kupeShown.length === kupeDoors?.count
-                ? kupeShown
-                : undefined,
-            bodyMaterial: bodyDecor?.label ?? `ЛДСП ${thickness} мм`,
-            facadeMaterial: facadeDecor?.label ?? `ЛДСП ${thickness} мм`,
-          }),
-          geo.changes,
-          step === null ? pose : { all: pose.all, parts: {} },
-        ),
-      ),
-    [
-      geo,
-      faceT,
-      spec,
-      thickness,
-      result,
-      pose,
-      isKupe,
-      step,
-      kupeShown,
-      kupeDoors?.count,
-      bodyDecor,
-      facadeDecor,
-    ],
+    () => geo.drilling.display(interactive(pose)),
+    [interactive, geo, pose],
   );
   const tones = useMemo(() => {
     const list: SceneTone[] = [];
@@ -807,7 +782,7 @@ export function FurnitureConstructor({
       pickDimension(title);
       return;
     }
-    if (box?.motionKey) {
+    if (box?.motionKey && box.tone !== TONE_SLIDING) {
       toggleFront(box.motionKey);
       return;
     }
@@ -2009,6 +1984,8 @@ export function FurnitureConstructor({
       <div className={styles.stage}>
         <FurnitureScene
           boxes={stepView.boxes}
+          contacts={step === null ? contacts : undefined}
+          onResetMotion={() => setDoorsOpen(false)}
           highlight={
             dimensionPick !== null && step === null
               ? boxes.map((b) =>

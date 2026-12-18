@@ -3,7 +3,7 @@ import type { InspectionBox } from "./inspection";
 // World-space oriented boxes (matrix is row-major, local Z starts at zero).
 type V = [number, number, number];
 const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-function volume(b: InspectionBox) {
+export function volume(b: InspectionBox) {
   const m = b.matrix;
   const axes: V[] = [
     [m[0], m[4], m[8]],
@@ -25,7 +25,7 @@ const extent = (a: Volume, n: V) =>
   a.half[0] * Math.abs(dot(a.axes[0], n)) +
   a.half[1] * Math.abs(dot(a.axes[1], n)) +
   a.half[2] * Math.abs(dot(a.axes[2], n));
-function intersects(a: Volume, b: Volume) {
+export function intersects(a: Volume, b: Volume) {
   const d: V = [0, 0, 0];
   for (let i = 0; i < 3; i++) {
     d[i] = a.center[i] - b.center[i];

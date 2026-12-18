@@ -44,6 +44,7 @@ export type CabinetModelOptions = {
   // Насколько открыты двери: 0 — закрыты, 1 — открыты полностью.
   doorOpen: number;
   fullTravel?: boolean;
+  interactiveSlides?: boolean;
   frontOpen?: Record<string, number>;
   moduleKey?: string;
   // Шкаф-купе: насколько сдвинута каждая дверь, мм (минус — влево).
@@ -1026,7 +1027,11 @@ function kupeInterior(
         index,
       );
       // В режиме инструкции сохраняем автоматическое выдвижение.
-      const extension = options.frontOpen ? open * out : out;
+      const extension = options.interactiveSlides
+        ? open * drawers.slide
+        : options.frontOpen
+          ? open * out
+          : out;
       const z = closedZ + extension;
       if (front) {
         boxes.push(
@@ -1043,14 +1048,30 @@ function kupeInterior(
         );
       }
       boxAt(box.boxesAt[index], drawers.boxHeight, z, "ящик", extension);
-      if (accessible) {
+      if (accessible || options.interactiveSlides) {
         for (let i = first; i < boxes.length; i++)
           boxes[i].motionKey = motionKey;
       }
     });
-    for (const at of box.traysAt) {
-      boxAt(at, KUPE_TRAY_BOX, closedZ + out + t, "выдвижная полка", out);
-    }
+    box.traysAt.forEach((at, index) => {
+      const first = boxes.length;
+      const { open, motionKey } = frontPose(
+        options,
+        "tray-" + section.index,
+        index,
+      );
+      const extension = options.interactiveSlides ? open * drawers.slide : out;
+      boxAt(
+        at,
+        KUPE_TRAY_BOX,
+        closedZ + extension + t,
+        "выдвижная полка",
+        extension,
+      );
+      if (options.interactiveSlides)
+        for (let i = first; i < boxes.length; i++)
+          boxes[i].motionKey = motionKey;
+    });
   }
 
   // Двери-купе: чётные на задней дорожке, нечётные — на передней.
@@ -1068,6 +1089,8 @@ function kupeInterior(
         info(door, "Дверь купе", facade),
       ),
     );
+    if (options.interactiveSlides)
+      boxes[boxes.length - 1].motionKey = "slide/" + index;
   });
   return boxes;
 }

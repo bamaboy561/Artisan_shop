@@ -423,7 +423,7 @@ function applyTexture(
   const seed = (sizeX * 7 + sizeY * 13 + sizeZ * 5) % 97;
   texture.offset.set((seed / 97) * 0.5, ((seed * 3) % 97) / 194);
   material.map = texture;
-  material.color.set(0xffffff);
+  material.color.set(material.userData.contact ? 0xe00000 : 0xffffff);
   material.needsUpdate = true;
 }
 
@@ -466,6 +466,8 @@ export function FurnitureScene({
   handlePlacement,
   className,
   highlight,
+  contacts,
+  onResetMotion,
   labels = false,
   apiRef,
   hint = "Крутите пальцем или мышью · нажмите на деталь",
@@ -512,6 +514,8 @@ export function FurnitureScene({
   onBoxClick?: (index: number) => void;
   // Детали текущего шага сборки подсвечиваются.
   highlight?: boolean[];
+  contacts?: import("./front-stop").Contact[];
+  onResetMotion?: () => void;
   // Подписи деталей поверх макета.
   labels?: boolean;
   apiRef?: { current: FurnitureSceneApi | null };
@@ -977,7 +981,7 @@ export function FurnitureScene({
       for (const mesh of state.meshes) {
         const material = mesh.material as THREE.MeshStandardMaterial;
         material.emissive?.setHex(
-          (material.userData.glow as number | undefined) ?? 0,
+          material.userData.contact ? 0xd50008 : (material.userData.glow as number | undefined) ?? 0,
         );
       }
       const index = hit?.object.userData.index as number | undefined;
@@ -985,7 +989,7 @@ export function FurnitureScene({
       if (hit && info) {
         const material = (hit.object as THREE.Mesh)
           .material as THREE.MeshStandardMaterial;
-        material.emissive.setHex(0x1d3b52);
+        if (!material.userData.contact) material.emissive.setHex(0x1d3b52);
         setSelected({ index: index!, name: info.name, key: hit.object.userData.motionKey });
       } else {
         setSelected(null);
@@ -1296,6 +1300,7 @@ export function FurnitureScene({
     const handles = state.furniture.children.filter(
       (child) => child instanceof THREE.Group,
     );
+    const stopped = new Set(contacts?.flatMap(hit => hit.indices));
     boxes.forEach((box, index) => {
       const mesh = state.meshes[index];
       if (!mesh) return;
@@ -1309,7 +1314,12 @@ export function FurnitureScene({
       // свечением почти не видна.
       const marked = Boolean(highlight?.[index]);
       mesh.userData.highlight = marked;
-      const faded = focus != null && focus !== index;
+      const contact = stopped.has(index);
+      if (contact || material.userData.contact) {
+        material.emissive.setHex(contact ? 0xd50008 : material.userData.glow ?? 0);
+        material.userData.contact = contact;
+      }
+      const faded = !contact && focus != null && focus !== index;
       const opacity = faded ? Math.min(0.17, alpha) : alpha;
       if (material.transparent !== (opacity < 1)) {
         material.transparent = opacity < 1;
@@ -1324,7 +1334,7 @@ export function FurnitureScene({
       }
       if (material.map) mesh.userData.baseColor = 0xffffff;
       material.color.setHex(
-        marked ? HIGHLIGHT : (mesh.userData.baseColor as number),
+        contact ? 0xe00000 : marked ? HIGHLIGHT : (mesh.userData.baseColor as number),
       );
       if (handleTone !== null && box.tone === handleTone) {
         const handle = handles[handleIndex];
@@ -1518,6 +1528,7 @@ export function FurnitureScene({
     handleTone,
     handlePlacement,
     highlight,
+    contacts,
     viewDirection,
     hasOverlay,
     dimensions,
@@ -1791,9 +1802,28 @@ export function FurnitureScene({
         </details>
       ) : null}
       {dimensionTool}
+      {contacts?.length ? (
+        <div className={cn("absolute left-3 z-10 w-80 max-w-[calc(100%-1.5rem)] rounded-xl border border-red-300 bg-white/95 px-3 py-2 text-xs leading-4 text-red-950 shadow-md", overlay ? "bottom-16" : "bottom-3")}>
+          <div className="flex items-center justify-between gap-2">
+            <span role="status" className="font-semibold text-red-700">Движение остановлено · {contacts.length}</span>
+            <button type="button" className="rounded-lg bg-red-50 px-2 py-1 font-medium text-red-800 hover:bg-red-100" onClick={onResetMotion}>Закрыть всё</button>
+          </div>
+          <details>
+            <summary className="cursor-pointer py-1 font-medium">Что мешает и как исправить</summary>
+            <div className="max-h-32 divide-y divide-red-100 overflow-auto">
+              {contacts.map((item, i) => (
+                <div className="py-1.5" key={i}>
+                  <p className="font-medium">{item.pair} · {item.at}% хода</p>
+                  <p className="mt-1 text-stone-700">{item.advice}</p>
+                </div>
+              ))}
+            </div>
+          </details>
+        </div>
+      ) : null}
       {overlay ? (
         <div className="absolute right-0 bottom-0 left-0">{overlay}</div>
-      ) : selected ? (
+      ) : contacts?.length ? null : selected ? (
         <div className="pointer-events-none absolute right-3 bottom-3 left-3 rounded-xl bg-white/95 p-3 text-[13px] shadow-sm sm:right-auto sm:max-w-xs">
           <p className="font-semibold">{selected.name}</p>
           <p className="text-[var(--muted)]">{selected.length} × {selected.width} × {selected.thickness} мм</p>

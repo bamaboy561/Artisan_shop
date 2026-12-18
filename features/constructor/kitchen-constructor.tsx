@@ -117,6 +117,7 @@ import { DecorStep } from "./decor-grid";
 import { formatSom } from "./estimate";
 import { HardwarePicker } from "./hardware-picker";
 import { useEstimate } from "./use-estimate";
+import type { MotionModel } from "./front-stop";
 import { useFrontMotion } from "./use-front-motion";
 import {
   findMyBlock,
@@ -393,12 +394,7 @@ export function KitchenConstructor({
   }, []);
   // Двери, ящики и фасад посудомойки открываются все сразу кнопкой или
   // каждый отдельно нажатием в макете — как у шкафа.
-  const {
-    pose,
-    target: frontTarget,
-    setDoorsOpen,
-    toggleFront,
-  } = useFrontMotion(DOOR_ANIMATION_MS);
+
   const [selected, setSelected] = useState<string | null>(null);
   // Ряд, у которого открыт каталог блоков: «0-base».
   const [adding, setAdding] = useState<string | null>(null);
@@ -512,32 +508,33 @@ export function KitchenConstructor({
       : geo.review;
   const [editPart, setEditPart] = useState<KitchenPiece | null>(null);
   const walls = kitchenWalls(spec);
-  const boxes = useMemo(
-    () =>
-      geo.drilling.display(
-        resizeModel(
-          buildKitchenModel(spec, thickness, result, {
-            doorOpen: pose.all,
-            frontOpen: pose.parts,
-            bodyMaterial: bodyDecor?.label ?? `ЛДСП ${thickness} мм`,
-            facadeThickness,
-            facadeMaterial: facadeDecor?.label ?? `ЛДСП ${thickness} мм`,
-            walls: true,
-          }),
-          geo.changes,
-          pose,
-        ),
+  const interactive = useMemo<MotionModel>(
+    () => (position) =>
+      resizeModel(
+        buildKitchenModel(spec, thickness, result, {
+          doorOpen: position.all,
+          frontOpen: position.parts,
+          fullTravel: true,
+          walls: true,
+          bodyMaterial: bodyDecor?.label ?? "ЛДСП " + thickness + " мм",
+          facadeMaterial: facadeDecor?.label ?? "ЛДСП " + thickness + " мм",
+          facadeThickness,
+        }),
+        geo.changes,
+        position,
       ),
-    [
-      geo,
-      spec,
-      thickness,
-      result,
-      pose,
-      bodyDecor,
-      facadeDecor,
-      facadeThickness,
-    ],
+    [spec, thickness, result, bodyDecor, facadeDecor, facadeThickness, geo],
+  );
+  const {
+    pose,
+    target: frontTarget,
+    setDoorsOpen,
+    toggleFront,
+    contacts,
+  } = useFrontMotion(DOOR_ANIMATION_MS, interactive);
+  const boxes = useMemo(
+    () => geo.drilling.display(interactive(pose)),
+    [interactive, geo, pose],
   );
   const doorsOpen = boxes.some(
     (box) =>
@@ -2287,6 +2284,8 @@ export function KitchenConstructor({
               backWall={false}
               boxes={boxes}
               highlight={highlight}
+              contacts={contacts}
+              onResetMotion={() => setDoorsOpen(false)}
               onBoxClick={clickBox}
               inspection
               // Открытые двери не должны отодвигать камеру: кадр по стенам.

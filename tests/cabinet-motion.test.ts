@@ -1,0 +1,123 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  travel,
+  closed,
+  holdStopped,
+  type MotionModel,
+} from "../features/constructor/front-stop";
+import { volume, intersects } from "../features/constructor/motion-check";
+import { buildCabinetModel } from "../features/constructor/cabinet-model";
+import { buildKitchenModel } from "../features/constructor/kitchen-model";
+import {
+  buildKitchen,
+  KITCHEN_DEFAULTS,
+} from "../features/services/kitchen-builder";
+import {
+  CABINET_KINDS,
+  buildCabinet,
+  slideKupeDoor,
+  type CabinetSpec,
+} from "../features/services/cabinet-builder";
+
+const all = { all: 1, parts: {} };
+const box = (x: number, y: number, motionKey?: string) => ({
+  x: 0,
+  y: 0,
+  sizeX: 10,
+  sizeY: 10,
+  thickness: 16,
+  tone: 0,
+  motionKey,
+  info: {
+    name: motionKey ?? "Полка",
+    material: "А",
+    length: 10,
+    width: 10,
+    thickness: 16,
+  },
+  matrix: [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, 0],
+});
+const sample: MotionModel = ({ all, parts }) => [
+  box(500 * (parts.A ?? all), 0, "A"),
+  box(215, 0),
+  box(500 * (parts.B ?? all), 20, "B"),
+  box(500 * (parts.A ?? all) + 2, 0, "A"),
+];
+test("One skipped frame stops a rigid assembly at contact without blocking a neighbour", () => {
+  const { pose, reports } = travel(closed, all, sample)(1);
+  assert.ok(Math.abs(pose.parts.A * 500 - 203) < 0.02);
+  assert.equal(pose.parts.B, 1);
+  const held = holdStopped(all, pose, reports);
+  assert.equal(held.parts.A, pose.parts.A);
+  assert.equal(held.all, 1);
+  assert.deepEqual(reports[0].indices, [3, 1]);
+  assert.equal(reports.length, 1);
+  assert.equal(travel(pose, closed, sample)(1).reports.length, 0);
+  const next = travel(closed, all, sample);
+  assert.equal(next(0.1).reports.length, 0);
+  assert.equal(next(0.5).reports.length, 1);
+  assert.ok(Math.abs(next(1).pose.parts.A - pose.parts.A) < 0.0001);
+});
+const opts = {
+  bodyMaterial: "A",
+  facadeMaterial: "B",
+  facadeThickness: 18,
+  fullTravel: true,
+};
+const k = KITCHEN_DEFAULTS,
+  r = buildKitchen(k, 16, 18);
+const kitchen: MotionModel = ({ all, parts }) =>
+  buildKitchenModel(k, 16, r, {
+    ...opts,
+    doorOpen: all,
+    frontOpen: parts,
+    walls: true,
+  });
+test("An open kitchen door stops a drawer and allows withdrawal", () => {
+  const door = "Н2/door/0",
+    drawer = "Н1/drawer/0";
+  const start = { all: 0, parts: { [door]: 1 } };
+  const end = { all: 0, parts: { [door]: 1, [drawer]: 1 } };
+  const { pose, reports } = travel(start, end, kitchen)(1);
+  assert.ok(pose.parts[drawer] > 0 && pose.parts[drawer] < 1);
+  assert.equal(pose.parts[door], 1);
+  assert.match(reports[0].pair, /Н1.*Н2/);
+  assert.match(reports[0].advice, /ограничитель/);
+  const [a, b] = reports[0].indices.map((i) => volume(kitchen(pose)[i]));
+  assert.equal(intersects(a, b), false);
+  assert.equal(travel(pose, start, kitchen)(1).reports.length, 0);
+});
+test("Opening all kitchen fronts stops conflicting pairs then closes cleanly", () => {
+  const { pose, reports } = travel(closed, all, kitchen)(1);
+  assert.ok(reports.length > 0);
+  const boxes = kitchen(pose);
+  for (const hit of reports) {
+    const [a, b] = hit.indices.map((i) => volume(boxes[i]));
+    assert.equal(intersects(a, b), false, hit.pair);
+  }
+  const back = travel(pose, closed, kitchen)(1);
+  assert.deepEqual(back.reports, []);
+});
+test("Sliding door stops at an extended internal drawer", () => {
+  const spec: CabinetSpec = { kind: "kupe", ...CABINET_KINDS.kupe.defaults };
+  const result = buildCabinet(spec, 16),
+    doors = result.kupe!.doors;
+  const shift = slideKupeDoor(doors, [], 0)[0];
+  const model: MotionModel = ({ parts }) =>
+    buildCabinetModel(spec, 16, result, {
+      ...opts,
+      interactiveSlides: true,
+      doorOpen: 0,
+      frontOpen: parts,
+      kupeShift: [shift * (parts["slide/0"] ?? 0), 0],
+    });
+  const key = model(closed).find((b) => b.runner)!.motionKey!;
+  const open = { all: 0, parts: { "slide/0": 1 } };
+  assert.deepEqual(travel(closed, open, model)(1).reports, []);
+  const extended = { all: 0, parts: { ...open.parts, [key]: 1 } };
+  assert.deepEqual(travel(open, extended, model)(1).reports, []);
+  const hit = travel(extended, { all: 0, parts: { [key]: 1 } }, model)(1);
+  assert.ok(hit.reports.length);
+  assert.match(hit.reports[0].advice, /задвиньте/);
+});
