@@ -1430,7 +1430,7 @@ export function kitchenFittings(
     }
     if (item.type === "dryer" && item.row === "top") add("dishDryer", 1);
     if (item.type === "bottle" && item.row === "base") add("cargo", 1);
-    if (item.facade) {
+    if (item.facade && !item.facade.gola) {
       add("handle", 1);
       add("handleScrew", 2);
     }

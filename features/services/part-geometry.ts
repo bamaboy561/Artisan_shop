@@ -31,11 +31,12 @@ export function faceGaps(
         g[k] = Math.round(n * 10) / 10;
     }
   }
-  if (s.gola) {
-    g.top = s.gola.upper;
-    g.between = s.gola.middle;
-  }
-  return g;
+  // GOLA: зазор S — только между фасадами по высоте (ящик над ящиком,
+  // ящик под дверью). Между дверями рядом зазор обычный: иначе створки
+  // двухдверной тумбы расходятся на ширину профиля.
+  const stack = s.gola ? s.gola.middle : g.between;
+  if (s.gola) g.top = s.gola.upper;
+  return { ...g, stack };
 }
 const valid = (v: number) => Number.isInteger(v * 10) && v >= 1 && v <= 6000;
 export function divide(text: string, total: number, gap: number) {
