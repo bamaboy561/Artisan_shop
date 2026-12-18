@@ -67,6 +67,8 @@ export async function sendCustomerEmail(input: CustomerEmailInput) {
     body: JSON.stringify({
       from: process.env.AUTH_EMAIL_FROM?.trim(),
       to: [input.to],
+      // Ответ клиента на письмо уходит на почту магазина, а не на no-reply.
+      ...(companyContacts.email ? { reply_to: companyContacts.email } : {}),
       subject: input.subject,
       text,
       html,

@@ -806,7 +806,7 @@ async function seedPagesAndSettings() {
     update: {
       value: {
         phone: "+996 502 788 118",
-        email: "info@artisan.kg",
+        email: "artisankyrgyzstan@yandex.ru",
         whatsapp: "https://wa.me/996502788118",
         telegram: "https://t.me/artisan_local",
       },
@@ -816,7 +816,7 @@ async function seedPagesAndSettings() {
       key: "contact.primary",
       value: {
         phone: "+996 502 788 118",
-        email: "info@artisan.kg",
+        email: "artisankyrgyzstan@yandex.ru",
         whatsapp: "https://wa.me/996502788118",
         telegram: "https://t.me/artisan_local",
       },
