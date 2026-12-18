@@ -1,0 +1,164 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  geometryFor,
+  layout,
+  divide,
+  defaults,
+} from "../features/services/part-geometry";
+import {
+  buildCabinet,
+  type CabinetSpec,
+} from "../features/services/cabinet-builder";
+import { buildCabinetModel } from "../features/constructor/cabinet-model";
+import {
+  buildKitchen,
+  KITCHEN_DEFAULTS,
+} from "../features/services/kitchen-builder";
+import { buildKitchenModel } from "../features/constructor/kitchen-model";
+import { kitchenPieces } from "../features/constructor/kitchen-operations";
+import { resizeModel } from "../features/constructor/geometry-model";
+import { parseProjectPayload } from "../features/constructor/project-data";
+const pose = { doorOpen: 0, bodyMaterial: "Дуб", facadeMaterial: "Белый" };
+const spec: CabinetSpec = {
+  kind: "base",
+  width: 600,
+  height: 720,
+  depth: 550,
+  doors: 2,
+  plinth: 0,
+  shelves: 2,
+  name: "A",
+  gaps: { left: 2, right: 4, top: 5, bottom: 6, between: 4 },
+};
+const r = buildCabinet(spec, 16);
+const boxes = buildCabinetModel(spec, 16, r, pose);
+test("Independent reveals align both doors and hinges", () => {
+  assert.deepEqual([r.doorWidth, r.doorHeight, r.doorLeft], [295, 709, 2]);
+  const doors = boxes.filter((b) => b.hinge);
+  assert.deepEqual(
+    doors.map((b) => [b.matrix[3] + b.x, b.matrix[7], b.sizeX, b.sizeY]),
+    [
+      [2, 6, 295, 709],
+      [301, 6, 295, 709],
+    ],
+  );
+});
+test("Grid division accounts for gaps and rejects bad totals", () => {
+  assert.deepEqual(divide("100,5 * *", 400, 2), [100.5, 147.8, 147.7]);
+  for (const text of ["300 300", "* 601", "-10 *", "2.34 *", "NaN", "0 *"])
+    assert.throws(() => divide(text, 600, 3));
+  assert.throws(() =>
+    layout(
+      { length: 100, width: 200, rows: "* *", columns: "", gap: 3 },
+      false,
+    ),
+  );
+});
+test("Edited right door retains its hinge origin and does not duplicate drilling", () => {
+  const source = geometryFor(r.parts, {}).sources.filter((x) => x.facade)[1];
+  const geometry = {
+    [source.key]: {
+      length: 709,
+      width: 295,
+      rows: "250 *",
+      columns: "* *",
+      gap: 3,
+    },
+  };
+  const g = geometryFor(r.parts, { "": { geometry } });
+  assert.equal(g.manual.size, 4);
+  assert.ok([...g.manual].every((p) => !p.hardware && !p.milling));
+  const model = resizeModel(boxes, g.changes).filter((b) =>
+    b.info?.name.startsWith(source.title),
+  );
+  assert.deepEqual(
+    model.map((b) => [b.x + b.matrix[3], b.y + b.matrix[7], b.sizeX, b.sizeY]),
+    [
+      [301, 6, 146, 250],
+      [450, 6, 146, 250],
+      [301, 259, 146, 456],
+      [450, 259, 146, 456],
+    ],
+  );
+  assert.equal(
+    geometryFor(buildCabinet({ ...spec, width: 700 }, 16).parts, {
+      "": { geometry },
+    }).stale.length,
+    1,
+  );
+});
+test("Only second shelf changes in parts and scene", () => {
+  const s = geometryFor(r.parts, {}).sources.find(
+    (x) => x.name === "полка" && x.copy === 2,
+  )!;
+  const geo = geometryFor(r.parts, {
+    "": {
+      geometry: {
+        [s.key]: { length: 490, width: 420, rows: "", columns: "", gap: 3 },
+      },
+    },
+  });
+  assert.equal(geo.manual.size, 1);
+  assert.deepEqual(
+    resizeModel(boxes, geo.changes)
+      .filter((b) => b.info?.name.startsWith(s.title))
+      .map((b) => b.sizeX),
+    [s.length, 490],
+  );
+});
+test("Kitchen drawer heights survive project save and reposition runners and fronts", () => {
+  const k = structuredClone(KITCHEN_DEFAULTS);
+  const item = k.walls[0].base[0];
+  item.drawerRows = "300 210 *";
+  item.gaps = { ...defaults, top: 4, bottom: 6, between: 5 };
+  const payload = parseProjectPayload(
+    JSON.parse(
+      JSON.stringify({ product: "kitchen", spec: k, bodyId: "", facadeId: "" }),
+    ),
+  );
+  assert.ok(payload?.product === "kitchen");
+  const kitchen = buildKitchen(payload.spec, 16);
+  assert.deepEqual(kitchen.problems, []);
+  const d = kitchen.modules[0].result!.drawers!;
+  assert.deepEqual(d.heights, [300, 210, 190]);
+  assert.deepEqual(d.frontsAt, [6, 311, 526]);
+  assert.equal(d.boxesAt[2] - d.boxesAt[1], 215);
+  const work = kitchenPieces(k, kitchen, 16, 16);
+  assert.deepEqual(
+    work.parts
+      .filter((p) => p.title.includes("фасад ящика (ряд"))
+      .map((p) => p.length),
+    d.heights,
+  );
+  assert.deepEqual(
+    buildKitchenModel(k, 16, kitchen, pose)
+      .filter((b) => b.info?.name.includes("фасад ящика (ряд"))
+      .map((b) => b.sizeY),
+    d.heights,
+  );
+  item.drawerRows = "500 300 *";
+  assert.ok(buildKitchen(k, 16).problems.length);
+});
+
+test("No cut if hinge side loses overlay or movable fronts touch", () => {
+  for (const gaps of [
+    { ...defaults, left: 16 },
+    { ...defaults, right: 19 },
+    { ...defaults, between: 0 },
+  ])
+    assert.ok(buildCabinet({ ...spec, gaps }, 16).problems.length);
+});
+test("GOLA overrides vertical gaps, other per-module dimensions take priority", () => {
+  const k = structuredClone(KITCHEN_DEFAULTS);
+  k.gaps = { ...defaults, left: 1 };
+  k.extras = { gola: true, upper: 32, middle: 38, recess: 27 };
+  k.walls[0].base[0].gaps = { ...defaults, left: 7, top: 5, between: 4 };
+  const r = buildKitchen(k, 16);
+  assert.deepEqual(r.modules[0].result?.gaps, {
+    ...defaults,
+    left: 7,
+    top: 32,
+    between: 38,
+  });
+});

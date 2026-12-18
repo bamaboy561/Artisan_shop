@@ -1,4 +1,7 @@
 "use client";
+import { geometryFor, review } from "../services/part-geometry";
+import { GeometryPanel } from "./geometry-panel";
+import { resizeModel } from "./geometry-model";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -544,9 +547,52 @@ export function FurnitureConstructor({
       .slice(0, 3);
   }, [result.problems, spec, sheets, thickness]);
   // Задние стенки ХДФ: у шкафа из модулей — своя у каждого модуля.
-  const backs =
-    result.set?.backs ?? (result.back ? [{ ...result.back, count: 1 }] : []);
 
+  const geo = useMemo(() => {
+    const modules = result.set?.modules ?? [{ spec, result }];
+    const hdf: CabinetPart[] = modules.flatMap(
+      ({ spec: module, result: r }) => {
+        const prefix = module.name.trim() || "Корпус";
+        const backs = r.diagonalBacks ?? (r.back ? [r.back] : []);
+        const d = r.drawers;
+        const bottoms = d?.slide
+          ? (d.bottoms ?? [{ ...d.bottom, count: d.count }])
+          : [];
+        const sheet = (
+          kind: string,
+          size: { length: number; width: number },
+          quantity: number,
+        ): CabinetPart => ({
+          title: prefix + ": " + kind,
+          length: size.length,
+          width: size.width,
+          quantity,
+          edgedSides: [],
+          fixedGrain: false,
+        });
+        return [
+          ...backs.map((b) => sheet("задняя стенка", b, 1)),
+          ...bottoms.map((b) => sheet("дно ящика", b, b.count)),
+        ];
+      },
+    );
+    const geometry = geometryFor([...result.parts, ...hdf], { "": spec });
+    const isHdf = (p: CabinetPart) =>
+      /: (задняя стенка|дно ящика)( ·|$)/.test(p.title);
+    return {
+      ...geometry,
+      boards: geometry.parts.filter((p) => !isHdf(p)),
+      sheets: geometry.parts.filter(isHdf),
+    };
+  }, [result, spec]);
+  const parts = geo.boards,
+    hdf = geo.sheets;
+  const sheetsFor = (name: string) =>
+    hdf
+      .filter((p) => p.title.includes(": " + name))
+      .map((p) => ({ ...p, count: p.quantity }));
+  const backs = sheetsFor("задняя стенка"),
+    drawerBottoms = sheetsFor("дно ящика");
   // Открытый шаг инструкции по сборке.
   const [step, setStep] = useState<number | null>(null);
 
@@ -613,18 +659,22 @@ export function FurnitureConstructor({
   };
   const boxes = useMemo(
     () =>
-      buildCabinetModel(spec, thickness, result, {
-        doorOpen: pose.all,
-        frontOpen: step === null ? pose.parts : undefined,
-        // В шагах сборки двери-купе открываются кнопкой шага.
-        kupeShift:
-          isKupe && step === null && kupeShown.length === kupeDoors?.count
-            ? kupeShown
-            : undefined,
-        bodyMaterial: bodyDecor?.label ?? `ЛДСП ${thickness} мм`,
-        facadeMaterial: facadeDecor?.label ?? `ЛДСП ${thickness} мм`,
-      }),
+      resizeModel(
+        buildCabinetModel(spec, thickness, result, {
+          doorOpen: pose.all,
+          frontOpen: step === null ? pose.parts : undefined,
+          // В шагах сборки двери-купе открываются кнопкой шага.
+          kupeShift:
+            isKupe && step === null && kupeShown.length === kupeDoors?.count
+              ? kupeShown
+              : undefined,
+          bodyMaterial: bodyDecor?.label ?? `ЛДСП ${thickness} мм`,
+          facadeMaterial: facadeDecor?.label ?? `ЛДСП ${thickness} мм`,
+        }),
+        geo.changes,
+      ),
     [
+      geo,
       spec,
       thickness,
       result,
@@ -699,7 +749,7 @@ export function FurnitureConstructor({
     const target = next !== null ? steps[next] : null;
     setDoorsOpen(Boolean(target?.doorsOpen));
   };
-  const partCount = result.parts.reduce((sum, part) => sum + part.quantity, 0);
+  const partCount = parts.reduce((sum, part) => sum + part.quantity, 0);
   const set = (patch: Partial<CabinetSpec>) =>
     setSpec((current) => ({ ...current, ...patch }));
   const sections = kupeSections(spec);
@@ -781,18 +831,12 @@ export function FurnitureConstructor({
   };
 
   // Днища ящиков ХДФ: у купе — по секциям, они могут быть разной ширины.
-  const drawerBottoms = result.drawers?.slide
-    ? (result.drawers.bottoms ?? [
-        { ...result.drawers.bottom, count: result.drawers.count },
-      ])
-    : [];
   const projectKeyFor = useProjectKey("wardrobe");
   // «Весь шкаф в распил»: корпус, фасады, задние стенки и днища ящиков из
   // ХДФ — одной заявкой, у каждой детали свой материал.
   const send = () => {
+    if (geo.review) return;
     const label = cabinetGroupLabel(spec);
-    const prefix =
-      result.parts[0]?.title.split(":")[0] ?? (spec.name.trim() || label);
     const fittingsNote = fittings.length
       ? `Фурнитура: ${fittings.map((item) => `${item.label.toLowerCase()} ${item.note} — ${item.count} ${item.unit ?? "шт."}`).join(", ")}.`
       : "";
@@ -811,31 +855,13 @@ export function FurnitureConstructor({
     };
     const tag = (parts: CabinetPart[]) =>
       parts.map((part) => ({ ...part, group }));
-    const hdf: CabinetPart[] = [
-      ...backs.map((back) => ({
-        title: `${prefix}: задняя стенка`,
-        length: back.length,
-        width: back.width,
-        quantity: back.count,
-        edgedSides: [],
-        fixedGrain: false,
-      })),
-      ...drawerBottoms.map((bottom) => ({
-        title: `${prefix}: дно ящика`,
-        length: bottom.length,
-        width: bottom.width,
-        quantity: bottom.count,
-        edgedSides: [],
-        fixedGrain: false,
-      })),
-    ];
     const batches = [
       {
-        parts: tag(result.parts.filter((part) => sameDecor || !isDoor(part))),
+        parts: tag(parts.filter((part) => sameDecor || !isDoor(part))),
         presetId: bodyDecor?.id ?? null,
       },
       {
-        parts: sameDecor ? [] : tag(result.parts.filter(isDoor)),
+        parts: sameDecor ? [] : tag(parts.filter(isDoor)),
         presetId: facadeDecor?.id ?? null,
       },
       { parts: tag(hdf), presetId: HDF_PRESET_ID },
@@ -868,12 +894,13 @@ export function FurnitureConstructor({
     const html = workshopPackHtml({
       title: cabinetGroupLabel(spec),
       subtitle: [
+        geo.review ? review : "",
         `Корпус: ${bodyName}`,
         hasFronts && !sameDecor ? `Фасады: ${facadeName}` : "",
       ]
         .filter(Boolean)
         .join(" · "),
-      parts: result.parts.map((part) => {
+      parts: parts.map((part) => {
         const facade = isFacadePart(part);
         return {
           name: partLabel(part.title),
@@ -884,6 +911,7 @@ export function FurnitureConstructor({
           edgedSides: part.edgedSides,
           edgeText: edgeDescription(part.edgedSides),
           material: facade ? facadeName : bodyName,
+          manual: geo.manual.has(part) ? review : undefined,
           hardware: part.hardware,
           milling: part.milling,
           fixedGrain: part.fixedGrain,
@@ -891,12 +919,12 @@ export function FurnitureConstructor({
       }),
       sheets: [
         ...backs.map((back) => ({
-          name: "Задняя стенка (ХДФ)",
+          name: back.title + " (ХДФ)",
           size: `${sizeFormatter.format(back.length)} × ${sizeFormatter.format(back.width)} мм`,
           count: back.count,
         })),
         ...drawerBottoms.map((bottom) => ({
-          name: "Дно ящика (ХДФ)",
+          name: bottom.title + " (ХДФ)",
           size: `${sizeFormatter.format(bottom.length)} × ${sizeFormatter.format(bottom.width)} мм`,
           count: bottom.count,
         })),
@@ -932,6 +960,7 @@ export function FurnitureConstructor({
     const html = instructionHtml({
       title: cabinetGroupLabel(spec),
       subtitle: [
+        geo.review ? review : "",
         `Корпус: ${bodyDecor?.label ?? `ЛДСП ${thickness} мм`}`,
         hasFronts && facadeDecor && !sameDecor
           ? `Фасады: ${facadeDecor.label}`
@@ -943,18 +972,18 @@ export function FurnitureConstructor({
       images,
       fittings,
       parts: [
-        ...result.parts.map((part) => ({
+        ...parts.map((part) => ({
           name: partLabel(part.title),
           size: `${sizeFormatter.format(part.length)} × ${sizeFormatter.format(part.width)} мм, кромка: ${edgeDescription(part.edgedSides)}${part.milling ? `, ${grooveNote(part)}` : ""}`,
           count: part.quantity,
         })),
         ...backs.map((back) => ({
-          name: "Задняя стенка (ХДФ)",
+          name: back.title + " (ХДФ)",
           size: `${sizeFormatter.format(back.length)} × ${sizeFormatter.format(back.width)} мм`,
           count: back.count,
         })),
         ...drawerBottoms.map((bottom) => ({
-          name: "Дно ящика (ХДФ)",
+          name: bottom.title + " (ХДФ)",
           size: `${sizeFormatter.format(bottom.length)} × ${sizeFormatter.format(bottom.width)} мм`,
           count: bottom.count,
         })),
@@ -990,7 +1019,7 @@ export function FurnitureConstructor({
   };
 
   const estimate = useEstimate({
-    parts: result.parts,
+    parts,
     isFacade: isDoor,
     thickness,
     bodyDecor,
@@ -1643,6 +1672,18 @@ export function FurnitureConstructor({
         onChange={(joint) => set({ joint })}
       />
       <div className="grid gap-3">
+        <GeometryPanel
+          drawerCount={
+            spec.kind === "base" && !spec.doors && !spec.openAbove
+              ? result.drawers?.count
+              : undefined
+          }
+          settings={spec}
+          set={set}
+          hideGaps={isKupe || spec.doorStyle === "folding"}
+          sources={geo.sources}
+          stale={geo.stale}
+        />{" "}
         <HardwarePicker
           value={spec.hardware}
           onChange={(hardware) => set({ hardware })}
@@ -1676,7 +1717,7 @@ export function FurnitureConstructor({
           </tr>
         </thead>
         <tbody>
-          {result.parts.map((part) => (
+          {parts.map((part) => (
             <tr
               key={part.title}
               className="border-t border-[color:var(--line)]"
@@ -1709,7 +1750,7 @@ export function FurnitureConstructor({
               key={`back-${index}`}
               className="border-t border-[color:var(--line)] text-[var(--muted)]"
             >
-              <td className="py-1.5 pr-2">Задняя стенка, ХДФ</td>
+              <td className="py-1.5 pr-2">{back.title}, ХДФ</td>
               <td className="py-1.5 whitespace-nowrap tabular-nums">
                 {sizeFormatter.format(back.length)} ×{" "}
                 {sizeFormatter.format(back.width)}
@@ -1723,7 +1764,7 @@ export function FurnitureConstructor({
               key={`bottom-${index}`}
               className="border-t border-[color:var(--line)] text-[var(--muted)]"
             >
-              <td className="py-1.5 pr-2">Дно ящика, ХДФ</td>
+              <td className="py-1.5 pr-2">{bottom.title}, ХДФ</td>
               <td className="py-1.5 whitespace-nowrap tabular-nums">
                 {sizeFormatter.format(bottom.length)} ×{" "}
                 {sizeFormatter.format(bottom.width)}
@@ -1847,7 +1888,7 @@ export function FurnitureConstructor({
   const next = last ? (
     <button
       type="button"
-      disabled={blocked}
+      disabled={blocked || geo.review}
       onClick={send}
       className={primaryButton}
     >
@@ -1934,6 +1975,13 @@ export function FurnitureConstructor({
           onStep={go}
         />
         <div ref={bodyRef} className={styles.body}>
+          {geo.review && (
+            <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">
+              {review}{" "}
+              {geo.stale.length > 0 &&
+                "Проверьте привязку размеров в разделе фурнитуры."}
+            </p>
+          )}
           {blocked ? (
             <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-[13px] leading-5 text-red-800">
               {result.problems.join(" ")}

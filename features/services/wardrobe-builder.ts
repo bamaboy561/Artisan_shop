@@ -132,6 +132,7 @@ export function buildWardrobe(
     isCorner: boolean,
   ) => {
     const moduleSpec: CabinetSpec = {
+      gaps: spec.gaps,
       kind: "wardrobe",
       name: many ? `${name}, ${code}` : name,
       width: item.width,

@@ -1,3 +1,4 @@
+import type { GeometrySettings } from "./part-geometry";
 import { optionsFor, makeRuns, type Extras, type Run } from "./kitchen-extras";
 import type { RunnerTools, YouthSetup } from "./runner-drilling";
 // Кухня целиком: прямая, угловая или П-образная. Вдоль каждой стены ряд
@@ -169,7 +170,7 @@ export type KitchenModule<T> = {
 
 // Внутри блока: своё число полок, их высоты и вертикальная перегородка
 // (левая пласть от левого края блока, мм). Нет — как у типа блока.
-export type InteriorOptions = {
+export type InteriorOptions = GeometrySettings & {
   shelves?: number;
   shelfHeights?: number[];
   partition?: number;
@@ -177,6 +178,8 @@ export type InteriorOptions = {
 
 // Внутренности блока поверх настроек типа: только у корпусов с полками.
 function applyInterior(spec: CabinetSpec, item: InteriorOptions) {
+  if (item.drawerRows) spec.drawerRows = item.drawerRows;
+  if (item.gaps) spec.gaps = item.gaps;
   if (item.shelves !== undefined && Number.isFinite(item.shelves)) {
     spec.shelves = Math.max(0, Math.min(8, Math.round(item.shelves)));
   }
@@ -192,7 +195,7 @@ export type KitchenWall = {
   top: Array<KitchenModule<KitchenTopType>>;
 };
 
-export type KitchenSpec = {
+export type KitchenSpec = GeometrySettings & {
   operations?: Record<
     string,
     { name: string; ops: import("./part-operations").Operation[] }
@@ -525,6 +528,7 @@ export function buildKitchen(
     extra: Partial<CabinetSpec>,
   ): CabinetSpec => ({
     kind,
+    gaps: spec.gaps,
     name: `${spec.name.trim() || "Кухня"}, ${code}`,
     width,
     height,

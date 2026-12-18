@@ -1,3 +1,5 @@
+import { divide, faceGaps } from "./part-geometry";
+import type { GeometrySettings } from "./part-geometry";
 import {
   runnerPlan,
   punch,
@@ -444,7 +446,7 @@ export const CABINET_JOINTS: Record<
   },
 };
 
-export type CabinetSpec = {
+export type CabinetSpec = GeometrySettings & {
   kind: CabinetKind;
   // Замер помещения: потолок, плинтус. Детали не меняет, только подсказки.
   room?: SiteRoom;
@@ -778,6 +780,7 @@ export type CabinetDrawers = {
   count: number;
   // Фасад ящика: ширина и высота, низы фасадов от пола.
   frontWidth: number;
+  heights?: number[];
   frontHeight: number;
   frontsAt: number[];
   // Направляющая (длина, мм) и система. Короб: длина боковин, высота,
@@ -958,6 +961,7 @@ export type CabinetResult = {
   kupe: KupeLayout | null;
   // Левый край первой двери, если дверь сдвинута глухой частью, и
   // заглушка: левый край и ширина.
+  gaps?: ReturnType<typeof faceGaps>;
   doorLeft?: number;
   blindPanel?: { left: number; width: number } | null;
   // Штанги шкафа (не купе): высота оси от пола.
@@ -1423,31 +1427,57 @@ export function buildCabinet(
       : Math.max(0, Math.min(6, Math.round(spec.drawers ?? 0)));
   const fill =
     drawerCount > 0 && doors === 0 && spec.kind === "base" && !spec.openAbove;
-  const upperGap = spec.gola?.upper ?? 0;
-  const frontGap = spec.gola?.middle ?? DOOR_GAP;
-  const frontHeight =
+  const gaps = faceGaps(spec);
+  const upperGap = gaps.top;
+  const frontGap = gaps.between;
+  let frontHeight =
     drawerCount === 0
       ? 0
       : fill
         ? round(
-            (H - plinth - upperGap - DOOR_GAP - (drawerCount - 1) * frontGap) /
+            (H -
+              plinth -
+              upperGap -
+              gaps.bottom -
+              (drawerCount - 1) * frontGap) /
               drawerCount,
           )
         : spec.openAbove && spec.niche
           ? Math.floor(
-              ((H - t - plinth - DOOR_GAP - spec.niche) / drawerCount -
-                DOOR_GAP) *
+              ((H - t - plinth - gaps.bottom - spec.niche) / drawerCount -
+                frontGap) *
                 10,
             ) / 10
           : DRAWER_FRONT;
-  const drawerBlock =
-    drawerCount * (frontHeight + DOOR_GAP) +
-    Math.max(0, drawerCount - 1) * (frontGap - DOOR_GAP);
+
+  let heights: number[] | undefined;
+  if (fill && spec.drawerRows) {
+    try {
+      const custom = divide(
+        spec.drawerRows,
+        round(H - plinth - upperGap - gaps.bottom),
+        frontGap,
+      );
+      if (custom.length !== drawerCount || custom.some((h) => h < 100))
+        throw Error();
+      heights = custom;
+      frontHeight = Math.min(...custom);
+    } catch {
+      problems.push(
+        "Проверьте высоты фасадов снизу вверх. Нужно " +
+          drawerCount +
+          " значений от 100 мм с учётом зазоров. Используйте * для остатка.",
+      );
+    }
+  }
+  const drawerBlock = heights
+    ? round(H - plinth - upperGap - gaps.bottom + frontGap)
+    : drawerCount * (frontHeight + frontGap);
   const bottomTop = plinth + t;
   const roofBottom = H - t;
   const fixedShelfAt =
     drawerCount > 0 && !fill
-      ? round(plinth + DOOR_GAP + drawerBlock - t)
+      ? round(plinth + gaps.bottom + drawerBlock - t)
       : null;
   if (drawerCount > 0 && !fill && H - plinth - drawerBlock < 300) {
     problems.push("Ящики занимают почти всю высоту: уменьшите число ящиков.");
@@ -1536,7 +1566,7 @@ export function buildCabinet(
   // зазором. Петли на фасаде стоят на отступе HINGE_OFFSET от концов двери,
   // ответные планки — на тех же высотах на боковине, к которой навешена
   // дверь.
-  const doorBottom = round(plinth + DOOR_GAP + drawerBlock);
+  const doorBottom = round(plinth + gaps.bottom + drawerBlock);
   const doorHeight = round(H - doorBottom - (doors > 0 ? upperGap : 0));
   const blind =
     doors === 1 && spec.blind && spec.blind.width > 0
@@ -1549,13 +1579,31 @@ export function buildCabinet(
     doors > 0
       ? blind
         ? round(W - blind.width - 2 * DOOR_GAP)
-        : round((W - DOOR_GAP * (doors + 1)) / doors)
+        : round(
+            (W - gaps.left - gaps.right - gaps.between * (doors - 1)) / doors,
+          )
       : 0;
   // Одна дверь: петли на стороне без заглушки или по выбору.
   const hingeRight =
     doors === 1 && (blind ? blind.side === "left" : spec.hinge === "right");
   // Подъёмная или выдвижная дверь — без петель.
   const lift = Boolean(spec.lift || spec.pullOut) && doors === 1;
+  if (spec.gaps && !blind && spec.doorStyle !== "folding") {
+    if (
+      !lift &&
+      doors &&
+      (((doors === 2 || !hingeRight) && gaps.left >= t) ||
+        ((doors === 2 || hingeRight) && gaps.right >= t))
+    )
+      problems.push(
+        "Со стороны петли фасад должен перекрывать боковину. Уменьшите боковой зазор.",
+      );
+    if (
+      (doors === 2 || drawerCount > 1 || (drawerCount && doors)) &&
+      frontGap === 0
+    )
+      problems.push("Между подвижными фасадами нужен зазор.");
+  }
   // Складные двери Hettich WingLine L: петель по высоте створки по их
   // таблице (до 1000 — 2, до 1700 — 3, до 2200 — 4, до 2400 — 5).
   const foldingDoor = spec.doorStyle === "folding" && doors > 0 && !lift;
@@ -1944,7 +1992,14 @@ export function buildCabinet(
     if (systemProblem) problems.push(systemProblem);
     if (boxHeight < 60) problems.push("Фасад ящика слишком низкий для короба.");
     const frontsAt = Array.from({ length: drawerCount }, (_, index) =>
-      round(plinth + DOOR_GAP + index * (frontHeight + frontGap)),
+      round(
+        plinth +
+          gaps.bottom +
+          index * frontGap +
+          (heights
+            ? heights.slice(0, index).reduce((a, b) => a + b, 0)
+            : index * frontHeight),
+      ),
     );
     const boxesAt = frontsAt.map((at, index) =>
       round(Math.max(at, index === 0 ? bottomTop : at) + lift),
@@ -1973,7 +2028,8 @@ export function buildCabinet(
           },
       tools,
       count: drawerCount,
-      frontWidth: round(W - 2 * DOOR_GAP),
+      frontWidth: round(W - gaps.left - gaps.right),
+      ...(heights ? { heights } : {}),
       frontHeight,
       frontsAt,
       slide,
@@ -2016,14 +2072,16 @@ export function buildCabinet(
         ),
       );
     }
-    parts.push({
-      title: `${name}: фасад ящика`,
-      length: frontHeight,
-      width: drawers.frontWidth,
-      quantity: drawerCount,
-      edgedSides: ["top", "right", "bottom", "left"],
-      fixedGrain: true,
-    });
+    for (const [i, length] of (heights ?? [frontHeight]).entries())
+      parts.push({
+        title:
+          `${name}: фасад ящика` + (heights ? " (ряд " + (i + 1) + ")" : ""),
+        length,
+        width: drawers.frontWidth,
+        quantity: heights ? 1 : drawerCount,
+        edgedSides: ["top", "right", "bottom", "left"],
+        fixedGrain: true,
+      });
   }
 
   const sheet = sheetProblem(parts, spec.sheets);
@@ -2046,7 +2104,8 @@ export function buildCabinet(
     doorHeight,
     drawers,
     kupe: null,
-    doorLeft: blind?.side === "left" ? blind.width + DOOR_GAP : DOOR_GAP,
+    gaps,
+    doorLeft: blind?.side === "left" ? blind.width + DOOR_GAP : gaps.left,
     ...(rods.length ? { rods } : {}),
     ...(folding ? { leafWidth } : {}),
     blindPanel: blind

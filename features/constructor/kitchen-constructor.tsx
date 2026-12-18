@@ -1,4 +1,11 @@
 "use client";
+import {
+  geometryFor,
+  review,
+  type GeometrySettings,
+} from "../services/part-geometry";
+import { GeometryPanel } from "./geometry-panel";
+import { resizeModel } from "./geometry-model";
 import { OperationsEditor } from "@/features/services/operations-editor";
 import { operationsOf } from "@/features/services/part-operations";
 import {
@@ -47,7 +54,6 @@ import {
   type KitchenBaseType,
   type DrawerOptions,
   type KitchenLayout,
-  type KitchenPlaced,
   type KitchenSpec,
   type KitchenTopType,
   type KitchenWall,
@@ -65,7 +71,6 @@ import { KitchenPlan } from "./kitchen-plan";
 import { companyContacts } from "@/lib/site-config";
 import {
   kitchenBatches,
-  kitchenHdf,
   isKitchenFacade as isFacade,
   moduleCode,
 } from "./kitchen-cut";
@@ -191,9 +196,9 @@ const KITCHEN_LABELS: Record<KitchenStep, string> = {
 const handleNote =
   "Отверстия под ручку сверлить по месту по шаблону выбранной ручки.";
 
-function hdfSheets(modules: KitchenPlaced[]) {
+function hdfSheets(parts: KitchenPiece[]) {
   const sheets = new Map<string, number>();
-  for (const part of kitchenHdf(modules, "Кухня")) {
+  for (const part of parts) {
     const key = `${sizeFormatter.format(part.length)} × ${sizeFormatter.format(part.width)}`;
     sheets.set(key, (sheets.get(key) ?? 0) + part.quantity);
   }
@@ -433,23 +438,57 @@ export function KitchenConstructor({
     () => buildKitchen({ ...spec, sheets }, thickness, facadeThickness),
     [spec, sheets, thickness, facadeThickness],
   );
-  const work = useMemo(
+  const rawWork = useMemo(
     () => kitchenPieces(spec, result, thickness, facadeThickness),
     [spec, result, thickness, facadeThickness],
   );
+
+  const { geo, work, settings } = useMemo(() => {
+    const walls = kitchenWalls(spec);
+    const settings: Record<string, GeometrySettings> = { "": spec };
+    for (const m of result.modules)
+      settings[m.code] = walls[m.wall][m.row][m.index];
+    const geo = geometryFor(rawWork.all, settings, (p) => p.module?.code ?? "");
+    return {
+      settings,
+      geo,
+      work: {
+        ...rawWork,
+        all: geo.parts,
+        parts: geo.parts.filter((p) => !p.hdf),
+        backs: geo.parts.filter((p) => p.hdf),
+      },
+    };
+  }, [spec, result, rawWork]);
+  const needsReview = (code?: string) =>
+    code
+      ? [...geo.changes, ...geo.stale].some((x) => x.scope === code)
+      : geo.review;
   const [editPart, setEditPart] = useState<KitchenPiece | null>(null);
   const walls = kitchenWalls(spec);
   const boxes = useMemo(
     () =>
-      buildKitchenModel(spec, thickness, result, {
-        doorOpen: pose.all,
-        frontOpen: pose.parts,
-        bodyMaterial: bodyDecor?.label ?? `ЛДСП ${thickness} мм`,
-        facadeThickness,
-        facadeMaterial: facadeDecor?.label ?? `ЛДСП ${thickness} мм`,
-        walls: true,
-      }),
-    [spec, thickness, result, pose, bodyDecor, facadeDecor, facadeThickness],
+      resizeModel(
+        buildKitchenModel(spec, thickness, result, {
+          doorOpen: pose.all,
+          frontOpen: pose.parts,
+          bodyMaterial: bodyDecor?.label ?? `ЛДСП ${thickness} мм`,
+          facadeThickness,
+          facadeMaterial: facadeDecor?.label ?? `ЛДСП ${thickness} мм`,
+          walls: true,
+        }),
+        geo.changes,
+      ),
+    [
+      geo,
+      spec,
+      thickness,
+      result,
+      pose,
+      bodyDecor,
+      facadeDecor,
+      facadeThickness,
+    ],
   );
   const doorsOpen = boxes.some(
     (box) =>
@@ -528,7 +567,7 @@ export function KitchenConstructor({
   };
 
   // Задние стенки и дно ящиков — ХДФ, отдельным материалом.
-  const hdf = useMemo(() => hdfSheets(result.modules), [result]);
+  const hdf = useMemo(() => hdfSheets(work.backs), [work]);
   const blockFittings = useMemo(
     () => (selected ? kitchenFittings(result, thickness, selected) : []),
     [result, thickness, selected],
@@ -567,7 +606,7 @@ export function KitchenConstructor({
         .join(", ")}. ${kitchenCutoutNote(spec, result)}`.trim()
     : "";
   const partCount =
-    result.parts.reduce((sum, part) => sum + part.quantity, 0) +
+    work.parts.reduce((sum, part) => sum + part.quantity, 0) +
     hdf.reduce((sum, sheet) => sum + sheet.count, 0);
   const bodies = result.modules.filter((item) => item.spec).length;
 
@@ -587,6 +626,7 @@ export function KitchenConstructor({
   const send = (block?: string) => {
     if (
       blocked ||
+      needsReview(block) ||
       !result.parts.length ||
       (block ? golaModules.has(block) : golaModules.size > 0)
     )
@@ -594,7 +634,7 @@ export function KitchenConstructor({
     const kitchen = spec.name.trim() || "Кухня";
     const name = block ? `${kitchen}, блок ${block}` : kitchen;
     const sheets = block
-      ? hdfSheets(result.modules.filter((item) => item.code === block))
+      ? hdfSheets(work.backs.filter((p) => p.module?.code === block))
       : hdf;
     const lines = block ? kitchenFittings(result, thickness, block) : fittings;
     const hdfNote = sheets.length
@@ -675,6 +715,7 @@ export function KitchenConstructor({
         .map((wall) => sizeFormatter.format(wall.length))
         .join(" + ")} мм`,
       subtitle: [
+        geo.review ? review : "",
         golaModules.size
           ? "Только расчёт GOLA · вырезы и присадка царг не подтверждены"
           : "",
@@ -698,11 +739,13 @@ export function KitchenConstructor({
             thickness: part.t,
             quantity: part.quantity,
             edgedSides: part.edgedSides,
-            manual: golaModules.has(code ?? "")
-              ? "GOLA · проверить вырезы и присадку по схеме производителя. Без накладных ручек."
-              : needsHandle(part.title)
-                ? handleNote
-                : undefined,
+            manual: geo.manual.has(part)
+              ? review
+              : golaModules.has(code ?? "")
+                ? "GOLA · проверить вырезы и присадку по схеме производителя. Без накладных ручек."
+                : needsHandle(part.title)
+                  ? handleNote
+                  : undefined,
             edgeText: edgeDescription(part.edgedSides),
             material: part.hdf ? "ХДФ 3 мм" : facade ? facadeName : bodyName,
             hardware: part.hardware,
@@ -913,7 +956,8 @@ export function KitchenConstructor({
     );
   }, [blockFittings, result, selected, fittingProducts]);
   const patchBlock = (
-    patch: DrawerOptions & { width?: number; gola?: boolean },
+    patch: GeometrySettings &
+      DrawerOptions & { width?: number; gola?: boolean },
   ) =>
     editSelected((list, index) =>
       list.map((it, i) => (i === index ? { ...it, ...patch } : it)),
@@ -963,6 +1007,8 @@ export function KitchenConstructor({
     work.errors.length > 0 ||
     work.stale.length > 0;
   const editButton = (p: KitchenPiece) => {
+    if (geo.manual.has(p))
+      return <span className="block text-amber-800">Размер задан вручную</span>;
     const count = operationsOf(p).length;
     return (
       <button
@@ -1440,6 +1486,13 @@ export function KitchenConstructor({
           hinges={result.modules.some((item) => (item.spec?.doors ?? 0) > 0)}
           lift={result.modules.some((item) => item.type === "lift")}
         />
+        <GeometryPanel
+          global
+          settings={spec}
+          set={set}
+          sources={geo.sources.filter((x) => !x.scope)}
+          stale={geo.stale.filter((x) => !x.scope)}
+        />{" "}
         <ExtrasPanel spec={spec} result={result} set={set} />
       </div>
     </>
@@ -1692,6 +1745,22 @@ export function KitchenConstructor({
           <X className="size-4" />
         </button>
       </div>
+      <GeometryPanel
+        key={selectedModule.code}
+        settings={settings[selectedModule.code]}
+        inherited={spec.gaps}
+        drawerCount={
+          selectedModule.spec?.kind === "base" &&
+          !selectedModule.spec.doors &&
+          !selectedModule.spec.openAbove
+            ? drawer?.count
+            : undefined
+        }
+        set={patchBlock}
+        hideGaps={!selectedModule.spec || !!selectedModule.spec.blind}
+        sources={geo.sources.filter((x) => x.scope === selectedModule.code)}
+        stale={geo.stale.filter((x) => x.scope === selectedModule.code)}
+      />
       {block &&
         ["doors", "sink", "bottle", "drawers", "hob"].includes(block.type) && (
           <div className="rounded-xl border border-[var(--line)] px-3">
@@ -1710,8 +1779,10 @@ export function KitchenConstructor({
             {selectedModule.spec?.gola && (
               <p className="pb-3 text-xs leading-5">
                 Высота фасада{" "}
-                {drawer?.frontHeight ?? selectedModule.result?.doorHeight} мм.
-                Зазоры и цвет задаются в разделе «Фурнитура». До проверки
+                {drawer?.heights?.join(" / ") ??
+                  drawer?.frontHeight ??
+                  selectedModule.result?.doorHeight}{" "}
+                мм. Зазоры и цвет задаются в разделе «Фурнитура». До проверки
                 вырезов доступна предварительная печать.
               </p>
             )}
@@ -1829,7 +1900,8 @@ export function KitchenConstructor({
           </div>
           <div className="text-xs leading-5 text-[var(--muted)] tabular-nums">
             <p>
-              Фасад · {drawer.frontWidth} × {drawer.frontHeight} мм
+              Фасад · {drawer.frontWidth} ×{" "}
+              {drawer.heights?.join(" / ") ?? drawer.frontHeight} мм
             </p>
             {drawer.slide > 0 && drawer.boxHeight >= 60 && (
               <p>
@@ -2034,7 +2106,11 @@ export function KitchenConstructor({
         <div className="grid gap-2 sm:grid-cols-2">
           <button
             type="button"
-            disabled={blocked || golaModules.has(selectedModule.code)}
+            disabled={
+              blocked ||
+              needsReview(selectedModule.code) ||
+              golaModules.has(selectedModule.code)
+            }
             onClick={() => send(selectedModule.code)}
             className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-4 text-[13px] font-semibold text-[var(--accent-ink)] disabled:opacity-40 sm:col-span-2"
           >
@@ -2062,7 +2138,9 @@ export function KitchenConstructor({
   const next = last ? (
     <button
       type="button"
-      disabled={blocked || !result.parts.length || golaModules.size > 0}
+      disabled={
+        blocked || geo.review || !result.parts.length || golaModules.size > 0
+      }
       onClick={() => send()}
       className={cn(primaryButton, "px-3 text-[14px]")}
     >
@@ -2325,6 +2403,14 @@ export function KitchenConstructor({
                 </>
               )}
             </div>
+          )}
+          {geo.review && (
+            <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">
+              {review}{" "}
+              {geo.stale.length > 0 &&
+                "Проверьте привязку размеров в блоках " +
+                  geo.stale.map((x) => x.scope || "общие детали").join(", ")}
+            </p>
           )}
           {result.problems.length > 0 && !selectedModule ? (
             <ul className="grid gap-1 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[13px] leading-5 text-amber-900">

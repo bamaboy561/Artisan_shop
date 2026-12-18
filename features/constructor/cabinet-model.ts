@@ -295,7 +295,6 @@ export function buildCabinetModel(
   // Ящики: фасад и короб выезжают вместе, когда открыты двери.
   const drawers = kupe ? null : result.drawers;
   if (drawers) {
-    const front = byTitle("фасад ящика");
     const boxSide = byTitle("ящик боковина") ?? byTitle("ящик боковина левая");
     const rightSide = byTitle("ящик боковина правая") ?? boxSide;
     const rearWall = byTitle("ящик задняя стенка");
@@ -303,6 +302,9 @@ export function buildCabinetModel(
     const system = drawerSystem(drawers.system);
     const left = t + (W - 2 * t - drawers.boxWidth) / 2;
     drawers.frontsAt.forEach((at, index) => {
+      const front = byTitle(
+        "фасад ящика" + (drawers.heights ? " (ряд " + (index + 1) + ")" : ""),
+      );
       const { motionKey, open } = frontPose(options, "drawer", index);
       const out = open * drawers.slide * 0.75;
       const z = D + out;
@@ -310,11 +312,11 @@ export function buildCabinetModel(
       if (front) {
         boxes.push(
           brick(
-            DOOR_GAP,
+            result.gaps?.left ?? DOOR_GAP,
             at,
             z,
             drawers.frontWidth,
-            drawers.frontHeight,
+            drawers.heights?.[index] ?? drawers.frontHeight,
             frontT,
             TONE_FACADE,
             info(front, "Фасад ящика", facade),
@@ -552,7 +554,9 @@ export function buildCabinetModel(
     kupe || leaves.length
       ? []
       : result.parts.filter((part) => /: дверь/.test(part.title));
-  const doorBottom = round(H - result.doorHeight - (spec.gola?.upper ?? 0));
+  const doorBottom = round(
+    H - result.doorHeight - (result.gaps?.top ?? spec.gola?.upper ?? 0),
+  );
 
   const singleRight =
     (leaves.length ? leaves.length === 2 : doors.length === 1) &&
@@ -560,7 +564,8 @@ export function buildCabinetModel(
   doors.forEach((door, index) => {
     const { motionKey, open, angle } = frontPose(options, "door", index);
     const left =
-      (result.doorLeft ?? DOOR_GAP) + index * (result.doorWidth + DOOR_GAP);
+      (result.doorLeft ?? DOOR_GAP) +
+      index * (result.doorWidth + (result.gaps?.between ?? DOOR_GAP));
     const hingeOnRight = (doors.length === 2 && index === 1) || singleRight;
     const a = hingeOnRight ? angle : -angle;
     const cos = Math.cos(a);
@@ -606,7 +611,20 @@ export function buildCabinetModel(
         sizeY: result.doorHeight,
         thickness: frontT,
         motionKey,
-        matrix: [1, 0, 0, left, 0, c, s, H, 0, -s, c, D],
+        matrix: [
+          1,
+          0,
+          0,
+          left,
+          0,
+          c,
+          s,
+          H - (result.gaps?.top ?? 0),
+          0,
+          -s,
+          c,
+          D,
+        ],
         tone: TONE_FACADE,
         info: info(door, "Дверь", facade),
       });
