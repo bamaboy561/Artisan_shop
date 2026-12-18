@@ -934,6 +934,10 @@ type CalculatorDraft = {
 
 type CalculatorDraftSettings = {
   presetId: string | null;
+  // Плита, по которой на самом деле считались детали без своего материала:
+  // с карточки товара — эта плита, иначе выбранная на шаге «Материал».
+  // В старых черновиках её нет — тогда детали никуда не переносим.
+  mainPresetId: string | null;
   manualThicknessMm: string;
   manualSheetWidthMm: string;
   manualSheetHeightMm: string;
@@ -1001,6 +1005,8 @@ function readDraftSettings(
 
   return {
     presetId: typeof raw.presetId === "string" ? raw.presetId : null,
+    mainPresetId:
+      typeof raw.mainPresetId === "string" ? raw.mainPresetId : null,
     manualThicknessMm: text("manualThicknessMm"),
     manualSheetWidthMm: text("manualSheetWidthMm"),
     manualSheetHeightMm: text("manualSheetHeightMm"),
@@ -2309,7 +2315,7 @@ export function CutCalculator({
       // основной плите. Оставляем их на ней (отдельный материал заказа), а
       // новая плита — для новых деталей. Перенести их можно одной кнопкой.
       const openedPreset = findPresetByContext(presets, productContext);
-      const previousMainId = draft.settings?.presetId ?? null;
+      const previousMainId = draft.settings?.mainPresetId ?? null;
       const previousMain =
         openedPreset && previousMainId && previousMainId !== openedPreset.id
           ? findPresetById(presets, previousMainId)
@@ -3703,6 +3709,7 @@ export function CutCalculator({
           },
           settings: {
             presetId: manualPresetId,
+            mainPresetId: activePreset?.id ?? null,
             manualThicknessMm,
             manualSheetWidthMm,
             manualSheetHeightMm,
