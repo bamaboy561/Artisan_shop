@@ -2263,6 +2263,12 @@ export function CutCalculator({
   const [attachments, setAttachments] = useState<File[]>([]);
   const [isPreparingAttachments, setIsPreparingAttachments] = useState(false);
   const [restoredDraftAt, setRestoredDraftAt] = useState<string | null>(null);
+  // Плита, на которой остались детали черновика после перехода с карточки
+  // другой плиты.
+  const [keptDraftPreset, setKeptDraftPreset] = useState<{
+    id: string;
+    label: string;
+  } | null>(null);
   const draftReadyRef = useRef(false);
   // savedAt черновика, который подняли при открытии: по нему сверяем,
   // относится ли сохранённое положение на странице к этому раскрою.
@@ -2299,9 +2305,31 @@ export function CutCalculator({
     const draft = readCalculatorDraft();
 
     if (draft) {
+      // Пришли с карточки другой плиты: детали черновика были на прошлой
+      // основной плите. Оставляем их на ней (отдельный материал заказа), а
+      // новая плита — для новых деталей. Перенести их можно одной кнопкой.
+      const openedPreset = findPresetByContext(presets, productContext);
+      const previousMainId = draft.settings?.presetId ?? null;
+      const previousMain =
+        openedPreset && previousMainId && previousMainId !== openedPreset.id
+          ? findPresetById(presets, previousMainId)
+          : null;
+      const keepOnPrevious = (row: DetailRow) =>
+        !row.presetId && Boolean(row.width || row.height);
+      const pinToPrevious =
+        previousMain !== null && draft.details.some(keepOnPrevious);
+      const restoredDetails = pinToPrevious
+        ? draft.details.map((row) =>
+            keepOnPrevious(row) ? { ...row, presetId: previousMain.id } : row,
+          )
+        : draft.details;
+
       // Черновик живёт в localStorage и доступен только после гидратации.
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setDetails(draft.details);
+      setDetails(restoredDetails);
+      if (pinToPrevious) {
+        setKeptDraftPreset({ id: previousMain.id, label: previousMain.label });
+      }
       setRequestDraft((current) => ({
         ...current,
         ...draft.contact,
@@ -2323,7 +2351,11 @@ export function CutCalculator({
         setManualSheetHeightMm(settings.manualSheetHeightMm);
         setEdgeThicknessMm(settings.edgeThicknessMm);
         setEdgeWidthMm(settings.edgeWidthMm);
-        setExtraPresetIds(settings.extraPresetIds);
+        setExtraPresetIds(
+          pinToPrevious && !settings.extraPresetIds.includes(previousMain.id)
+            ? [...settings.extraPresetIds, previousMain.id]
+            : settings.extraPresetIds,
+        );
       }
     }
 
@@ -4113,7 +4145,21 @@ export function CutCalculator({
     setAttachments(snap.attachments);
     setClearedSnapshot(null);
   };
+  // Детали черновика — на плиту, открытую из каталога (основной материал).
+  const moveKeptDraftToMain = () => {
+    if (!keptDraftPreset) return;
+    const keptId = keptDraftPreset.id;
+    setDetails((current) =>
+      current.map((row) =>
+        row.presetId === keptId ? { ...row, presetId: undefined } : row,
+      ),
+    );
+    setExtraPresetIds((current) => current.filter((id) => id !== keptId));
+    setKeptDraftPreset(null);
+  };
+
   const resetCalculator = () => {
+    setKeptDraftPreset(null);
     const hasWork =
       details.some((row) => row.width || row.height || row.title) ||
       attachments.length > 0;
@@ -4759,6 +4805,34 @@ export function CutCalculator({
               edgingAvailable={edgingAvailable}
               onAdd={addVoiceDetails}
             />
+
+            {keptDraftPreset && lockedPreset ? (
+              <div
+                role="status"
+                className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[color:var(--accent)] bg-[var(--surface-strong)] px-3 py-2 text-[12px] leading-5 text-[var(--foreground)]"
+              >
+                <span>
+                  Детали из черновика остались на плите «{keptDraftPreset.label}
+                  ». Новая плита «{lockedPreset.label}» — для новых деталей.
+                </span>
+                <span className="flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    onClick={moveKeptDraftToMain}
+                    className="font-medium underline underline-offset-2"
+                  >
+                    Перенести их на «{lockedPreset.label}»
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setKeptDraftPreset(null)}
+                    className="text-[var(--muted)] underline underline-offset-2"
+                  >
+                    Оставить как есть
+                  </button>
+                </span>
+              </div>
+            ) : null}
 
             {restoredDraftAt ? (
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-[12px] leading-5 text-[var(--muted)]">

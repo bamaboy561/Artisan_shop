@@ -34,25 +34,48 @@ type EdgeProductRow = {
 };
 
 // Все ленты с декором плиты, с ценой. Сначала той же марки и в наличии.
+// Слова декора и марка каждой ленты: считаются один раз на весь список.
+// Плит в каталоге сотни, лент — сотни, и разбор названий заново для
+// каждой пары держал страницу калькулятора 5–7 секунд на «Загрузка…».
+export type PreparedEdgeRow = EdgeProductRow & {
+  words: Set<string>;
+  brandKey: string;
+};
+
+export function prepareEdgeTapes(edges: EdgeProductRow[]): PreparedEdgeRow[] {
+  return edges
+    .filter((edge) => edge.price !== null && edge.price > 0)
+    .map((edge) => ({
+      ...edge,
+      words: new Set(decorWords(edge.name)),
+      brandKey: edge.brand.trim().toLocaleLowerCase("ru-RU"),
+    }));
+}
+
+function isPrepared(
+  edges: EdgeProductRow[] | PreparedEdgeRow[],
+): edges is PreparedEdgeRow[] {
+  return edges.length === 0 || "words" in edges[0];
+}
+
 export function matchEdgeTapes(
   plate: { name: string; brand: string },
-  edges: EdgeProductRow[],
+  edges: EdgeProductRow[] | PreparedEdgeRow[],
 ): EdgeTapeOption[] {
   const plateWords = decorWords(plate.name);
   if (plateWords.length === 0) return [];
   const plateBrand = plate.brand.trim().toLocaleLowerCase("ru-RU");
+  const plateWordCount = new Set(plateWords).size;
+  const prepared = isPrepared(edges) ? edges : prepareEdgeTapes(edges);
 
-  return edges
-    .filter((edge) => edge.price !== null && edge.price > 0)
+  return prepared
     .map((edge) => {
-      const words = new Set(decorWords(edge.name));
+      const words = edge.words;
       return {
         edge,
         fits: plateWords.every((word) => words.has(word)),
-        sameBrand:
-          Boolean(plateBrand) &&
-          edge.brand.trim().toLocaleLowerCase("ru-RU") === plateBrand,
-        extra: words.size - new Set(plateWords).size,
+        sameBrand: Boolean(plateBrand) && edge.brandKey === plateBrand,
+        extra: words.size - plateWordCount,
       };
     })
     .filter((item) => item.fits)
