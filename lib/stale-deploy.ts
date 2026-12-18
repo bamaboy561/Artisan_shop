@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 // После выкладки новой версии сайта открытая в браузере страница помнит
 // старые кнопки и файлы. Нажатие такой кнопки (например «Создать
@@ -24,19 +24,33 @@ export function isStaleDeployError(error: unknown) {
 const reloadKey = "artisan-stale-deploy-reload";
 const reloadPauseMs = 30_000;
 
+function readLastReload() {
+  try {
+    return Number(window.sessionStorage.getItem(reloadKey) ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+// Возвращает true, пока страница перезагружается сама. Если ошибка
+// повторилась сразу после такой перезагрузки, возвращает false: тогда
+// страница ошибки показывает обычные кнопки, а не вечное «Обновляем…».
 export function useStaleDeployReload(error: unknown) {
   const stale = isStaleDeployError(error);
+  const [willReload] = useState(
+    () =>
+      stale &&
+      typeof window !== "undefined" &&
+      Date.now() - readLastReload() >= reloadPauseMs,
+  );
   useEffect(() => {
-    if (!stale) return;
+    if (!willReload) return;
     try {
-      const last = Number(window.sessionStorage.getItem(reloadKey) ?? 0);
-      // Не перезагружаем по кругу, если ошибка повторилась сразу.
-      if (Date.now() - last < reloadPauseMs) return;
       window.sessionStorage.setItem(reloadKey, String(Date.now()));
     } catch {
       // sessionStorage недоступен — всё равно перезагружаем один раз.
     }
     window.location.reload();
-  }, [stale]);
-  return stale;
+  }, [willReload]);
+  return willReload;
 }
