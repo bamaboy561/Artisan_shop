@@ -3,13 +3,26 @@
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
+import { useStaleDeployReload } from "@/lib/stale-deploy";
 
 export default function GlobalError({
+  error,
   reset,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const stale = useStaleDeployReload(error);
+  if (stale) {
+    return (
+      <div className="grid min-h-[60vh] place-items-center px-5 py-16 text-center">
+        <p className="text-sm text-[var(--muted)]">
+          Сайт обновился. Обновляем страницу…
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="grid min-h-[60vh] place-items-center px-5 py-16">
       <div className="text-center">
