@@ -19,14 +19,14 @@ export default function AdminError({
       <div className="grid min-h-[60vh] place-items-center px-4 py-10">
         <div className="w-full max-w-[640px] rounded-[var(--radius-card)] border border-[color:var(--solid)]/10 bg-white p-6 text-center shadow-[0_24px_70px_rgba(21,20,17,0.08)] sm:p-10">
           <p className="text-xs font-semibold text-[var(--accent)]">
-            Сайт обновился
+            Сайт обновляется
           </p>
           <h1 className="mx-auto mt-3 text-[1.75rem] leading-tight font-semibold tracking-[-0.04em] text-[var(--foreground)] sm:text-[2.25rem]">
-            Обновляем страницу…
+            Подождите несколько секунд…
           </h1>
           <p className="mx-auto mt-4 max-w-[30rem] text-sm leading-7 text-[var(--muted)]">
-            Пока страница была открыта, вышла новая версия сайта. Данные в
-            порядке. После обновления повторите действие ещё раз.
+            Выходит новая версия сайта. Данные в порядке. Страница откроется
+            сама, после этого повторите действие ещё раз.
           </p>
           <div className="mt-8 flex justify-center">
             <Button

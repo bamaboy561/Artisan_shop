@@ -102,6 +102,13 @@ jobs:
             --link-dest=/srv/artisan/current/ \
             bundle/ "vps:/srv/artisan/releases/$RELEASE_ID/" | grep -E "Number of regular files transferred|Total transferred file size"
 
+      # Страницы, открытые до выкладки, ещё догружают скрипты старой сборки.
+      # Оставляем в новой сборке скрипты прошлых сборок за 3 дня (жёсткие
+      # ссылки, места не занимают), чтобы такие страницы не падали.
+      - name: Сохранить скрипты прошлой сборки
+        run: |
+          ssh vps "cd /srv/artisan/current/.next/static 2>/dev/null && find . -type f -mtime -3 -exec cp -aln --parents -t /srv/artisan/releases/$RELEASE_ID/.next/static/ {} + 2>/dev/null; true"
+
       - name: Включить новую сборку
         run: |
           ssh vps "sudo /usr/local/sbin/artisan-activate $RELEASE_ID"
