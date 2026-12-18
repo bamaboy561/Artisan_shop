@@ -67,6 +67,8 @@ async function siteAnswers() {
       method: "HEAD",
       cache: "no-store",
       credentials: "same-origin",
+      // Зависший запрос не должен держать страницу дольше общего лимита.
+      signal: AbortSignal.timeout(5_000),
     });
     return response.status < 500;
   } catch {
