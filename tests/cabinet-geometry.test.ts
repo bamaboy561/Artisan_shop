@@ -1,3 +1,4 @@
+import { kitchenFittings } from "../features/constructor/assembly";
 import {
   linkedPart,
   resizeKitchenModule,
@@ -168,8 +169,29 @@ test("GOLA overrides vertical gaps, other per-module dimensions take priority", 
     ...defaults,
     left: 7,
     top: 32,
-    between: 38,
+    between: 4,
+    stack: 38,
   });
+});
+
+test("GOLA: two doors side by side keep the normal gap, not the S profile gap", () => {
+  const k = structuredClone(KITCHEN_DEFAULTS);
+  k.extras = { gola: true, upper: 30, middle: 35, recess: 24 };
+  const r = buildKitchen(k, 16);
+  for (const m of r.modules.filter((m) => m.spec?.doors === 2)) {
+    const res = m.result!;
+    assert.equal(res.gaps?.between, 3);
+    assert.equal(
+      Math.round(
+        (2 * res.doorWidth + 3 + res.gaps!.left + res.gaps!.right) * 10,
+      ) / 10,
+      m.width,
+    );
+  }
+  const dw = r.modules.find((m) => m.type === "dishwasher")!;
+  assert.equal(dw.facade?.height, 720 - 3 - 30);
+  assert.ok(r.runs.some((x) => x.code === dw.code && x.zone === "L"));
+  assert.ok(!kitchenFittings(r, 16, dw.code).some((l) => l.key === "handle"));
 });
 
 test("Opening a single split door leaves its siblings fixed, including after open all", () => {

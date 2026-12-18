@@ -294,7 +294,7 @@ export function buildKitchenModel(
           c,
           item.depth + t - c * t,
         ]),
-        tone: TONE_FACADE,
+        tone: item.facade.gola ? TONE_PLAIN : TONE_FACADE,
         motionKey,
         info: {
           name: `${name}, ${item.code}: фасад посудомойки`,
