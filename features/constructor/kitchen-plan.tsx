@@ -14,6 +14,7 @@ export function KitchenPlan({
   onSelect,
   failed,
   onReturn,
+  onFloor,
 }: {
   runs?: Run[];
   walls: KitchenWall[];
@@ -22,6 +23,7 @@ export function KitchenPlan({
   onSelect: (code: string | null) => void;
   failed: boolean;
   onReturn: () => void;
+  onFloor: () => void;
 }) {
   const span = Math.max(
     1000,
@@ -36,7 +38,8 @@ export function KitchenPlan({
   return (
     <div className="flex h-full flex-col bg-[#faf8f4] text-[#342d26]">
       <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] p-3">
-        <strong className="text-sm">2D-план · спереди</strong>
+        <strong className="text-sm">Спереди</strong>
+        <button type="button" onClick={onFloor} className="rounded-full bg-white px-3 py-2 text-[13px] shadow-sm">Сверху</button>
         <button
           type="button"
           className="rounded-full bg-white px-3 py-2 text-[13px] shadow-sm"

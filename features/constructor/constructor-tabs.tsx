@@ -198,6 +198,14 @@ export function ConstructorTabs({
       <div className="grid gap-4 sm:gap-5">
         <div className="grid gap-3 lg:flex lg:items-center lg:justify-between lg:gap-6">
           {title}
+          <a
+            href="/konstruktor/room"
+            target="_blank"
+            rel="noopener"
+            className="inline-flex min-h-10 items-center justify-center rounded-full border border-[var(--line)] px-4 text-sm font-medium hover:underline"
+          >
+            Планировка комнаты ↗
+          </a>
           <div
             role="tablist"
             aria-label="Что собираем"

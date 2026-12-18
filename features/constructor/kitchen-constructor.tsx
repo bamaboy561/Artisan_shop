@@ -73,6 +73,7 @@ import type {
   ConstructorFittingProduct,
 } from "@/lib/server/constructor-decors";
 
+import { KitchenFloor } from "./kitchen-floor-view";
 import { KitchenPlan } from "./kitchen-plan";
 import { companyContacts } from "@/lib/site-config";
 import {
@@ -1162,7 +1163,7 @@ export function KitchenConstructor({
 
   // Шаги для человека: один на экране, цена всегда внизу.
   const wizard = KITCHEN_STEPS.filter((id) => id !== "decor" || decors.length);
-  const [plan, setPlan] = useState<"3d" | "2d" | "failed">("3d");
+  const [plan, setPlan] = useState<"3d" | "2d" | "failed" | "floor">("3d");
   const [view, setView] = useState(() =>
     Math.min(restored?.view ?? 0, wizard.length - 1),
   );
@@ -1230,6 +1231,9 @@ export function KitchenConstructor({
         )}
         onChange={chooseLayout}
       />
+      <button type="button" className={secondaryButton} onClick={() => setPlan("floor")}>
+        Вид сверху · расстановка модулей
+      </button>
       <div className="grid gap-4">
         {walls.map((wall, w) => (
           <div key={w} className="grid gap-2">
@@ -1324,6 +1328,9 @@ export function KitchenConstructor({
           className={secondaryButton}
         >
           Готовый набор
+        </button>
+        <button type="button" className={secondaryButton} onClick={() => setPlan("floor")}>
+          Вид сверху
         </button>
         <button type="button" onClick={clearWalls} className={secondaryButton}>
           С пустых стен
@@ -2273,13 +2280,30 @@ export function KitchenConstructor({
         />
       )}
       <div className={cn(styles.stage, styles.stageTall)}>
-        {plan !== "3d" ? (
+        {plan === "floor" ? (
+          <KitchenFloor
+            walls={walls}
+            result={result}
+            selected={selected}
+            room={spec.room}
+            select={setSelected}
+            change={(next) => {
+              set({ walls: next.walls });
+              setSelected(next.selected);
+            }}
+            views={<>
+              <button type="button" onClick={() => setPlan("2d")}>Спереди</button>
+              <button type="button" onClick={() => setPlan("3d")}>3D</button>
+            </>}
+          />
+        ) : plan !== "3d" ? (
           <KitchenPlan
             runs={result.runs}
             walls={walls}
             modules={result.modules}
             selected={selected}
             failed={plan === "failed"}
+            onFloor={() => setPlan("floor")}
             onReturn={() => setPlan("3d")}
             onSelect={(code) => {
               setSelected(code);
