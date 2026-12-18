@@ -14,7 +14,7 @@ export type GeometrySettings = {
   geometry?: Record<string, Edit>;
 };
 export const review =
-  "Эскиз. Изменённые детали без присадки и фрезеровки. Проверьте сборку, зазоры и фурнитуру. Передача в распил отключена.";
+  "Эскиз. Не для всех правок удалось подтвердить присадку и обработку. Передача в распил отключена.";
 export function faceGaps(
   s: GeometrySettings & {
     doorStyle?: string;

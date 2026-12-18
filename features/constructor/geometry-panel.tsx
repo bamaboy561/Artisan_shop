@@ -3,7 +3,6 @@ import { useState } from "react";
 import {
   defaults,
   layout,
-  review,
   type Edit,
   type Source,
   type Gaps,
@@ -201,7 +200,9 @@ function Detail({
       )}
       <p className="text-[var(--muted)]">
         Правка одной детали не двигает соседние. У распашных створок отдельные
-        оси. Части одного ящика выдвигаются вместе. {review}
+        оси. Части одного ящика выдвигаются вместе. Для прямых дверей выберите
+        петлю с известной схемой. Если присадку нельзя пересчитать, деталь
+        останется эскизом.
       </p>
       <div className="flex gap-3">
         <button

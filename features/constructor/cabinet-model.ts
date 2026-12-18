@@ -43,6 +43,7 @@ export const OPEN_DOOR_ANGLE = 100;
 export type CabinetModelOptions = {
   // Насколько открыты двери: 0 — закрыты, 1 — открыты полностью.
   doorOpen: number;
+  fullTravel?: boolean;
   frontOpen?: Record<string, number>;
   moduleKey?: string;
   // Шкаф-купе: насколько сдвинута каждая дверь, мм (минус — влево).
@@ -306,7 +307,7 @@ export function buildCabinetModel(
         "фасад ящика" + (drawers.heights ? " (ряд " + (index + 1) + ")" : ""),
       );
       const { motionKey, open } = frontPose(options, "drawer", index);
-      const out = open * drawers.slide * 0.75;
+      const out = open * drawers.slide * (options.fullTravel ? 1 : 0.75);
       const z = D + out;
       const first = boxes.length;
       if (front) {
@@ -619,11 +620,11 @@ export function buildCabinetModel(
           0,
           c,
           s,
-          H - (result.gaps?.top ?? 0),
+          H - (result.gaps?.top ?? 0) - s * frontT,
           0,
           -s,
           c,
-          D,
+          D + (1 - c) * frontT,
         ],
         tone: TONE_FACADE,
         info: info(door, "Дверь", facade),
@@ -642,7 +643,21 @@ export function buildCabinetModel(
       sizeX: result.doorWidth,
       sizeY: result.doorHeight,
       thickness: frontT,
-      matrix: [cos, 0, sin, hingeX, 0, 1, 0, doorBottom, -sin, 0, cos, D],
+      // Approximate a concealed hinge by pivoting at the outer face.
+      matrix: [
+        cos,
+        0,
+        sin,
+        hingeX - sin * frontT,
+        0,
+        1,
+        0,
+        doorBottom,
+        -sin,
+        0,
+        cos,
+        D + (1 - cos) * frontT,
+      ],
       tone: TONE_FACADE,
       info: info(door, "Дверь", facade),
     });
@@ -869,7 +884,9 @@ function kupeInterior(
     const box = section.drawer;
     if (!drawers || !box) continue;
     const accessible = isOpen(box.frontLeft, box.frontLeft + box.frontWidth);
-    const out = accessible ? moved * drawers.slide * 0.75 : 0;
+    const out = accessible
+      ? (options.fullTravel ? open : moved * 0.75) * drawers.slide
+      : 0;
     const spacerZ = D - (drawers.inset ?? 0) - drawers.slide;
     for (const [kind, block] of [
       ["проставка ящиков", box.drawerBlock],

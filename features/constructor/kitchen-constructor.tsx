@@ -7,6 +7,9 @@ import {
   type GeometrySettings,
 } from "../services/part-geometry";
 import { GeometryPanel } from "./geometry-panel";
+import { checkMotion } from "./motion-check";
+import { recalculate } from "./geometry-drilling";
+import { ProductionCheck, productionCheck } from "./production-check";
 import { resizeModel } from "./geometry-model";
 import { OperationsEditor } from "@/features/services/operations-editor";
 import { operationsOf } from "@/features/services/part-operations";
@@ -451,9 +454,25 @@ export function KitchenConstructor({
     for (const m of result.modules)
       settings[m.code] = walls[m.wall][m.row][m.index];
     const geo = geometryFor(rawWork.all, settings, (p) => p.module?.code ?? "");
+    const drilling = recalculate(
+      geo,
+      result.modules,
+      thickness,
+      facadeThickness,
+      new Set(
+        rawWork.parts.filter((p) => operationsOf(p).length).map((p) => p.title),
+      ),
+    );
+    const fitResult = {
+      ...result,
+      modules: result.modules.map((m) => ({
+        ...m,
+        result: m.result ? drilling.forFittings(m.result) : null,
+      })),
+    };
     return {
       settings,
-      geo,
+      geo: { ...geo, drilling, fitResult },
       work: {
         ...rawWork,
         all: geo.parts,
@@ -461,26 +480,53 @@ export function KitchenConstructor({
         backs: geo.parts.filter((p) => p.hdf),
       },
     };
-  }, [spec, result, rawWork]);
+  }, [spec, result, rawWork, thickness, facadeThickness]);
+  const check = useMemo(
+    () =>
+      productionCheck(
+        checkMotion((doorOpen) =>
+          resizeModel(
+            buildKitchenModel(spec, thickness, result, {
+              doorOpen,
+              facadeThickness,
+              fullTravel: true,
+              walls: true,
+              bodyMaterial: "",
+              facadeMaterial: "",
+            }),
+            geo.changes,
+            { all: doorOpen, parts: {} },
+          ),
+        ),
+        geo.drilling.errors,
+        geo.drilling.resolved.size,
+      ),
+    [spec, thickness, result, facadeThickness, geo],
+  );
   const needsReview = (code?: string) =>
     code
-      ? [...geo.changes, ...geo.stale].some((x) => x.scope === code)
+      ? [
+          ...geo.changes.filter((c) => !geo.drilling.resolved.has(c)),
+          ...geo.stale,
+        ].some((x) => x.scope === code)
       : geo.review;
   const [editPart, setEditPart] = useState<KitchenPiece | null>(null);
   const walls = kitchenWalls(spec);
   const boxes = useMemo(
     () =>
-      resizeModel(
-        buildKitchenModel(spec, thickness, result, {
-          doorOpen: pose.all,
-          frontOpen: pose.parts,
-          bodyMaterial: bodyDecor?.label ?? `ЛДСП ${thickness} мм`,
-          facadeThickness,
-          facadeMaterial: facadeDecor?.label ?? `ЛДСП ${thickness} мм`,
-          walls: true,
-        }),
-        geo.changes,
-        pose,
+      geo.drilling.display(
+        resizeModel(
+          buildKitchenModel(spec, thickness, result, {
+            doorOpen: pose.all,
+            frontOpen: pose.parts,
+            bodyMaterial: bodyDecor?.label ?? `ЛДСП ${thickness} мм`,
+            facadeThickness,
+            facadeMaterial: facadeDecor?.label ?? `ЛДСП ${thickness} мм`,
+            walls: true,
+          }),
+          geo.changes,
+          pose,
+        ),
       ),
     [
       geo,
@@ -544,8 +590,8 @@ export function KitchenConstructor({
     return list;
   }, [bodyDecor, facadeDecor, result.extras]);
   const fittings = useMemo(
-    () => kitchenFittings(result, thickness),
-    [result, thickness],
+    () => kitchenFittings(geo.fitResult, thickness),
+    [geo, thickness],
   );
 
   const set = (patch: Partial<KitchenSpec>) =>
@@ -572,8 +618,8 @@ export function KitchenConstructor({
   // Задние стенки и дно ящиков — ХДФ, отдельным материалом.
   const hdf = useMemo(() => hdfSheets(work.backs), [work]);
   const blockFittings = useMemo(
-    () => (selected ? kitchenFittings(result, thickness, selected) : []),
-    [result, thickness, selected],
+    () => (selected ? kitchenFittings(geo.fitResult, thickness, selected) : []),
+    [geo, thickness, selected],
   );
   const selectedModule = result.modules.find((item) => item.code === selected);
 
@@ -639,7 +685,9 @@ export function KitchenConstructor({
     const sheets = block
       ? hdfSheets(work.backs.filter((p) => p.module?.code === block))
       : hdf;
-    const lines = block ? kitchenFittings(result, thickness, block) : fittings;
+    const lines = block
+      ? kitchenFittings(geo.fitResult, thickness, block)
+      : fittings;
     const hdfNote = sheets.length
       ? `ХДФ (задние стенки и дно ящиков): ${sheets.map((sheet) => `${sheet.size} мм — ${sheet.count} шт`).join(", ")}.`
       : "";
@@ -658,6 +706,7 @@ export function KitchenConstructor({
         ? `/konstruktor?project=${encodeURIComponent(projectId)}#kitchen`
         : KITCHEN_RETURN_URL,
       note: [
+        check.note,
         ...runnerNotes(block),
         block
           ? selectedCutout
@@ -719,6 +768,7 @@ export function KitchenConstructor({
         .join(" + ")} мм`,
       subtitle: [
         geo.review ? review : "",
+        check.note,
         golaModules.size
           ? "Только расчёт GOLA · вырезы и присадка царг не подтверждены"
           : "",
@@ -1019,10 +1069,13 @@ export function KitchenConstructor({
   );
   const total = estimate ? estimate.total + fittingsCost : null;
   const blocked =
+    check.blocked ||
     result.problems.length > 0 ||
     work.errors.length > 0 ||
     work.stale.length > 0;
   const editButton = (p: KitchenPiece) => {
+    if (geo.drilling.updated.has(p.title))
+      return <span className="block text-green-800">Присадка пересчитана</span>;
     if (geo.manual.has(p))
       return <span className="block text-amber-800">Размер задан вручную</span>;
     const count = operationsOf(p).length;
@@ -1651,7 +1704,7 @@ export function KitchenConstructor({
             className={secondaryButton}
           >
             <FileText className="size-4" />
-            {incomplete.length || golaModules.size
+            {geo.review || incomplete.length || golaModules.size
               ? "Распечатать предварительный расчёт"
               : "Комплект для цеха · чертежи и присадка"}
           </button>
@@ -2486,6 +2539,7 @@ export function KitchenConstructor({
               )}
             </div>
           )}
+          <ProductionCheck check={check} />
           {geo.review && (
             <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">
               {review}{" "}

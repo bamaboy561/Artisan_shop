@@ -3,6 +3,9 @@ import { SceneDimensions } from "./scene-dimensions";
 import { resizeWardrobeModule } from "./linked-dimensions";
 import { geometryFor, review } from "../services/part-geometry";
 import { GeometryPanel } from "./geometry-panel";
+import { checkMotion } from "./motion-check";
+import { recalculate } from "./geometry-drilling";
+import { ProductionCheck, productionCheck } from "./production-check";
 import { resizeModel } from "./geometry-model";
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -550,6 +553,7 @@ export function FurnitureConstructor({
   }, [result.problems, spec, sheets, thickness]);
   // Задние стенки ХДФ: у шкафа из модулей — своя у каждого модуля.
 
+  const faceT = facadeDecor?.thickness ?? thickness;
   const geo = useMemo(() => {
     const modules = result.set?.modules ?? [{ spec, result }];
     const hdf: CabinetPart[] = modules.flatMap(
@@ -579,14 +583,36 @@ export function FurnitureConstructor({
       },
     );
     const geometry = geometryFor([...result.parts, ...hdf], { "": spec });
+    const drilling = recalculate(geometry, modules, thickness, faceT);
     const isHdf = (p: CabinetPart) =>
       /: (задняя стенка|дно ящика)( ·|$)/.test(p.title);
     return {
       ...geometry,
+      drilling,
+      fitResult: result.set
+        ? {
+            ...result,
+            set: {
+              ...result.set,
+              modules: result.set.modules.map((m) => ({
+                ...m,
+                result: drilling.forFittings(m.result),
+              })),
+            },
+          }
+        : drilling.forFittings(result),
       boards: geometry.parts.filter((p) => !isHdf(p)),
       sheets: geometry.parts.filter(isHdf),
     };
-  }, [result, spec]);
+  }, [result, spec, thickness, faceT]);
+  const runnerReview = (result.set?.modules ?? [{ result }]).some(
+    (m) =>
+      m.result.drawers?.drilling?.warning ||
+      (m.result.drawers && !m.result.drawers.drilling),
+  );
+  const runnerNotice = runnerReview
+    ? "Только расчёт · присадка направляющих не подтверждена."
+    : "";
   const parts = geo.boards,
     hdf = geo.sheets;
   const sheetsFor = (name: string) =>
@@ -659,25 +685,57 @@ export function FurnitureConstructor({
     setDoorsOpen(!kupeOpen);
     setKupeState({ key: kupeKey, shifts });
   };
+  const check = useMemo(() => {
+    const shifts = kupeDoors
+      ? Array.from({ length: kupeDoors.count }, (_, i) =>
+          slideKupeDoor(kupeDoors, [], i),
+        )
+      : [undefined];
+    const motion = shifts.flatMap((kupeShift) =>
+      checkMotion((doorOpen) =>
+        resizeModel(
+          buildCabinetModel(spec, thickness, result, {
+            kupeShift,
+            doorOpen,
+            fullTravel: true,
+            facadeThickness: faceT,
+            bodyMaterial: "",
+            facadeMaterial: "",
+          }),
+          geo.changes,
+          { all: doorOpen, parts: {} },
+        ),
+      ),
+    );
+    return productionCheck(
+      motion,
+      geo.drilling.errors,
+      geo.drilling.resolved.size,
+    );
+  }, [kupeDoors, geo, spec, thickness, result, faceT]);
   const boxes = useMemo(
     () =>
-      resizeModel(
-        buildCabinetModel(spec, thickness, result, {
-          doorOpen: pose.all,
-          frontOpen: step === null ? pose.parts : undefined,
-          // В шагах сборки двери-купе открываются кнопкой шага.
-          kupeShift:
-            isKupe && step === null && kupeShown.length === kupeDoors?.count
-              ? kupeShown
-              : undefined,
-          bodyMaterial: bodyDecor?.label ?? `ЛДСП ${thickness} мм`,
-          facadeMaterial: facadeDecor?.label ?? `ЛДСП ${thickness} мм`,
-        }),
-        geo.changes,
-        step === null ? pose : { all: pose.all, parts: {} },
+      geo.drilling.display(
+        resizeModel(
+          buildCabinetModel(spec, thickness, result, {
+            doorOpen: pose.all,
+            facadeThickness: faceT,
+            frontOpen: step === null ? pose.parts : undefined,
+            // В шагах сборки двери-купе открываются кнопкой шага.
+            kupeShift:
+              isKupe && step === null && kupeShown.length === kupeDoors?.count
+                ? kupeShown
+                : undefined,
+            bodyMaterial: bodyDecor?.label ?? `ЛДСП ${thickness} мм`,
+            facadeMaterial: facadeDecor?.label ?? `ЛДСП ${thickness} мм`,
+          }),
+          geo.changes,
+          step === null ? pose : { all: pose.all, parts: {} },
+        ),
       ),
     [
       geo,
+      faceT,
       spec,
       thickness,
       result,
@@ -702,8 +760,8 @@ export function FurnitureConstructor({
     return list;
   }, [bodyDecor, facadeDecor]);
   const fittings = useMemo(
-    () => cabinetFittings(spec, result, thickness),
-    [spec, result, thickness],
+    () => cabinetFittings(spec, geo.fitResult, thickness),
+    [spec, geo, thickness],
   );
   const steps = useMemo(
     () => cabinetAssembly(spec, result, fittings),
@@ -852,8 +910,9 @@ export function FurnitureConstructor({
   // «Весь шкаф в распил»: корпус, фасады, задние стенки и днища ящиков из
   // ХДФ — одной заявкой, у каждой детали свой материал.
   const send = () => {
-    if (geo.review) return;
-    const label = cabinetGroupLabel(spec);
+    if (blocked || geo.review) return;
+    const label =
+      (runnerReview ? "Только расчёт · " : "") + cabinetGroupLabel(spec);
     const fittingsNote = fittings.length
       ? `Фурнитура: ${fittings.map((item) => `${item.label.toLowerCase()} ${item.note} — ${item.count} ${item.unit ?? "шт."}`).join(", ")}.`
       : "";
@@ -868,7 +927,7 @@ export function FurnitureConstructor({
         }),
       ),
       label,
-      note: fittingsNote,
+      note: [runnerNotice, check.note, fittingsNote].filter(Boolean).join(" "),
     };
     const tag = (parts: CabinetPart[]) =>
       parts.map((part) => ({ ...part, group }));
@@ -912,6 +971,8 @@ export function FurnitureConstructor({
       title: cabinetGroupLabel(spec),
       subtitle: [
         geo.review ? review : "",
+        check.note,
+        runnerNotice,
         `Корпус: ${bodyName}`,
         hasFronts && !sameDecor ? `Фасады: ${facadeName}` : "",
       ]
@@ -978,6 +1039,8 @@ export function FurnitureConstructor({
       title: cabinetGroupLabel(spec),
       subtitle: [
         geo.review ? review : "",
+        check.note,
+        runnerNotice,
         `Корпус: ${bodyDecor?.label ?? `ЛДСП ${thickness} мм`}`,
         hasFronts && facadeDecor && !sameDecor
           ? `Фасады: ${facadeDecor.label}`
@@ -1068,7 +1131,7 @@ export function FurnitureConstructor({
     setDoorsOpen(false);
     onKindChange?.(next);
   };
-  const blocked = result.problems.length > 0;
+  const blocked = check.blocked || result.problems.length > 0;
   // Замер: потолок и плинтус. Всё шкафу целиком, с угловой частью.
   const siteNotes = [
     ...wardrobeSiteNotes(spec),
@@ -1885,7 +1948,9 @@ export function FurnitureConstructor({
             className={`${secondaryButton} mt-2`}
           >
             <FileText className="size-4" />
-            Комплект для цеха: чертежи и присадка
+            {runnerReview || geo.review
+              ? "Распечатать предварительный расчёт"
+              : "Комплект для цеха · чертежи и присадка"}
           </button>
         </div>
       </div>
@@ -2039,6 +2104,12 @@ export function FurnitureConstructor({
           onStep={go}
         />
         <div ref={bodyRef} className={styles.body}>
+          <ProductionCheck check={check} />
+          {runnerReview && (
+            <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">
+              {runnerNotice}
+            </p>
+          )}
           {geo.review && (
             <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">
               {review}{" "}
@@ -2046,7 +2117,7 @@ export function FurnitureConstructor({
                 "Проверьте привязку размеров в разделе фурнитуры."}
             </p>
           )}
-          {blocked ? (
+          {result.problems.length > 0 ? (
             <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-[13px] leading-5 text-red-800">
               {result.problems.join(" ")}
               {depthFixes.length ? (

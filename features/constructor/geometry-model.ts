@@ -3,11 +3,11 @@ import type { InspectionBox } from "./inspection";
 import { TONE_PLAIN, composeMatrix, OPEN_DOOR_ANGLE } from "./cabinet-model";
 
 type Pose = { all: number; parts: Record<string, number> };
-const yaw = (a: number, x = 0, y = 0) => [
+const yaw = (a: number, x = 0, y = 0, t = 0) => [
   Math.cos(a),
   0,
   Math.sin(a),
-  x,
+  x - t * Math.sin(a),
   0,
   1,
   0,
@@ -15,9 +15,9 @@ const yaw = (a: number, x = 0, y = 0) => [
   -Math.sin(a),
   0,
   Math.cos(a),
-  0,
+  t * (1 - Math.cos(a)),
 ];
-const tilt = (a: number, x = 0, y = 0) => [
+const tilt = (a: number, x = 0, y = 0, t = 0) => [
   1,
   0,
   0,
@@ -25,11 +25,11 @@ const tilt = (a: number, x = 0, y = 0) => [
   0,
   Math.cos(a),
   Math.sin(a),
-  y,
+  y - t * Math.sin(a),
   0,
   -Math.sin(a),
   Math.cos(a),
-  0,
+  t * (1 - Math.cos(a)),
 ];
 export function resizeModel(
   boxes: InspectionBox[],
@@ -101,8 +101,11 @@ export function resizeModel(
             x = right ? -c.width : 0;
             y = 0;
             matrix = composeMatrix(
-              composeMatrix(box.matrix, yaw(-box.hinge.angle)),
-              yaw(right ? angle : -angle, left - x, bottom),
+              composeMatrix(
+                box.matrix,
+                yaw(-box.hinge.angle, 0, 0, box.thickness),
+              ),
+              yaw(right ? angle : -angle, left - x, bottom, box.thickness),
             );
           }
         } else {
@@ -116,11 +119,12 @@ export function resizeModel(
           x = 0;
           y = -c.length;
           matrix = composeMatrix(
-            composeMatrix(box.matrix, tilt(-parent)),
+            composeMatrix(box.matrix, tilt(-parent, 0, 0, box.thickness)),
             tilt(
               Math.min(angle, (85 * Math.PI) / 180),
               left,
               bottom + c.length,
+              box.thickness,
             ),
           );
         }

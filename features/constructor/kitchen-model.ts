@@ -100,6 +100,7 @@ export function buildKitchenModel(
   thickness: number,
   result: KitchenResult,
   options: {
+    fullTravel?: boolean;
     doorOpen: number;
     // Отдельно открытые фасады: ключ «код блока/вид/номер» → 0…1.
     frontOpen?: Record<string, number>;
@@ -287,7 +288,7 @@ export function buildKitchenModel(
           0,
           c,
           -s,
-          DOOR_GAP + s * t,
+          DOOR_GAP / 2 + s * t,
           0,
           s,
           c,

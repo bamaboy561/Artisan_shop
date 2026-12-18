@@ -147,7 +147,7 @@ export function inspectionLayer() {
         if (!targets.has("hinge")) targets.set("hinge", at([x,y,z]).multiplyScalar(0.001));
         // Чашка с фасадом, планка на неподвижной боковине, плечо между ними.
         const side = hinge.right ? -1 : 1;
-        const fixed = base.clone().multiply(new THREE.Matrix4().makeRotationY(-hinge.angle));
+        const fixed = base.clone().multiply(new THREE.Matrix4().makeTranslation(0,0,box.thickness)).multiply(new THREE.Matrix4().makeRotationY(-hinge.angle)).multiply(new THREE.Matrix4().makeTranslation(0,0,-box.thickness));
         const plate = side * (box.thickness - 3);
         bar([plate + side * 2, y, -37], [4, 49, 19], silver, fixed);
         bar([plate + side * 6, y, -32], [6, 17, 32], steel, fixed);

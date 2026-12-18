@@ -204,7 +204,10 @@ test("Opening a single split door leaves its siblings fixed, including after ope
   assert.deepEqual(one[0], closed[0]);
   assert.deepEqual(one[2], closed[2]);
   assert.ok(one[1].matrix[0] < 0);
-  assert.equal(one[1].matrix[3], 596);
+  assert.ok(
+    Math.abs(one[1].matrix[3] + one[1].thickness * one[1].matrix[2] - 596) <
+      1e-8,
+  );
   const except = leaves(1, { [key]: 0 });
   assert.ok(Math.abs(except[1].matrix[0] - 1) < 1e-8);
   assert.equal(
@@ -250,7 +253,10 @@ test("Lift doors open by leaf around the upper edge while drawer fronts stay wit
       }).filter((b) => b.info?.name.startsWith(s.title));
       assert.deepEqual(open[1], leaves[1]);
       assert.ok(open[0].matrix[6] > 0.9);
-      assert.equal(open[0].matrix[7], leaves[0].matrix[7]);
+      assert.equal(
+        open[0].matrix[7] + open[0].thickness * open[0].matrix[6],
+        leaves[0].matrix[7],
+      );
     }
   }
 });
