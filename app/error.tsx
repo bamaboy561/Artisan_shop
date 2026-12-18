@@ -17,7 +17,7 @@ export default function GlobalError({
     return (
       <div className="grid min-h-[60vh] place-items-center px-5 py-16 text-center">
         <p className="text-sm text-[var(--muted)]">
-          Сайт обновился. Обновляем страницу…
+          Сайт обновляется. Через несколько секунд страница откроется сама…
         </p>
       </div>
     );
