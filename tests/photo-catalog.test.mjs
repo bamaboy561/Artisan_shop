@@ -17,7 +17,7 @@ const data = {
   siteUrl: "https://artisan.shop.kg",
   contacts: {
     phone: "+996 502 788 118",
-    email: "info@artisan.kg",
+    email: "artisankyrgyzstan@yandex.ru",
     address: "г. Бишкек",
     hours: "Пн-Пт 09:00-17:00",
   },
