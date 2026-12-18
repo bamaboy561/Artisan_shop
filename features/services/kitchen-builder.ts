@@ -387,7 +387,7 @@ export type KitchenPlaced = {
   spec: CabinetSpec | null;
   result: CabinetResult | null;
   // Фасад модуля без корпуса (посудомойка).
-  facade: { width: number; height: number } | null;
+  facade: { width: number; height: number; gola?: boolean } | null;
 };
 
 export type KitchenResult = {
@@ -620,9 +620,15 @@ export function buildKitchen(
           });
           break;
         case "dishwasher":
+          // С GOLA верх фасада на одной линии с соседними: под профиль L.
           facade = {
             width: round(width - 3),
-            height: round(spec.baseHeight - 3),
+            height: round(
+              spec.baseHeight -
+                3 -
+                ((item.gola ?? extras.gola) ? extras.upper : 0),
+            ),
+            ...((item.gola ?? extras.gola) ? { gola: true } : {}),
           };
           break;
         default:

@@ -77,6 +77,9 @@ export function makeRuns(
   const runs: Run[] = [];
   for (const m of modules) {
     const { code, width, height, spec, result } = m;
+    // Профиль L идёт и над посудомойкой — линия GOLA не прерывается.
+    if (m.facade?.gola)
+      runs.push({ code, zone: "L", length: width, at: height - e.upper, x: 0 });
     if (!spec || !result) continue;
     if (spec.gola) {
       runs.push({ code, zone: "L", length: width, at: height - e.upper, x: 0 });

@@ -1429,7 +1429,7 @@ export function buildCabinet(
     drawerCount > 0 && doors === 0 && spec.kind === "base" && !spec.openAbove;
   const gaps = faceGaps(spec);
   const upperGap = gaps.top;
-  const frontGap = gaps.between;
+  const frontGap = gaps.stack;
   let frontHeight =
     drawerCount === 0
       ? 0
@@ -1599,8 +1599,8 @@ export function buildCabinet(
         "Со стороны петли фасад должен перекрывать боковину. Уменьшите боковой зазор.",
       );
     if (
-      (doors === 2 || drawerCount > 1 || (drawerCount && doors)) &&
-      frontGap === 0
+      (doors === 2 && gaps.between === 0) ||
+      ((drawerCount > 1 || (drawerCount && doors)) && frontGap === 0)
     )
       problems.push("Между подвижными фасадами нужен зазор.");
   }
