@@ -38,7 +38,7 @@ const BACK_GAP = 2;
 const DOOR_GAP = 3;
 const SHELF_CLEARANCE = 1;
 // Насколько открыта дверь, градусов.
-const OPEN_DOOR_ANGLE = 100;
+export const OPEN_DOOR_ANGLE = 100;
 
 export type CabinetModelOptions = {
   // Насколько открыты двери: 0 — закрыты, 1 — открыты полностью.
@@ -1064,7 +1064,7 @@ function wallMatrix(wall: number, at: number, width: number, length: number) {
   return [1, 0, 0, at, 0, 1, 0, 0, 0, 0, 1, 0];
 }
 
-function composeMatrix(outer: number[], inner: number[]) {
+export function composeMatrix(outer: number[], inner: number[]) {
   const out: number[] = [];
   for (let row = 0; row < 3; row += 1) {
     for (let col = 0; col < 4; col += 1) {

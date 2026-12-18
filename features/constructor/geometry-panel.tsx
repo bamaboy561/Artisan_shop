@@ -22,6 +22,7 @@ const labels = {
   between: "Между",
 };
 type Props = {
+  openLinked?: (name: string) => void;
   inherited?: Gaps;
   settings: GeometrySettings;
   set: (patch: GeometrySettings) => void;
@@ -199,8 +200,8 @@ function Detail({
         </>
       )}
       <p className="text-[var(--muted)]">
-        Правка одной детали не двигает соседние. Части фасада открываются
-        вместе. {review}
+        Правка одной детали не двигает соседние. У распашных створок отдельные
+        оси. Части одного ящика выдвигаются вместе. {review}
       </p>
       <div className="flex gap-3">
         <button
@@ -237,6 +238,7 @@ export function GeometryPanel({
   set,
   sources,
   stale,
+  openLinked,
   inherited,
   drawerCount,
   hideGaps,
@@ -322,6 +324,15 @@ export function GeometryPanel({
                 ))}
               </select>
             </label>
+            {openLinked && (
+              <button
+                type="button"
+                onClick={() => openLinked(s.title)}
+                className="rounded-lg border border-[var(--accent)] px-2 py-2 font-medium text-[var(--accent)]"
+              >
+                Изменить вместе с корпусом в 3D
+              </button>
+            )}
             <Detail
               key={s.key + JSON.stringify(s.edit)}
               source={s}

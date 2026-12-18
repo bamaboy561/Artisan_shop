@@ -1,3 +1,12 @@
+import {
+  linkedPart,
+  resizeKitchenModule,
+  resizeWardrobeModule,
+} from "../features/constructor/linked-dimensions";
+import {
+  buildWardrobe,
+  DEFAULT_MODULE,
+} from "../features/services/wardrobe-builder";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -161,4 +170,210 @@ test("GOLA overrides vertical gaps, other per-module dimensions take priority", 
     top: 32,
     between: 38,
   });
+});
+
+test("Opening a single split door leaves its siblings fixed, including after open all", () => {
+  const s = geometryFor(r.parts, {}).sources.filter((x) => x.facade)[1];
+  const g = geometryFor(r.parts, {
+    "": {
+      geometry: {
+        [s.key]: {
+          width: s.width,
+          length: s.length,
+          rows: "* *",
+          columns: "* *",
+          gap: 3,
+        },
+      },
+    },
+  });
+  const leaves = (all: number, parts: Record<string, number>) =>
+    resizeModel(
+      buildCabinetModel(spec, 16, r, {
+        ...pose,
+        doorOpen: all,
+        frontOpen: parts,
+      }),
+      g.changes,
+      { all, parts },
+    ).filter((b) => b.info?.name.startsWith(s.title));
+  const closed = leaves(0, {});
+  assert.equal(new Set(closed.map((b) => b.motionKey)).size, 4);
+  const key = closed[1].motionKey!;
+  const one = leaves(0, { [key]: 1 });
+  assert.deepEqual(one[0], closed[0]);
+  assert.deepEqual(one[2], closed[2]);
+  assert.ok(one[1].matrix[0] < 0);
+  assert.equal(one[1].matrix[3], 596);
+  const except = leaves(1, { [key]: 0 });
+  assert.ok(Math.abs(except[1].matrix[0] - 1) < 1e-8);
+  assert.equal(
+    except[1].matrix[3] + except[1].x,
+    closed[1].matrix[3] + closed[1].x,
+  );
+  assert.ok(except[0].matrix[0] < 0);
+});
+test("Lift doors open by leaf around the upper edge while drawer fronts stay with a single box", () => {
+  for (const lift of [true, false]) {
+    const cabinet: CabinetSpec = {
+      ...spec,
+      doors: lift ? 1 : 0,
+      lift,
+      drawers: lift ? 0 : 2,
+      shelves: 0,
+    };
+    const result = buildCabinet(cabinet, 16);
+    const s = geometryFor(result.parts, {}).sources.find((x) => x.facade)!;
+    const g = geometryFor(result.parts, {
+      "": {
+        geometry: {
+          [s.key]: {
+            width: s.width,
+            length: s.length,
+            rows: "* *",
+            columns: "",
+            gap: 3,
+          },
+        },
+      },
+    });
+    const model = buildCabinetModel(cabinet, 16, result, pose);
+    const leaves = resizeModel(model, g.changes).filter((b) =>
+      b.info?.name.startsWith(s.title + " · №1"),
+    );
+    assert.equal(leaves.length, 2);
+    assert.equal(leaves[0].motionKey !== leaves[1].motionKey, lift);
+    if (lift) {
+      const open = resizeModel(model, g.changes, {
+        all: 0,
+        parts: { [leaves[0].motionKey!]: 1 },
+      }).filter((b) => b.info?.name.startsWith(s.title));
+      assert.deepEqual(open[1], leaves[1]);
+      assert.ok(open[0].matrix[6] > 0.9);
+      assert.equal(open[0].matrix[7], leaves[0].matrix[7]);
+    }
+  }
+});
+test("Reverse calculation from shelf and door follows the actual cabinet builder", () => {
+  const block = { code: "A", spec, result: r };
+  const shelf = linkedPart(block, "A: полка", 16)!;
+  assert.deepEqual(
+    shelf.links.map((l) => l.axis),
+    ["width", "depth"],
+  );
+  const door = linkedPart(block, "A: дверь левая", 16)!;
+  assert.deepEqual(
+    door.links.map((l) => l.scale),
+    [1, 2],
+  );
+  const next = door.probe({ ...spec, width: 700, height: 800 })!;
+  assert.equal(next.width, 345);
+  assert.equal(next.length, 789);
+});
+test("Changing a wardrobe module reflows a split front, adjacent modules, backs and shelves", () => {
+  const w: CabinetSpec = {
+    ...spec,
+    kind: "wardrobe",
+    width: 1200,
+    height: 2100,
+    modules: [
+      { ...DEFAULT_MODULE, width: 600, doors: 2 },
+      { ...DEFAULT_MODULE, width: 600 },
+    ],
+  };
+  const before = buildWardrobe(w, 16);
+  const s = geometryFor(before.parts, {}).sources.find((s) => s.facade)!;
+  w.geometry = {
+    [s.key]: {
+      length: s.length,
+      width: s.width,
+      rows: "300 *",
+      columns: "* *",
+      gap: 3,
+    },
+  };
+  const sources = geometryFor(before.parts, { "": w }).sources;
+  const next = resizeWardrobeModule(
+    w,
+    "М1",
+    { width: 700, height: 2200, depth: 600 },
+    16,
+    sources,
+  );
+  assert.equal(next.width, 1300);
+  const updated = buildWardrobe(next, 16);
+  assert.equal(updated.set?.modules[1].at, 700);
+  assert.equal(updated.set?.modules[1].spec.width, 600);
+  assert.equal(
+    updated.set?.modules[1].result.back!.length,
+    before.set!.modules[1].result.back!.length + 100,
+  );
+  const g = geometryFor(updated.parts, { "": next });
+  assert.equal(g.stale.length, 0);
+  assert.equal(g.changes[0].cells.length, 4);
+  assert.equal(g.changes[0].width, s.width + 50);
+  assert.equal(g.changes[0].cells[0].length, 300);
+});
+test("Kitchen resize updates drawer rows, worktop, back panels, adjacent modules and hardware", () => {
+  const k = structuredClone(KITCHEN_DEFAULTS);
+  k.walls[0].base[0].drawerRows = "300 200 *";
+  const original = buildKitchen(k, 16, 18);
+  const m = original.modules[0];
+  const next = resizeKitchenModule(
+    k,
+    m,
+    { width: m.width + 100, height: m.height + 50, depth: m.depth + 40 },
+    16,
+    18,
+    [],
+  );
+  assert.equal(k.walls[0].base[0].width, m.width);
+  assert.equal(next.countertopDepth, k.countertopDepth + 40);
+  const after = buildKitchen(next, 16, 18);
+  assert.equal(after.modules[1].at, original.modules[1].at + 100);
+  const a = after.modules[0].result!,
+    b = m.result!;
+  assert.equal(a.back!.width, b.back!.width + 100);
+  assert.equal(a.drawers!.frontWidth, b.drawers!.frontWidth + 100);
+  assert.equal(a.drawers!.heights![2], b.drawers!.heights![2] + 50);
+  assert.equal(a.drawers!.boxWidth, b.drawers!.boxWidth + 100);
+  assert.equal(
+    a.parts.find((p) => p.title.endsWith(": дно"))!.width,
+    m.depth + 40,
+  );
+});
+
+test("Kitchen split grids follow the same door after resize, incompatible fixed grids stop the change", () => {
+  const k = structuredClone(KITCHEN_DEFAULTS);
+  const initial = buildKitchen(k, 16, 18);
+  const m = initial.modules.find((b) => b.code === "В1")!;
+  const item = k.walls[0].top[0];
+  const sources = () =>
+    geometryFor(
+      kitchenPieces(k, initial, 16, 18).all,
+      { [m.code]: item },
+      (p) => p.module?.code ?? "",
+    ).sources;
+  const s = sources().find((x) => x.scope === m.code && x.facade)!;
+  const e = {
+    length: s.length,
+    width: s.width,
+    rows: "200 *",
+    columns: "* *",
+    gap: 3,
+  };
+  item.geometry = { [s.key]: e };
+  const size = { width: 450, height: 760, depth: 330 };
+  const next = resizeKitchenModule(k, m, size, 16, 18, sources());
+  const edited = next.walls[0].top[0].geometry!;
+  assert.deepEqual(Object.values(edited), [
+    { ...e, width: s.width + 50, length: s.length + 40 },
+  ]);
+  assert.equal(e.width, s.width);
+  e.rows = "200 " + (s.length - 203);
+  assert.throws(
+    () => resizeKitchenModule(k, m, size, 16, 18, sources()),
+    /деление/,
+  );
+  assert.equal(item.geometry[s.key], e);
 });

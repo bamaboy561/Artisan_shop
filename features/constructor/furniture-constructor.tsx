@@ -1,4 +1,6 @@
 "use client";
+import { SceneDimensions } from "./scene-dimensions";
+import { resizeWardrobeModule } from "./linked-dimensions";
 import { geometryFor, review } from "../services/part-geometry";
 import { GeometryPanel } from "./geometry-panel";
 import { resizeModel } from "./geometry-model";
@@ -672,6 +674,7 @@ export function FurnitureConstructor({
           facadeMaterial: facadeDecor?.label ?? `ЛДСП ${thickness} мм`,
         }),
         geo.changes,
+        step === null ? pose : { all: pose.all, parts: {} },
       ),
     [
       geo,
@@ -732,8 +735,22 @@ export function FurnitureConstructor({
         (isKupe && Boolean(frontTarget.all));
   // Нажатие на дверь-купе в макете сдвигает её. Двери-купе — детали
   // TONE_SLIDING, по порядку слева направо.
+
+  const [dimensionPick, pickDimension] = useState<string | null>(null);
+  const dimModule = result.set?.modules.find((b) => b.code === activeCode) ??
+    result.set?.modules[0] ?? { code: "Корпус", spec, result };
   const clickBox = (index: number) => {
     const box = stepView.boxes[index];
+    if (dimensionPick !== null) {
+      const title = box?.info?.name ?? "";
+      const picked = result.set?.modules.find((b) =>
+        title.startsWith(b.spec.name + ": "),
+      );
+      if (result.set && !picked) return;
+      if (picked) setModuleCode(picked.code);
+      pickDimension(title);
+      return;
+    }
     if (box?.motionKey) {
       toggleFront(box.motionKey);
       return;
@@ -1681,6 +1698,18 @@ export function FurnitureConstructor({
           settings={spec}
           set={set}
           hideGaps={isKupe || spec.doorStyle === "folding"}
+          openLinked={
+            step === null
+              ? (title) => {
+                  const picked = result.set?.modules.find((b) =>
+                    title.startsWith(b.spec.name + ": "),
+                  );
+                  if (picked) setModuleCode(picked.code);
+                  pickDimension(title);
+                  layoutRef.current?.scrollIntoView({ block: "start" });
+                }
+              : undefined
+          }
           sources={geo.sources}
           stale={geo.stale}
         />{" "}
@@ -1915,7 +1944,16 @@ export function FurnitureConstructor({
       <div className={styles.stage}>
         <FurnitureScene
           boxes={stepView.boxes}
-          highlight={stepView.highlight}
+          highlight={
+            dimensionPick !== null && step === null
+              ? boxes.map((b) =>
+                  dimensionPick
+                    ? b.info?.name === dimensionPick
+                    : (b.info?.name.startsWith(dimModule.spec.name + ": ") ??
+                      false),
+                )
+              : stepView.highlight
+          }
           labels={false}
           showDimensions={
             step === null && !shownOpen
@@ -1924,6 +1962,32 @@ export function FurnitureConstructor({
           }
           apiRef={sceneApi}
           onBoxClick={step === null ? clickBox : undefined}
+          dimensionTool={
+            step === null && !printing ? (
+              <SceneDimensions
+                module={dimModule}
+                thickness={thickness}
+                selected={dimensionPick}
+                setSelected={pickDimension}
+                hint={
+                  result.set
+                    ? "Ширина выбранного модуля. Высота и глубина общие для шкафа."
+                    : "Пересчитаются связанные детали шкафа."
+                }
+                apply={(size) => {
+                  setSpec(
+                    resizeWardrobeModule(
+                      spec,
+                      dimModule.code,
+                      size,
+                      thickness,
+                      geo.sources,
+                    ),
+                  );
+                }}
+              />
+            ) : null
+          }
           inspection={step === null && !printing}
           framingKey={`${spec.width}/${spec.height}/${spec.depth}`}
           hint={

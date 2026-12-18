@@ -472,6 +472,7 @@ export function FurnitureScene({
   onBoxClick,
   onScenePick,
   onHandleDrag,
+  dimensionTool,
   overlay,
   viewDirection,
   backWall = true,
@@ -502,6 +503,7 @@ export function FurnitureScene({
     phase: "start" | "move" | "end",
   ) => boolean | void;
   // Своя панель внизу макета (вместо подсказки и карточки детали).
+  dimensionTool?: ReactNode;
   overlay?: ReactNode;
   // Откуда смотрит камера при первом показе (и когда направление
   // меняется): x — вправо, y — вверх, z — к зрителю.
@@ -1788,6 +1790,7 @@ export function FurnitureScene({
           </div>
         </details>
       ) : null}
+      {dimensionTool}
       {overlay ? (
         <div className="absolute right-0 bottom-0 left-0">{overlay}</div>
       ) : selected ? (

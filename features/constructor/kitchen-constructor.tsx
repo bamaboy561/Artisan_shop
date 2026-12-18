@@ -1,4 +1,6 @@
 "use client";
+import { SceneDimensions } from "./scene-dimensions";
+import { resizeKitchenModule } from "./linked-dimensions";
 import {
   geometryFor,
   review,
@@ -478,6 +480,7 @@ export function KitchenConstructor({
           walls: true,
         }),
         geo.changes,
+        pose,
       ),
     [
       geo,
@@ -962,11 +965,24 @@ export function KitchenConstructor({
     editSelected((list, index) =>
       list.map((it, i) => (i === index ? { ...it, ...patch } : it)),
     );
+
+  const [dimensionPick, pickDimension] = useState<string | null>(null);
+  const dimModule = selectedModule?.spec
+    ? selectedModule
+    : result.modules.find((b) => b.spec && b.result);
   const clickBox = (index: number) => {
     // Блок с полки ставится через onScenePick.
     if (armed) return;
     const box = boxes[index];
     const code = moduleCode(box?.info?.name ?? "");
+
+    if (dimensionPick !== null && dimModule) {
+      if (code && result.modules.some((b) => b.code === code && b.spec)) {
+        setSelected(code);
+        pickDimension(box.info?.name ?? "");
+      }
+      return;
+    }
     if (box?.motionKey) {
       // Фасад или ящик: открыть или закрыть его, блок остаётся выбранным.
       toggleFront(box.motionKey);
@@ -1756,6 +1772,15 @@ export function KitchenConstructor({
             ? drawer?.count
             : undefined
         }
+        openLinked={
+          selectedModule.spec && plan === "3d"
+            ? (title) => {
+                setArmed(null);
+                pickDimension(title);
+                layoutRef.current?.scrollIntoView({ block: "start" });
+              }
+            : undefined
+        }
         set={patchBlock}
         hideGaps={!selectedModule.spec || !!selectedModule.spec.blind}
         sources={geo.sources.filter((x) => x.scope === selectedModule.code)}
@@ -2202,6 +2227,7 @@ export function KitchenConstructor({
             <FurnitureScene
               onPlan={() => {
                 setArmed(null);
+                pickDimension(null);
                 setPlan("2d");
               }}
               onUnavailable={() => setPlan("failed")}
@@ -2215,129 +2241,185 @@ export function KitchenConstructor({
               onScenePick={(pick) => {
                 if (armed) placeBlock(armed, pick);
               }}
-              onHandleDrag={onHandleDrag}
+              onHandleDrag={dimensionPick === null ? onHandleDrag : undefined}
+              dimensionTool={
+                dimModule?.spec && dimModule.result ? (
+                  <SceneDimensions
+                    module={{
+                      code: dimModule.code,
+                      spec: dimModule.spec,
+                      result: dimModule.result,
+                    }}
+                    thickness={thickness}
+                    selected={dimensionPick}
+                    setSelected={(title) => {
+                      setArmed(null);
+                      pickDimension(title);
+                      if (title !== null) setSelected(dimModule.code);
+                    }}
+                    hint={
+                      dimModule.type === "hood"
+                        ? "Высота общая для вытяжек, глубина для навесных."
+                        : dimModule.row === "top"
+                          ? "Высота и глубина общие для навесных. Верх пеналов выровняется."
+                          : dimModule.type === "tallOven" ||
+                              dimModule.type === "tallPantry"
+                            ? "Высота меняет уровень навесных. Глубина общая для нижнего ряда."
+                            : "Высота и глубина общие для нижних тумб. Свес столешницы сохраняется."
+                    }
+                    apply={(size, fromPart) => {
+                      const next = resizeKitchenModule(
+                        spec,
+                        dimModule,
+                        size,
+                        thickness,
+                        facadeThickness,
+                        geo.sources,
+                      );
+                      if (fromPart) {
+                        const updated = buildKitchen(
+                          next,
+                          thickness,
+                          facadeThickness,
+                        ).modules.find((b) => b.code === dimModule.code);
+                        if (updated?.spec?.doors !== dimModule.spec?.doors)
+                          return "Меняется число дверей. Задайте новый размер через габариты корпуса.";
+                      }
+                      setSpec(next);
+                    }}
+                  />
+                ) : null
+              }
               apiRef={sceneApi}
               overlay={
-                <>
-                  {interior &&
-                  !armed &&
-                  !(interior.result.drawers && interior.spec.doors === 0) &&
-                  selectedModule?.type !== "dishwasher" &&
-                  selectedModule?.type !== "hood" ? (
-                    <BlockInterior
-                      shelves={interior.result.shelvesAt.length}
-                      partition={interior.result.partitionAt !== undefined}
-                      canPartition={
-                        !interior.result.drawers &&
-                        !interior.spec.openAbove &&
-                        interior.spec.width - 3 * thickness >= 300
-                      }
-                      gaps={interiorGaps}
-                      dragging={dragging !== null}
-                      onShelves={(count) =>
-                        editInterior({
-                          shelves: count,
-                          shelfHeights: undefined,
-                        })
-                      }
-                      onPartition={(on) =>
-                        editInterior({
-                          partition: on
-                            ? Math.round((interior.spec.width - thickness) / 2)
-                            : undefined,
-                        })
-                      }
-                      onEven={() =>
-                        editInterior({
-                          shelfHeights: undefined,
-                          ...(interior.result.partitionAt !== undefined
-                            ? {
-                                partition: Math.round(
+                dimensionPick !== null && dimModule ? null : (
+                  <>
+                    {interior &&
+                    !armed &&
+                    !(interior.result.drawers && interior.spec.doors === 0) &&
+                    selectedModule?.type !== "dishwasher" &&
+                    selectedModule?.type !== "hood" ? (
+                      <BlockInterior
+                        shelves={interior.result.shelvesAt.length}
+                        partition={interior.result.partitionAt !== undefined}
+                        canPartition={
+                          !interior.result.drawers &&
+                          !interior.spec.openAbove &&
+                          interior.spec.width - 3 * thickness >= 300
+                        }
+                        gaps={interiorGaps}
+                        dragging={dragging !== null}
+                        onShelves={(count) =>
+                          editInterior({
+                            shelves: count,
+                            shelfHeights: undefined,
+                          })
+                        }
+                        onPartition={(on) =>
+                          editInterior({
+                            partition: on
+                              ? Math.round(
                                   (interior.spec.width - thickness) / 2,
-                                ),
-                              }
-                            : {}),
-                        })
-                      }
-                    />
-                  ) : null}
-                  {selectedModule && !armed ? (
-                    <BlockToolbar
-                      row={selectedModule.row}
-                      type={selectedModule.type}
-                      code={selectedModule.code}
-                      label={selectedModule.label}
-                      width={selectedModule.width}
-                      first={selectedModule.index === 0}
-                      last={selectedModule.index === selectedRowLength - 1}
-                      onMove={(by) =>
-                        editSelected((list, index) => {
-                          const next = [...list];
-                          const [moved] = next.splice(index, 1);
-                          next.splice(index + by, 0, moved);
-                          return next;
-                        }, selectedModule.index + by)
-                      }
-                      onWidth={(width) =>
-                        editSelected((list, index) =>
-                          list.map((item, at) =>
-                            at === index ? { ...item, width } : item,
-                          ),
+                                )
+                              : undefined,
+                          })
+                        }
+                        onEven={() =>
+                          editInterior({
+                            shelfHeights: undefined,
+                            ...(interior.result.partitionAt !== undefined
+                              ? {
+                                  partition: Math.round(
+                                    (interior.spec.width - thickness) / 2,
+                                  ),
+                                }
+                              : {}),
+                          })
+                        }
+                      />
+                    ) : null}
+                    {selectedModule && !armed ? (
+                      <BlockToolbar
+                        row={selectedModule.row}
+                        type={selectedModule.type}
+                        code={selectedModule.code}
+                        label={selectedModule.label}
+                        width={selectedModule.width}
+                        first={selectedModule.index === 0}
+                        last={selectedModule.index === selectedRowLength - 1}
+                        onMove={(by) =>
+                          editSelected((list, index) => {
+                            const next = [...list];
+                            const [moved] = next.splice(index, 1);
+                            next.splice(index + by, 0, moved);
+                            return next;
+                          }, selectedModule.index + by)
+                        }
+                        onWidth={(width) =>
+                          editSelected((list, index) =>
+                            list.map((item, at) =>
+                              at === index ? { ...item, width } : item,
+                            ),
+                          )
+                        }
+                        onRemove={() =>
+                          editSelected(
+                            (list, index) =>
+                              list.filter((_, at) => at !== index),
+                            null,
+                          )
+                        }
+                        onClose={() => setSelected(null)}
+                        saveKey={JSON.stringify(
+                          selectedModule.row === "base"
+                            ? walls[selectedModule.wall].base[
+                                selectedModule.index
+                              ]
+                            : walls[selectedModule.wall].top[
+                                selectedModule.index
+                              ],
+                        )}
+                        onSave={() => {
+                          const { wall, row, index } = selectedModule;
+                          const raw =
+                            row === "base"
+                              ? walls[wall].base[index]
+                              : walls[wall].top[index];
+                          if (!raw) return;
+                          // Направляющие «как у всей кухни» запоминаем явно:
+                          // в другом проекте общая система может быть другой.
+                          const effective =
+                            selectedModule.result?.drawers?.system;
+                          const item =
+                            !raw.drawerSystem && effective
+                              ? { ...raw, drawerSystem: effective }
+                              : raw;
+                          const runners = item.drawerSystem
+                            ? `, ${drawerSystem(item.drawerSystem).label}`
+                            : "";
+                          saveMyBlock(
+                            row,
+                            item,
+                            `${selectedModule.label} ${item.width}${runners}`,
+                          );
+                        }}
+                      />
+                    ) : null}
+                    <BlockTray
+                      row={trayRow}
+                      onRowChange={setTrayRow}
+                      armed={armed}
+                      onArm={setArmed}
+                      mine={myBlocks}
+                      onDrop={(type, x, y) =>
+                        placeBlock(
+                          type,
+                          sceneApi.current?.pickAt?.(x, y) ?? null,
                         )
                       }
-                      onRemove={() =>
-                        editSelected(
-                          (list, index) => list.filter((_, at) => at !== index),
-                          null,
-                        )
-                      }
-                      onClose={() => setSelected(null)}
-                      saveKey={JSON.stringify(
-                        selectedModule.row === "base"
-                          ? walls[selectedModule.wall].base[
-                              selectedModule.index
-                            ]
-                          : walls[selectedModule.wall].top[
-                              selectedModule.index
-                            ],
-                      )}
-                      onSave={() => {
-                        const { wall, row, index } = selectedModule;
-                        const raw =
-                          row === "base"
-                            ? walls[wall].base[index]
-                            : walls[wall].top[index];
-                        if (!raw) return;
-                        // Направляющие «как у всей кухни» запоминаем явно:
-                        // в другом проекте общая система может быть другой.
-                        const effective =
-                          selectedModule.result?.drawers?.system;
-                        const item =
-                          !raw.drawerSystem && effective
-                            ? { ...raw, drawerSystem: effective }
-                            : raw;
-                        const runners = item.drawerSystem
-                          ? `, ${drawerSystem(item.drawerSystem).label}`
-                          : "";
-                        saveMyBlock(
-                          row,
-                          item,
-                          `${selectedModule.label} ${item.width}${runners}`,
-                        );
-                      }}
                     />
-                  ) : null}
-                  <BlockTray
-                    row={trayRow}
-                    onRowChange={setTrayRow}
-                    armed={armed}
-                    onArm={setArmed}
-                    mine={myBlocks}
-                    onDrop={(type, x, y) =>
-                      placeBlock(type, sceneApi.current?.pickAt?.(x, y) ?? null)
-                    }
-                  />
-                </>
+                  </>
+                )
               }
               tones={tones}
               handleTone={TONE_FACADE}
