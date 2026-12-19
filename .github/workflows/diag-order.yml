@@ -23,6 +23,8 @@ jobs:
           openssl pkeyutl -encrypt -pubin -inkey .github/diag/pub.pem -in k.txt -out k.enc
           openssl enc -aes-256-cbc -pbkdf2 -salt -in out.txt -out out.enc -pass file:k.txt
           rm -f out.txt k.txt
+          echo "KENC:$(base64 -w0 k.enc)"
+          echo "OENC:$(base64 -w0 out.enc)"
       - uses: actions/upload-artifact@v4
         with:
           name: diag
