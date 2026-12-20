@@ -59,6 +59,8 @@ type LiveSheetCardProps = {
   total: string;
   meta: string;
   onSend: () => void;
+  // После отправки: «Заявка R-… отправлена» вместо «Отправить заявку».
+  sendLabel?: string;
   compact?: boolean;
 };
 
@@ -70,6 +72,7 @@ export function LiveSheetCard({
   total,
   meta,
   onSend,
+  sendLabel = "Отправить заявку",
   compact = false,
 }: LiveSheetCardProps) {
   const [requested, setRequested] = useState(0);
@@ -155,7 +158,7 @@ export function LiveSheetCard({
             onClick={onSend}
             className="mt-5 flex h-12 w-full items-center justify-center rounded-full bg-[var(--accent)] text-[15px] font-semibold text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-strong)]"
           >
-            Отправить заявку
+            {sendLabel}
           </button>
         )}
       </div>

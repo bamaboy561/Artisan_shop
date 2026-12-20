@@ -12,6 +12,7 @@ import {
   Plus,
   Search,
   ShoppingCart,
+  TriangleAlert,
   X,
 } from "lucide-react";
 
@@ -19,6 +20,7 @@ import { useCart } from "@/components/providers/cart-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { CutRequestSent } from "@/features/services/cut-request-sent";
 import { Textarea } from "@/components/ui/textarea";
 import {
   submitCuttingRequestAction,
@@ -2020,6 +2022,75 @@ function ContextField({
   );
 }
 
+// Строка «Материал: …» над деталями. Пока клиент не выбрал материал сам,
+// она жёлтая и просит проверить: первая плита списка подставляется сама.
+function MaterialCheckBar({
+  label,
+  needsCheck,
+  locked,
+  onChange,
+  onConfirm,
+}: {
+  label: string;
+  needsCheck: boolean;
+  locked: boolean;
+  onChange: () => void;
+  onConfirm: () => void;
+}) {
+  if (needsCheck) {
+    return (
+      <div
+        role="alert"
+        className="mt-4 grid gap-2 rounded-2xl border border-[#e8b45a]/60 bg-[#fdf3dc] p-3 text-[#5c3a06] sm:flex sm:items-center sm:justify-between sm:gap-3"
+      >
+        <p className="flex min-w-0 items-start gap-2 text-[13px] leading-5 sm:text-sm">
+          <TriangleAlert
+            aria-hidden="true"
+            className="mt-0.5 size-4 shrink-0"
+          />
+          <span className="min-w-0">
+            Материал выбран сам: <span className="font-semibold">{label}</span>.
+            Это ваша плита?
+          </span>
+        </p>
+        <div className="flex shrink-0 gap-2">
+          <button
+            type="button"
+            onClick={onChange}
+            className="inline-flex min-h-10 flex-1 items-center justify-center rounded-full bg-[#5c3a06] px-4 text-[13px] font-semibold text-white sm:flex-none"
+          >
+            Выбрать плиту
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="inline-flex min-h-10 flex-1 items-center justify-center rounded-full border border-[#5c3a06]/40 px-4 text-[13px] font-semibold sm:flex-none"
+          >
+            Да, эта
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-4 flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-[13px] sm:text-sm">
+      <p className="min-w-0 truncate text-[var(--muted)]">
+        Материал:{" "}
+        <span className="font-medium text-[var(--foreground)]">{label}</span>
+      </p>
+      {locked ? null : (
+        <button
+          type="button"
+          onClick={onChange}
+          className="shrink-0 text-[var(--accent)] underline underline-offset-2"
+        >
+          Сменить
+        </button>
+      )}
+    </div>
+  );
+}
+
 const initialCuttingRequestDraft: CuttingRequestDraft = {
   contactName: "",
   contactPhone: "",
@@ -2229,6 +2300,10 @@ export function CutCalculator({
 
   const [manualPresetId, setManualPresetId] =
     useState<CalculatorPresetId | null>(defaultPresetId);
+  // Клиент сам выбрал или подтвердил материал. Первая плита списка
+  // подставляется сама — без подтверждения заявка могла уйти не на ту плиту.
+  const [defaultMaterialConfirmed, setDefaultMaterialConfirmed] =
+    useState(false);
   const [materialPresetScope, setMaterialPresetScope] =
     useState<MaterialPresetScope>("all");
   const [materialSearch, setMaterialSearch] = useState("");
@@ -2249,6 +2324,20 @@ export function CutCalculator({
     tone: "success" | "error";
     message: string;
   } | null>(null);
+  // Заявка принята: вместо формы — экран «Заявка принята» с номером.
+  const [sentRequest, setSentRequest] = useState<{
+    number: string | null;
+    inAccount: boolean;
+    phone: string;
+    // Раскрой на момент отправки: изменили детали — экран «принята» уходит.
+    signature: string;
+  } | null>(null);
+  // Подсветка пустых обязательных полей после нажатия «Отправить».
+  const [contactErrors, setContactErrors] = useState<{
+    name?: boolean;
+    phone?: boolean;
+    messenger?: boolean;
+  }>({});
   const [submittedProjectReference, setSubmittedProjectReference] = useState<{
     number: string;
     signature: string;
@@ -3186,7 +3275,12 @@ export function CutCalculator({
       contactPhone: requestDraft.contactPhone,
       contactEmail: requestDraft.contactEmail,
       messengerType: requestDraft.messengerType,
-      messengerHandle: requestDraft.messengerHandle,
+      // WhatsApp на тот же номер: отдельно вводить не нужно.
+      messengerHandle:
+        requestDraft.messengerHandle.trim() ||
+        (requestDraft.messengerType === "WHATSAPP"
+          ? requestDraft.contactPhone.trim()
+          : ""),
       material: multiMaterial
         ? cutGroups.map((group) => group.label).join("; ")
         : mainLabel,
@@ -3941,6 +4035,7 @@ export function CutCalculator({
         : null) ?? fallbackMaterial;
 
     setManualPresetId(nextPresetId);
+    setDefaultMaterialConfirmed(true);
 
     if (!isManualSizingMaterial(nextMaterial)) {
       setManualThicknessMm("");
@@ -4135,7 +4230,9 @@ export function CutCalculator({
     );
     if (!lockedPreset) {
       setManualPresetId(defaultPresetId);
+      setDefaultMaterialConfirmed(false);
     }
+    setSentRequest(null);
     setManualThicknessMm("");
     setManualSheetWidthMm("");
     setManualSheetHeightMm("");
@@ -4172,23 +4269,39 @@ export function CutCalculator({
       return;
     }
 
-    if (!requestDraft.contactName.trim() || !requestDraft.contactPhone.trim()) {
+    const missing = {
+      name: !requestDraft.contactName.trim(),
+      phone: requestDraft.contactPhone.replace(/\D/g, "").length < 9,
+      messenger:
+        requestDraft.messengerType === "TELEGRAM" &&
+        !requestDraft.messengerHandle.trim(),
+    };
+    if (missing.name || missing.phone || missing.messenger) {
+      setContactErrors(missing);
       setRequestFeedback({
         tone: "error",
-        message: "Укажите имя и телефон для заявки.",
+        message: missing.name
+          ? requestDraft.contactPhone.trim()
+            ? "Напишите, как к вам обращаться."
+            : "Укажите имя и телефон — менеджер позвонит по заявке."
+          : missing.phone
+            ? "Проверьте телефон: нужен номер целиком, например 0700 123 456."
+            : "Напишите ник или номер в Telegram.",
+      });
+      const firstId = missing.name
+        ? "cut-contact-name"
+        : missing.phone
+          ? "cut-contact-phone"
+          : "cut-contact-messenger";
+      window.requestAnimationFrame(() => {
+        const field = document.getElementById(firstId);
+        field?.scrollIntoView({ behavior: "smooth", block: "center" });
+        field?.focus({ preventScroll: true });
       });
 
       return;
     }
-
-    if (requestDraft.messengerType && !requestDraft.messengerHandle.trim()) {
-      setRequestFeedback({
-        tone: "error",
-        message: "Добавьте контакт для выбранного мессенджера.",
-      });
-
-      return;
-    }
+    setContactErrors({});
 
     if (submitLockRef.current) {
       return;
@@ -4270,12 +4383,18 @@ export function CutCalculator({
 
         // Заявка принята: следующая отправка — уже новая заявка.
         submitKeyRef.current = null;
-        setRequestFeedback({
-          tone: "success",
-          message: result.number
-            ? `Заявка ${result.number} отправлена в работу.`
-            : "Заявка отправлена в работу.",
+        setRequestFeedback(null);
+        setSentRequest({
+          number: result.number,
+          inAccount: Boolean(result.inAccount),
+          phone: requestDraft.contactPhone.trim(),
+          signature: gibLabProjectSignature,
         });
+        window.requestAnimationFrame(() =>
+          document
+            .getElementById("cut-request-form")
+            ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+        );
         if (result.number) {
           setSubmittedProjectReference({
             number: result.number,
@@ -4300,6 +4419,21 @@ export function CutCalculator({
       }
     })();
   };
+
+  // Материал подставился сам (первая плита списка), а клиент его не
+  // выбирал: просим проверить, иначе заявка уйдёт не на ту плиту.
+  const materialNeedsCheck =
+    !lockedPreset &&
+    !defaultMaterialConfirmed &&
+    manualPresetId === defaultPresetId &&
+    details.some((row) => !row.presetId);
+  // Экран «Заявка принята» — только пока раскрой тот же, что отправлен.
+  const sentShown =
+    sentRequest && sentRequest.signature === gibLabProjectSignature
+      ? sentRequest
+      : null;
+  const mainMaterialLabel =
+    activePreset?.label.replace(/^Материал:\s*/, "") ?? material.label;
 
   const detailColors = Object.fromEntries(
     details.map((detail, index) => [detail.id, getCutMapColor(index)]),
@@ -4369,7 +4503,8 @@ export function CutCalculator({
             <ol className="grid grid-cols-4 border-b border-[color:var(--line)]">
               {calculatorSteps.map((item) => {
                 const current = step === item.step;
-                const done = step > item.step;
+                const done =
+                  step > item.step && !(item.step === 1 && materialNeedsCheck);
                 return (
                   <li key={item.step}>
                     <button
@@ -4701,7 +4836,10 @@ export function CutCalculator({
               <span />
               <button
                 type="button"
-                onClick={() => goToStep(2)}
+                onClick={() => {
+                  setDefaultMaterialConfirmed(true);
+                  goToStep(2);
+                }}
                 className="inline-flex min-h-11 items-center rounded-full bg-[var(--accent)] px-5 text-sm font-semibold text-[var(--accent-ink)] transition hover:bg-[var(--accent-strong)]"
               >
                 Дальше: детали →
@@ -4727,6 +4865,13 @@ export function CutCalculator({
             id="cut-import"
             className={step === 2 ? "scroll-mt-24" : "hidden"}
           >
+            <MaterialCheckBar
+              label={mainMaterialLabel}
+              needsCheck={materialNeedsCheck}
+              locked={Boolean(lockedPreset)}
+              onChange={() => goToStep(1)}
+              onConfirm={() => setDefaultMaterialConfirmed(true)}
+            />
             <CutListImportPanel
               onImport={importDetails}
               fixedThickness={
@@ -5361,6 +5506,14 @@ export function CutCalculator({
                 ].join(" · ")}
                 edge={edgeOptionLabel}
                 thickness={materialThickness}
+                materialCheck={
+                  materialNeedsCheck
+                    ? {
+                        onConfirm: () => setDefaultMaterialConfirmed(true),
+                        onChange: () => goToStep(1),
+                      }
+                    : undefined
+                }
                 onOpenDrilling={(id) => {
                   goToStep(2);
                   setDrillingRowId(id);
@@ -5369,224 +5522,343 @@ export function CutCalculator({
             ) : null}
             <div
               id="cut-request-form"
-              className="mt-4 rounded-[20px] border border-[color:var(--line)] bg-[var(--surface)] p-3 sm:p-4"
+              className="mt-4 scroll-mt-28 rounded-[20px] border border-[color:var(--line)] bg-[var(--surface)] p-3 sm:p-4"
             >
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                <div>
-                  <p className="text-[13px] font-semibold text-[var(--accent)]">
-                    Заявка на распил
-                  </p>
-                  <p className="mt-1 text-sm font-medium text-[var(--foreground)]">
-                    Отправьте текущий расчет менеджеру.
-                  </p>
-                </div>
-                <div className="text-[11px] leading-4.5 text-[var(--muted)] sm:max-w-[14rem] sm:text-right">
-                  <p>{requestPayload.material}</p>
-                  <p className="mt-1">
-                    {exportableRows.length} поз. ·{" "}
-                    {formatPrice(Math.round(estimate.totalEstimate))}
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-3 grid gap-2.5 md:grid-cols-2 xl:grid-cols-4">
-                <label className="grid gap-1.5 text-[11px] text-[var(--foreground)] sm:text-sm">
-                  Имя
-                  <Input
-                    className="h-9 text-[13px] sm:h-11 sm:text-sm"
-                    value={requestDraft.contactName}
-                    onChange={(event) =>
-                      updateRequestDraft("contactName", event.target.value)
-                    }
-                    placeholder="Как к вам обращаться"
-                  />
-                </label>
-                <label className="grid gap-1.5 text-[11px] text-[var(--foreground)] sm:text-sm">
-                  Телефон
-                  <Input
-                    className="h-9 text-[13px] sm:h-11 sm:text-sm"
-                    value={requestDraft.contactPhone}
-                    onChange={(event) =>
-                      updateRequestDraft("contactPhone", event.target.value)
-                    }
-                    placeholder="+996 700 000 000"
-                  />
-                </label>
-                <label className="grid gap-1.5 text-[11px] text-[var(--foreground)] sm:text-sm">
-                  Email
-                  <Input
-                    className="h-9 text-[13px] sm:h-11 sm:text-sm"
-                    value={requestDraft.contactEmail}
-                    onChange={(event) =>
-                      updateRequestDraft("contactEmail", event.target.value)
-                    }
-                    placeholder="mail@example.com"
-                    type="email"
-                  />
-                </label>
-                <label className="grid gap-1.5 text-[11px] text-[var(--foreground)] sm:text-sm">
-                  Мессенджер
-                  <Select
-                    className="h-9 text-[13px] sm:h-11 sm:text-sm"
-                    value={requestDraft.messengerType}
-                    onChange={(event) =>
-                      updateRequestDraft(
-                        "messengerType",
-                        event.target.value as RequestMessengerType,
-                      )
-                    }
-                  >
-                    <option value="">Не выбран</option>
-                    <option value="WHATSAPP">WhatsApp</option>
-                    <option value="TELEGRAM">Telegram</option>
-                  </Select>
-                </label>
-                <label className="grid gap-1.5 text-[11px] text-[var(--foreground)] sm:text-sm md:col-span-2 xl:col-span-1">
-                  Контакт в мессенджере
-                  <Input
-                    className="h-9 text-[13px] sm:h-11 sm:text-sm"
-                    value={requestDraft.messengerHandle}
-                    onChange={(event) =>
-                      updateRequestDraft("messengerHandle", event.target.value)
-                    }
-                    placeholder="@artisan или +996..."
-                  />
-                </label>
-                <label className="grid gap-1.5 text-[11px] text-[var(--foreground)] sm:text-sm md:col-span-2 xl:col-span-3">
-                  Комментарий
-                  <Textarea
-                    className="min-h-[86px] text-[13px] sm:text-sm"
-                    value={requestDraft.comment}
-                    onChange={(event) =>
-                      updateRequestDraft("comment", event.target.value)
-                    }
-                    placeholder="Если нужно, оставьте комментарий для менеджера."
-                  />
-                </label>
-              </div>
-
-              <div className="mt-3 border border-dashed border-[color:var(--line-strong)] bg-[var(--surface-strong)] p-3">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0">
-                    <p className="text-[13px] font-medium text-[var(--foreground)]">
-                      Проект Базиса, Excel или фото списка
+              {sentShown ? (
+                <CutRequestSent
+                  number={sentShown.number}
+                  phone={sentShown.phone}
+                  inAccount={sentShown.inAccount}
+                  onEdit={() => goToStep(2)}
+                  onNew={() => {
+                    resetCalculator();
+                    goToStep(2);
+                  }}
+                />
+              ) : (
+                <>
+                  {sentRequest ? (
+                    <p className="mb-3 rounded-xl border border-[#e8b45a]/60 bg-[#fdf3dc] px-3 py-2 text-[13px] leading-5 text-[#5c3a06]">
+                      Вы изменили раскрой после заявки
+                      {sentRequest.number ? ` ${sentRequest.number}` : ""}.
+                      Отправьте ещё раз — менеджеру придёт новая версия.
                     </p>
-                    <p className="mt-0.5 text-[11px] leading-4.5 text-[var(--muted)]">
-                      Не хотите вводить детали? Прикрепите файл, менеджер
-                      перенесёт его в раскрой. До {MAX_REQUEST_ATTACHMENTS}{" "}
-                      файлов, вместе до 4 МБ.
-                    </p>
+                  ) : null}
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                    <div>
+                      <p className="text-[13px] font-semibold text-[var(--accent)]">
+                        Заявка на распил
+                      </p>
+                      <p className="mt-1 text-sm font-medium text-[var(--foreground)]">
+                        Отправьте текущий расчет менеджеру.
+                      </p>
+                    </div>
+                    <div className="text-[11px] leading-4.5 text-[var(--muted)] sm:max-w-[14rem] sm:text-right">
+                      <p>{requestPayload.material}</p>
+                      <p className="mt-1">
+                        {exportableRows.length} поз. ·{" "}
+                        {formatPrice(Math.round(estimate.totalEstimate))}
+                      </p>
+                    </div>
                   </div>
-                  <Button
-                    variant="secondary"
-                    onClick={() => attachmentInputRef.current?.click()}
-                    disabled={
-                      isPreparingAttachments ||
-                      attachments.length >= MAX_REQUEST_ATTACHMENTS
-                    }
-                    className="w-full shrink-0 sm:w-auto"
-                  >
-                    <Paperclip className="size-4" />
-                    {isPreparingAttachments ? "Готовим..." : "Прикрепить"}
-                  </Button>
-                  <input
-                    ref={attachmentInputRef}
-                    type="file"
-                    multiple
-                    accept={requestAttachmentAccept}
-                    className="hidden"
-                    onChange={(event) =>
-                      void addAttachments(event.target.files)
-                    }
-                  />
-                </div>
-                {attachments.length > 0 ? (
-                  <ul className="mt-2.5 grid gap-1.5">
-                    {attachments.map((file, index) => (
-                      <li
-                        key={`${file.name}-${index}`}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-2.5 py-1.5 text-[12px]"
-                      >
-                        <span className="min-w-0 truncate text-[var(--foreground)]">
-                          {file.name}
-                        </span>
-                        <span className="flex shrink-0 items-center gap-2 text-[var(--muted)]">
-                          {formatFileSize(file.size)}
-                          <button
-                            type="button"
-                            onClick={() => removeAttachment(index)}
-                            aria-label={`Убрать ${file.name}`}
-                            className="text-[var(--muted)] hover:text-[var(--foreground)]"
-                          >
-                            <X className="size-3.5" />
-                          </button>
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-              </div>
 
-              <div className="mt-3 flex flex-col gap-2.5 border-t border-[color:var(--line)] pt-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="text-[11px] leading-4.5 text-[var(--muted)]">
-                  В заявку уйдут карта, файл для GibLab, кромка и ориентир по
-                  стоимости. Точную сумму подтвердит менеджер.
-                </div>
-                <Button
-                  variant="accent"
-                  onClick={handleRequestSubmit}
-                  disabled={
-                    isSubmittingRequest ||
-                    isPreparingAttachments ||
-                    (exportableRows.length === 0 && attachments.length === 0) ||
-                    (exportableRows.length > 0 && Boolean(sheetBlockerText))
-                  }
-                  className="w-full sm:w-auto"
-                >
-                  {isSubmittingRequest ? (
-                    <span className="inline-flex items-center gap-2">
-                      <span
-                        aria-hidden="true"
-                        className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent"
+                  <div className="mt-3 grid gap-2.5 md:grid-cols-2">
+                    <label className="grid gap-1.5 text-[12px] font-medium text-[var(--foreground)] sm:text-sm">
+                      Имя
+                      <Input
+                        id="cut-contact-name"
+                        autoComplete="name"
+                        aria-invalid={contactErrors.name || undefined}
+                        className={cn(
+                          "h-11 text-[15px] sm:text-sm",
+                          contactErrors.name &&
+                            "border-[#b42318] ring-2 ring-[#b42318]/15",
+                        )}
+                        value={requestDraft.contactName}
+                        onChange={(event) => {
+                          updateRequestDraft("contactName", event.target.value);
+                          if (contactErrors.name) {
+                            setContactErrors((current) => ({
+                              ...current,
+                              name: false,
+                            }));
+                            setRequestFeedback(null);
+                          }
+                        }}
+                        placeholder="Как к вам обращаться"
                       />
-                      Отправляем...
-                    </span>
-                  ) : (
-                    "Отправить заявку"
-                  )}
-                </Button>
-              </div>
-              {isSubmittingRequest ? (
-                <p
-                  role="status"
-                  className="mt-2 text-xs leading-5 text-[var(--muted)]"
-                >
-                  Заявка отправляется. Не закрывайте страницу и не нажимайте
-                  кнопку ещё раз: с файлами это может занять до минуты.
-                </p>
-              ) : null}
+                    </label>
+                    <label className="grid gap-1.5 text-[12px] font-medium text-[var(--foreground)] sm:text-sm">
+                      Телефон
+                      <Input
+                        id="cut-contact-phone"
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
+                        aria-invalid={contactErrors.phone || undefined}
+                        className={cn(
+                          "h-11 text-[15px] sm:text-sm",
+                          contactErrors.phone &&
+                            "border-[#b42318] ring-2 ring-[#b42318]/15",
+                        )}
+                        value={requestDraft.contactPhone}
+                        onChange={(event) => {
+                          updateRequestDraft(
+                            "contactPhone",
+                            event.target.value,
+                          );
+                          if (contactErrors.phone) {
+                            setContactErrors((current) => ({
+                              ...current,
+                              phone: false,
+                            }));
+                            setRequestFeedback(null);
+                          }
+                        }}
+                        placeholder="0700 123 456"
+                      />
+                    </label>
+                    <div className="grid gap-1.5 md:col-span-2">
+                      <p className="text-[12px] font-medium text-[var(--foreground)] sm:text-sm">
+                        Как удобнее связаться
+                      </p>
+                      <div
+                        role="radiogroup"
+                        aria-label="Как удобнее связаться"
+                        className="grid grid-cols-3 gap-1.5"
+                      >
+                        {(
+                          [
+                            ["", "Звонок"],
+                            ["WHATSAPP", "WhatsApp"],
+                            ["TELEGRAM", "Telegram"],
+                          ] as const
+                        ).map(([value, label]) => {
+                          const active = requestDraft.messengerType === value;
+                          return (
+                            <button
+                              key={label}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              onClick={() => {
+                                updateRequestDraft("messengerType", value);
+                                if (value !== "TELEGRAM") {
+                                  setContactErrors((current) => ({
+                                    ...current,
+                                    messenger: false,
+                                  }));
+                                }
+                              }}
+                              className={cn(
+                                "min-h-10 rounded-full border px-2 text-[13px] font-semibold transition",
+                                active
+                                  ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)]"
+                                  : "border-[color:var(--line-strong)] text-[var(--foreground)] hover:bg-[var(--surface-strong)]",
+                              )}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {requestDraft.messengerType === "WHATSAPP" ? (
+                        <p className="text-[11px] leading-4 text-[var(--muted)] sm:text-xs">
+                          Напишем в WhatsApp на этот же номер.
+                        </p>
+                      ) : null}
+                    </div>
+                    {requestDraft.messengerType === "TELEGRAM" ? (
+                      <label className="grid gap-1.5 text-[12px] font-medium text-[var(--foreground)] sm:text-sm md:col-span-2">
+                        Ник или номер в Telegram
+                        <Input
+                          id="cut-contact-messenger"
+                          aria-invalid={contactErrors.messenger || undefined}
+                          className={cn(
+                            "h-11 text-[15px] sm:text-sm",
+                            contactErrors.messenger &&
+                              "border-[#b42318] ring-2 ring-[#b42318]/15",
+                          )}
+                          value={requestDraft.messengerHandle}
+                          onChange={(event) => {
+                            updateRequestDraft(
+                              "messengerHandle",
+                              event.target.value,
+                            );
+                            if (contactErrors.messenger) {
+                              setContactErrors((current) => ({
+                                ...current,
+                                messenger: false,
+                              }));
+                              setRequestFeedback(null);
+                            }
+                          }}
+                          placeholder="@ник или +996…"
+                        />
+                      </label>
+                    ) : null}
+                    <label className="grid gap-1.5 text-[12px] font-medium text-[var(--foreground)] sm:text-sm md:col-span-2">
+                      <span>
+                        Комментарий{" "}
+                        <span className="font-normal text-[var(--muted)]">
+                          — если нужно
+                        </span>
+                      </span>
+                      <Textarea
+                        className="min-h-[72px] text-[15px] sm:text-sm"
+                        value={requestDraft.comment}
+                        onChange={(event) =>
+                          updateRequestDraft("comment", event.target.value)
+                        }
+                        placeholder="Например: заберу в пятницу, кромка в цвет плиты"
+                      />
+                    </label>
+                    <details
+                      className="group md:col-span-2"
+                      open={Boolean(requestDraft.contactEmail) || undefined}
+                    >
+                      <summary className="cursor-pointer text-[12px] text-[var(--muted)] underline underline-offset-2 hover:text-[var(--foreground)] sm:text-[13px]">
+                        Указать почту — заявка появится в вашем кабинете на
+                        сайте
+                      </summary>
+                      <Input
+                        className="mt-2 h-11 text-[15px] sm:text-sm"
+                        value={requestDraft.contactEmail}
+                        onChange={(event) =>
+                          updateRequestDraft("contactEmail", event.target.value)
+                        }
+                        placeholder="mail@example.com"
+                        type="email"
+                        autoComplete="email"
+                      />
+                    </details>
+                  </div>
 
-              {sheetBlockerText && exportableRows.length > 0 ? (
-                <p
-                  role="alert"
-                  className="mt-3 border border-[rgba(185,88,45,0.18)] bg-[rgba(185,88,45,0.08)] px-3 py-2 text-[12px] leading-5 text-[var(--accent)] sm:text-[13px]"
-                >
-                  {sheetBlockerText}
-                </p>
-              ) : null}
+                  <div className="mt-3 border border-dashed border-[color:var(--line-strong)] bg-[var(--surface-strong)] p-3">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="text-[13px] font-medium text-[var(--foreground)]">
+                          Проект Базиса, Excel или фото списка
+                        </p>
+                        <p className="mt-0.5 text-[11px] leading-4.5 text-[var(--muted)]">
+                          Не хотите вводить детали? Прикрепите файл, менеджер
+                          перенесёт его в раскрой. До {MAX_REQUEST_ATTACHMENTS}{" "}
+                          файлов, вместе до 4 МБ.
+                        </p>
+                      </div>
+                      <Button
+                        variant="secondary"
+                        onClick={() => attachmentInputRef.current?.click()}
+                        disabled={
+                          isPreparingAttachments ||
+                          attachments.length >= MAX_REQUEST_ATTACHMENTS
+                        }
+                        className="w-full shrink-0 sm:w-auto"
+                      >
+                        <Paperclip className="size-4" />
+                        {isPreparingAttachments ? "Готовим..." : "Прикрепить"}
+                      </Button>
+                      <input
+                        ref={attachmentInputRef}
+                        type="file"
+                        multiple
+                        accept={requestAttachmentAccept}
+                        className="hidden"
+                        onChange={(event) =>
+                          void addAttachments(event.target.files)
+                        }
+                      />
+                    </div>
+                    {attachments.length > 0 ? (
+                      <ul className="mt-2.5 grid gap-1.5">
+                        {attachments.map((file, index) => (
+                          <li
+                            key={`${file.name}-${index}`}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-2.5 py-1.5 text-[12px]"
+                          >
+                            <span className="min-w-0 truncate text-[var(--foreground)]">
+                              {file.name}
+                            </span>
+                            <span className="flex shrink-0 items-center gap-2 text-[var(--muted)]">
+                              {formatFileSize(file.size)}
+                              <button
+                                type="button"
+                                onClick={() => removeAttachment(index)}
+                                aria-label={`Убрать ${file.name}`}
+                                className="text-[var(--muted)] hover:text-[var(--foreground)]"
+                              >
+                                <X className="size-3.5" />
+                              </button>
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
 
-              {requestFeedback ? (
-                <div
-                  className={cn(
-                    "mt-3 border px-3 py-2 text-[12px] leading-5 sm:text-[13px]",
-                    requestFeedback.tone === "success"
-                      ? "border-[rgba(55,131,82,0.2)] bg-[rgba(55,131,82,0.08)] text-[#7cc49a]"
-                      : "border-[rgba(185,88,45,0.18)] bg-[rgba(185,88,45,0.08)] text-[var(--accent)]",
-                  )}
-                >
-                  {requestFeedback.message}
-                </div>
-              ) : null}
+                  <div className="mt-3 flex flex-col gap-2.5 border-t border-[color:var(--line)] pt-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="text-[11px] leading-4.5 text-[var(--muted)]">
+                      В заявку уйдут карта, файл для GibLab, кромка и ориентир
+                      по стоимости. Точную сумму подтвердит менеджер.
+                    </div>
+                    <Button
+                      variant="accent"
+                      onClick={handleRequestSubmit}
+                      disabled={
+                        isSubmittingRequest ||
+                        isPreparingAttachments ||
+                        (exportableRows.length === 0 &&
+                          attachments.length === 0) ||
+                        (exportableRows.length > 0 && Boolean(sheetBlockerText))
+                      }
+                      className="w-full sm:w-auto"
+                    >
+                      {isSubmittingRequest ? (
+                        <span className="inline-flex items-center gap-2">
+                          <span
+                            aria-hidden="true"
+                            className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent"
+                          />
+                          Отправляем...
+                        </span>
+                      ) : (
+                        "Отправить заявку"
+                      )}
+                    </Button>
+                  </div>
+                  {isSubmittingRequest ? (
+                    <p
+                      role="status"
+                      className="mt-2 text-xs leading-5 text-[var(--muted)]"
+                    >
+                      Заявка отправляется. Не закрывайте страницу и не нажимайте
+                      кнопку ещё раз: с файлами это может занять до минуты.
+                    </p>
+                  ) : null}
+
+                  {sheetBlockerText && exportableRows.length > 0 ? (
+                    <p
+                      role="alert"
+                      className="mt-3 border border-[rgba(185,88,45,0.18)] bg-[rgba(185,88,45,0.08)] px-3 py-2 text-[12px] leading-5 text-[var(--accent)] sm:text-[13px]"
+                    >
+                      {sheetBlockerText}
+                    </p>
+                  ) : null}
+
+                  {requestFeedback ? (
+                    <div
+                      className={cn(
+                        "mt-3 border px-3 py-2 text-[12px] leading-5 sm:text-[13px]",
+                        requestFeedback.tone === "success"
+                          ? "border-[rgba(55,131,82,0.2)] bg-[rgba(55,131,82,0.08)] text-[#7cc49a]"
+                          : "border-[rgba(185,88,45,0.18)] bg-[rgba(185,88,45,0.08)] text-[var(--accent)]",
+                      )}
+                    >
+                      {requestFeedback.message}
+                    </div>
+                  ) : null}
+                </>
+              )}
             </div>
 
             <p className="mt-3 text-[11px] leading-4.5 text-[var(--muted)] sm:text-[12px] sm:leading-5">
@@ -5971,6 +6243,14 @@ export function CutCalculator({
             total={formatPrice(Math.round(estimate.totalEstimate))}
             meta={`${estimate.sheetCount} ${pluralSheets(estimate.sheetCount)} · ${placedPieces} дет. · кромка ${calculation.totalEdgeMeters.toFixed(1)} м`}
             onSend={() => goToStep(4)}
+            sendLabel={
+              sentShown
+                ? `✓ Заявка ${sentShown.number ?? ""} отправлена`.replace(
+                    /\s+отправлена/,
+                    " отправлена",
+                  )
+                : undefined
+            }
           />
 
           <details className="group mt-4 rounded-2xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-4">
@@ -6157,9 +6437,16 @@ export function CutCalculator({
             event.preventDefault();
             goToStep(4);
           }}
-          className="inline-flex h-11 shrink-0 items-center rounded-full bg-[var(--accent)] px-5 text-sm font-semibold text-[var(--accent-ink)]"
+          className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-5 text-sm font-semibold text-[var(--accent-ink)]"
         >
-          Отправить
+          {sentShown ? (
+            <>
+              <Check aria-hidden="true" className="size-4" />
+              Отправлено
+            </>
+          ) : (
+            "Отправить"
+          )}
         </a>
       </div>
     </section>
