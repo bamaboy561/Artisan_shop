@@ -6,6 +6,7 @@ import { labelSvg, partLabelData, offcutLabelData, TEMPLATES } from './labels.js
 import { reportPdf, labelsPdf, saveFile } from './pdf.js';
 import * as site from './site.js';
 import * as mach from './machines.js';
+import * as voice from './voice.js';
 
 const $ = s => document.querySelector(s);
 const fmt = (n, d = 0) => Number(n || 0).toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -657,7 +658,8 @@ function subParts(op) {
       <label>Название<input class="inp t big" id="qName" placeholder="необязательно" style="width:150px"></label>
       <label>Кромка по кругу<select class="inp" id="qBand" style="width:160px">${nb ? `<option value="">без кромки</option>${Object.entries(P.bands).map(([k, b]) => `<option value="${esc(k)}" ${k === qb ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}` : '<option value="">кромки в заказе нет</option>'}</select></label>
       <label class="chk"><input type="checkbox" id="qGrain" ${ui.qGrain === false ? '' : 'checked'}> текстура</label>
-      <button class="btn primary" id="qAdd">Добавить</button></div>
+      <button class="btn primary" id="qAdd">Добавить</button>
+      <button class="btn ${ui.voice ? 'on' : ''}" id="qVoice" title="Надиктовать детали голосом или вставить текст заказа">🎤 Диктовка</button></div>
       <p class="note">Введите размеры и нажмите Enter: деталь добавится, курсор вернётся в «Длину». Размеры ${modeName}${nb ? '' : '. Чтобы клеить кромку, сначала добавьте её кнопкой «+ Кромка» над таблицей'}.</p></div>
     <div class="ptools" role="toolbar" aria-label="Действия с деталями">
       ${[['props', '⚙', 'Свойства и присадка', 'Ctrl+Пробел'], ['grainOff', 'Т−', 'Снять текстуру', 'Ctrl+D'], ['grainOn', 'Т+', 'Установить текстуру', 'Ctrl+E'],
@@ -677,6 +679,7 @@ function subParts(op) {
       <div class="row" style="margin-top:8px"><button class="btn sm primary" id="doPaste">Добавить строки в «${esc(op.m.name)}»</button>
         <label class="btn sm" for="xlsFile">Взять из файла Excel (.xlsx, .csv)…</label><input type="file" id="xlsFile" accept=".xlsx,.csv,.txt" hidden>
         <span class="note">В файле колонки узнаются по заголовкам: Длина, Ширина, Кол-во, Наименование, Кромка…</span></div></div>
+    ${ui.voice ? voiceBox(op) : ''}
     <div class="tbl"><table class="parts"><thead><tr><th><input type="checkbox" id="selAll" aria-label="Выбрать все" ${nSel && nSel === parts.length ? 'checked' : ''}></th><th>№</th><th class="r">Длина</th><th class="r">Ширина</th><th class="r">Кол</th><th title="Текстура (пробел — вкл./выкл.)">Ткт</th><th title="Кромка верх (пробел — сменить)">ОВ</th><th title="Кромка низ (пробел — сменить)">ОН</th><th title="Кромка лево (пробел — сменить)">ОЛ</th><th title="Кромка право (пробел — сменить)">ОП</th><th>Наименование</th><th class="r">Пильный</th><th class="r">Отв.</th><th class="r" title="Вошло в раскрой">ИК</th><th class="r" title="Осталось разложить">Ост</th><th>Операция</th><th></th></tr></thead><tbody>
     ${parts.map(p => { const s = core.sawSize(P, p, x.o), pl = placed.get(p.id) || 0; return `<tr data-id="${p.id}" ${sel.has(p.id) ? 'aria-selected="true"' : ''}>
       <td><input type="checkbox" data-sel aria-label="Выбрать деталь" ${sel.has(p.id) ? 'checked' : ''}></td><td class="n">${p.id}</td>
@@ -752,10 +755,97 @@ function bindParts(op, pan) {
     setTimeout(() => $('#qL')?.focus(), 30);
   };
   $('#qAdd').onclick = qAdd;
+  $('#qVoice').onclick = () => { ui.voice = !ui.voice; if (!ui.voice) voice.stopVoice(); render(); if (ui.voice) setTimeout(() => $('#vMic')?.focus(), 30); };
+  // Поля «Кромка по кругу» и «текстура» — это и настройки по умолчанию для диктовки.
+  $('#qBand').onchange = e => { ui.qBand = e.target.value; if (ui.voice) { $('#vPrev').innerHTML = voicePreview(op); bindVoiceButtons(op); } };
+  $('#qGrain').onchange = e => { ui.qGrain = e.target.checked; if (ui.voice) { $('#vPrev').innerHTML = voicePreview(op); bindVoiceButtons(op); } };
+  if (ui.voice) bindVoice(op);
   pan.querySelectorAll('.quick input').forEach(el => el.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); qAdd(); } });
   pan.querySelectorAll('[data-pt]').forEach(b => { b.onmousedown = e => e.preventDefault(); b.onclick = () => partAction(op, b.dataset.pt); });
   $('#xlsFile').onchange = e => { const f = e.target.files[0]; if (f) f.arrayBuffer().then(b => importTable(b, f.name, op.m.id)); e.target.value = ''; };
   $('#doPaste').onclick = () => { let n = 0; change(() => { n = core.pasteRows(P, $('#pasteText').value, op.m.id); }); ui.paste = false; toast('Добавлено строк: ' + n); };
+}
+
+/* Диктовка деталей: голос или текст («Боковина 720 на 560, 2 штуки, кромка по кругу») → проверка → детали.
+   Текст и разбор живут вне перерисовки, чтобы правки заказа не сбрасывали надиктованное. */
+let voiceText = '';
+window.addEventListener('voiceready', () => { if (ui.voice && !voice.listening()) render(); });
+function voiceItems() { return core.parseDictation(voiceText, { materials: P.materials }); }
+function voiceBox(op) {
+  const kind = voice.voiceKind(), can = kind === 'web' || kind === 'native' || kind === 'claude';
+  return `<div id="voiceBox" class="pastebox voicebox">
+    <div class="row"><select class="inp" id="vLang" aria-label="Язык диктовки" style="width:auto"><option value="ru-RU">Русский</option><option value="ky-KG" ${ui.vLang === 'ky-KG' ? 'selected' : ''}>Кыргызча</option></select><button class="btn primary vmic ${voice.listening() ? 'rec' : ''}" id="vMic" ${can ? '' : 'disabled'}>${voice.listening() ? '■ Стоп' : '🎤 Говорить'}</button>
+      <span class="note" id="vState" role="status">${can ? (kind === 'native' ? 'Нажмите и скажите одну или несколько деталей.' : 'Нажмите и говорите. Паузу между деталями программа поймёт сама, остановить — «Стоп».')
+        : kind === 'off' ? 'В программе для ПК распознавания речи нет: откройте программу в Chrome или Edge (или на телефоне), либо впишите и вставьте текст сюда, например из WhatsApp.'
+        : 'Этот браузер не распознаёт речь: откройте программу в Chrome, Edge или Safari, либо впишите текст сюда.'}</span></div>
+    <textarea class="paste" id="vText" aria-label="Текст диктовки" placeholder="Боковина 720 на 560, 2 штуки, кромка по кругу.&#10;Полка 564 на 500, 3 штуки, кромка по одной длинной, без текстуры.&#10;Задняя стенка 1200 на 700, ХДФ белый 3, без кромки.">${esc(voiceText)}</textarea>
+    <div class="vinterim note" id="vInterim"></div>
+    <div id="vPrev">${voicePreview(op)}</div>
+    <details class="vhelp"><summary>Как говорить</summary><ul>
+      <li><b>Размер</b>: «семьсот двадцать на пятьсот шестьдесят», «720 x 560», «длина 800 ширина 400». Сначала длина (вдоль текстуры), потом ширина. Сантиметры и метры переводятся в мм.</li>
+      <li><b>Количество</b>: «две штуки», «3 шт», «количество 4», «пара». Число сразу после размера тоже считается количеством.</li>
+      <li><b>Кромка</b>: «кромка по кругу», «по длинной стороне», «по двум длинным и одной короткой», «с трёх сторон», «сверху и слева», «без кромки». Толщина: «кромка 2 мм», «ноль четыре», «тонкая», «толстая». Без толщины берётся кромка из поля «Кромка по кругу».</li>
+      <li><b>Текстура</b>: «без текстуры» или «текстура не важна» — деталь можно поворачивать.</li>
+      <li><b>Материал</b>: если назвать материал заказа («дуб сонома 16», «ХДФ белый»), деталь попадёт в его раскрой.</li>
+      <li><b>Название</b> — любые другие слова: «боковина», «полка», «фасад». Детали разделяйте паузой, точкой или словом «следующая».</li>
+      <li><b>Кыргызча</b>: «бүйүрү жети жүз жыйырмага беш жүз алтымыш, төрт даана, кромка тегерете», «текче 600гө 300, кромка эки узун тарабы», «кромкасыз», «текстурасыз». Сандар сөз же цифра менен.</li></ul></details>
+  </div>`;
+}
+function voicePreview(op) {
+  const items = voiceItems();
+  if (!voiceText.trim()) return '';
+  if (!items.length) return '<p class="note warn">Размеров пока не слышно. Скажите, например: «семьсот на четыреста, две штуки».</p>';
+  const nb = Object.keys(P.bands).length, defBand = ui.qBand && P.bands[ui.qBand] ? ui.qBand : '';
+  const rows = items.map((it, i) => {
+    const k = it.sides ? core.pickBand(P.bands, it.bandT, defBand) : null, warn = [...it.warn];
+    if (it.sides && !nb) warn.push('в заказе нет кромки, детали добавятся без неё');
+    else if (it.bandT != null && k && +P.bands[k].t !== +it.bandT) warn.push(`кромки ${fmt(it.bandT, 1)} мм в заказе нет, взята «${P.bands[k].name}»`);
+    const m = it.material ? P.materials.find(x => x.id === it.material) : op.m;
+    return `<tr><td class="n">${i + 1}</td><td class="n">${esc(+it.l)}</td><td class="n">${esc(+it.w)}</td><td class="n">${esc(+it.count)}</td>
+      <td class="mono">${it.sides ? ['t', 'b', 'l', 'r'].map((s, j) => it.sides.includes(s) ? 'ВНЛП'[j] : '·').join(' ') : '—'}</td><td>${k && it.sides ? esc(P.bands[k].name) : ''}</td>
+      <td>${(it.grain ?? ui.qGrain !== false) ? 'да' : 'нет'}</td><td>${esc(it.name || 'Деталь')}</td><td ${m !== op.m ? 'class="warn"' : ''}>${esc(m.name)} ${esc(m.t)}</td>
+      <td class="note ${warn.length ? 'warn' : ''}">${esc(warn.join('; '))}</td></tr>`;
+  }).join('');
+  return `<div class="tbl"><table class="vprev"><thead><tr><th>№</th><th class="r">Длина</th><th class="r">Ширина</th><th class="r">Кол</th><th>Кромка ВНЛП</th><th>Какая</th><th>Текстура</th><th>Наименование</th><th>Материал</th><th>Проверьте</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="row" style="margin-top:8px"><button class="btn primary" id="vAdd">Добавить ${items.length} ${items.length === 1 ? 'деталь' : items.length < 5 ? 'детали' : 'деталей'}</button>
+      <button class="btn sm" id="vClear">Очистить</button><span class="note">Сначала проверьте строки. Неверное исправьте прямо в тексте выше: таблица обновится сразу.</span></div>`;
+}
+function bindVoice(op) {
+  const ta = $('#vText'), prev = $('#vPrev');
+  const refresh = () => { prev.innerHTML = voicePreview(op); bindVoiceButtons(op); };
+  ta.oninput = () => { voiceText = ta.value; refresh(); };
+  const state = (st, msg) => {
+    const b = $('#vMic'), s = $('#vState'); if (!b) return;
+    b.textContent = st === 'listen' ? '■ Стоп' : '🎤 Говорить'; b.classList.toggle('rec', st === 'listen');
+    if (st === 'listen') s.textContent = 'Слушаю… Говорите размеры, количество и кромку.';
+    else if (st === 'error') { s.textContent = msg; s.classList.add('warn'); }
+    else { s.textContent = 'Готово. Проверьте строки ниже или нажмите «Говорить», чтобы продолжить.'; s.classList.remove('warn'); }
+  };
+  $('#vLang').onchange = e => { voice.stopVoice(); ui.vLang = e.target.value; store.set('ui', ui); };
+  $('#vMic').onclick = () => {
+    if (voice.listening()) return voice.stopVoice();
+    voice.startVoice({
+      final: (t, piece) => { if (!t?.trim()) return; const cur = curOp(); if (cur?.m) op = cur;
+        // Браузер отдаёт фразу целиком после паузы — с новой строки; диктовка claude.ai — кусками, которые склеиваются как есть.
+        if (piece) voiceText = (voiceText + t).replace(/^\s+/, ''); else { voiceText = voiceText.replace(/\s+$/, ''); voiceText += (voiceText ? '\n' : '') + t.trim(); } const x = $('#vText'); if (x) { x.value = voiceText; x.scrollTop = x.scrollHeight; } const pv = $('#vPrev'); if (pv) { pv.innerHTML = voicePreview(op); bindVoiceButtons(op); } },
+      interim: t => { const x = $('#vInterim'); if (x) x.textContent = t ? '… ' + t : ''; },
+      state,
+    }, ui.vLang || 'ru-RU');
+  };
+  bindVoiceButtons(op);
+}
+function bindVoiceButtons(op) {
+  const add = $('#vAdd'), clr = $('#vClear');
+  if (clr) clr.onclick = () => { voiceText = ''; render(); setTimeout(() => $('#vText')?.focus(), 30); };
+  if (add) add.onclick = () => {
+    const items = voiceItems(); if (!items.length) return;
+    const def = { material: op.m.id, band: ui.qBand && P.bands[ui.qBand] ? ui.qBand : '', grain: ui.qGrain !== false };
+    let parts = [];
+    change(() => { parts = core.dictationParts(P, items, def); P.parts.push(...parts); });
+    const other = parts.filter(p => p.material !== op.m.id).length;
+    voiceText = ''; voice.stopVoice(); render();
+    toast(`Добавлено деталей: ${parts.length}${other ? `, из них ${other} в другие материалы` : ''}`);
+  };
 }
 
 /* Панель действий над таблицей деталей, как в GibLab: действие идёт над выбранными галочкой деталями,
