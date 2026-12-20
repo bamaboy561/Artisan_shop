@@ -62,12 +62,15 @@ export function OrderReview({
   edge,
   thickness,
   onOpenDrilling,
+  materialCheck,
 }: {
   rows: ReviewRow[];
   material: string;
   edge: string;
   thickness: number;
   onOpenDrilling: (id: string) => void;
+  // Материал подставился сам и клиент его не подтвердил.
+  materialCheck?: { onConfirm: () => void; onChange: () => void };
 }) {
   const pieces = rows.reduce((sum, row) => sum + row.quantity, 0);
   const drilled = rows.filter((row) => row.hardware.length > 0 || row.milling);
@@ -119,7 +122,10 @@ export function OrderReview({
     ),
   ];
   const decisions =
-    errors.length + doorsWithoutHinges.length + unverified.length;
+    errors.length +
+    doorsWithoutHinges.length +
+    unverified.length +
+    (materialCheck ? 1 : 0);
 
   return (
     <section
@@ -158,7 +164,31 @@ export function OrderReview({
           {rows.length} {plural(rows.length, "позиция", "позиции", "позиций")})
         </dd>
         <dt className="text-[var(--muted)]">Материал</dt>
-        <dd className="text-[var(--foreground)]">{material}</dd>
+        <dd className="text-[var(--foreground)]">
+          {material}
+          {materialCheck ? (
+            <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[#7c3a06]">
+              <span className="inline-flex items-center gap-1">
+                <TriangleAlert className="size-3.5" />
+                выбран сам — проверьте
+              </span>
+              <button
+                type="button"
+                onClick={materialCheck.onChange}
+                className="font-semibold underline underline-offset-2"
+              >
+                Выбрать плиту
+              </button>
+              <button
+                type="button"
+                onClick={materialCheck.onConfirm}
+                className="font-semibold underline underline-offset-2"
+              >
+                Да, эта
+              </button>
+            </span>
+          ) : null}
+        </dd>
         <dt className="text-[var(--muted)]">Кромка</dt>
         <dd className="text-[var(--foreground)]">{edge}</dd>
         {partnerNotes.length > 0 ? (
