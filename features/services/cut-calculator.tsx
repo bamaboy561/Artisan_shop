@@ -3275,12 +3275,14 @@ export function CutCalculator({
       contactPhone: requestDraft.contactPhone,
       contactEmail: requestDraft.contactEmail,
       messengerType: requestDraft.messengerType,
-      // WhatsApp на тот же номер: отдельно вводить не нужно.
+      // WhatsApp — на тот же номер, ник только для Telegram, для звонка
+      // ничего (старый ник из Telegram не должен уйти как WhatsApp).
       messengerHandle:
-        requestDraft.messengerHandle.trim() ||
-        (requestDraft.messengerType === "WHATSAPP"
+        requestDraft.messengerType === "WHATSAPP"
           ? requestDraft.contactPhone.trim()
-          : ""),
+          : requestDraft.messengerType === "TELEGRAM"
+            ? requestDraft.messengerHandle.trim()
+            : "",
       material: multiMaterial
         ? cutGroups.map((group) => group.label).join("; ")
         : mainLabel,
@@ -5529,7 +5531,13 @@ export function CutCalculator({
                   number={sentShown.number}
                   phone={sentShown.phone}
                   inAccount={sentShown.inAccount}
-                  onEdit={() => goToStep(2)}
+                  onEdit={() =>
+                    // Форма снова открыта: можно поправить контакты или
+                    // вернуться к деталям. Отправка — новая версия заявки.
+                    setSentRequest((current) =>
+                      current ? { ...current, signature: "" } : current,
+                    )
+                  }
                   onNew={() => {
                     resetCalculator();
                     goToStep(2);
@@ -5539,9 +5547,10 @@ export function CutCalculator({
                 <>
                   {sentRequest ? (
                     <p className="mb-3 rounded-xl border border-[#e8b45a]/60 bg-[#fdf3dc] px-3 py-2 text-[13px] leading-5 text-[#5c3a06]">
-                      Вы изменили раскрой после заявки
-                      {sentRequest.number ? ` ${sentRequest.number}` : ""}.
-                      Отправьте ещё раз — менеджеру придёт новая версия.
+                      Заявка
+                      {sentRequest.number ? ` ${sentRequest.number}` : ""} уже у
+                      менеджера. Поправьте детали или контакты и отправьте ещё
+                      раз — придёт новая версия.
                     </p>
                   ) : null}
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
