@@ -178,9 +178,9 @@ export type SiteCuttingPrices = {
 export const drillingDiameters = [3, 5, 6, 7, 8, 10, 15, 20, 25, 35] as const;
 
 export const defaultSiteCuttingPrices: SiteCuttingPrices = {
-  sheet: 300,
+  sheet: 320,
   sheetRegular: 350,
-  edge: 28,
+  edge: 30,
   edgeRegular: 30,
   drilling: {
     3: 4,
