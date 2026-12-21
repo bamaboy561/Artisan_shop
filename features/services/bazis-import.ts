@@ -18,6 +18,9 @@ export type BazisImportRow = {
   quantity: number;
   edgedLengthSides: number;
   edgedWidthSides: number;
+  // Кромка всех деталей строки по лентам из Базиса, мм (длина по контуру,
+  // дуги по дуге). Без неё метраж считается по сторонам детали.
+  edgeBands?: Array<{ material: string; thickness: number | null; mm: number }>;
   complexContour: boolean;
   textured?: boolean;
   // Отверстия присадки по диаметрам на все детали строки.
@@ -32,8 +35,48 @@ export type BazisMaterialGroup = {
   pieces: number;
   areaM2: number;
   complexCount: number;
+  // Метраж кромки материала на все детали, м.
+  edgeMeters: number;
+  // Тот же метраж по лентам Базиса (материал и толщина кромки).
+  edgeBands: ImportEdgeBand[];
   details: ImportedDetail[];
 };
+
+export type ImportEdgeBand = {
+  material: string;
+  thickness: number | null;
+  meters: number;
+};
+
+// Метраж по сторонам детали: длинные стороны — длина, короткие — ширина.
+export function detailEdgeMeters(detail: ImportedDetail) {
+  const mm = detail.edgedSides.reduce(
+    (sum, side) =>
+      sum + (side === "top" || side === "bottom" ? detail.length : detail.width),
+    0,
+  );
+  return (mm * detail.quantity) / 1000;
+}
+
+function roundMeters(value: number) {
+  return Math.round(value * 10) / 10;
+}
+
+// Ленты нескольких материалов вместе: одна строка на материал и толщину,
+// самая длинная первой.
+export function sumEdgeBands(bands: ImportEdgeBand[]): ImportEdgeBand[] {
+  const merged = new Map<string, ImportEdgeBand>();
+  for (const band of bands) {
+    const key = `${band.material}\u0000${band.thickness ?? ""}`;
+    const current = merged.get(key) ?? { ...band, meters: 0 };
+    current.meters += band.meters;
+    merged.set(key, current);
+  }
+  return [...merged.values()]
+    .map((band) => ({ ...band, meters: roundMeters(band.meters) }))
+    .filter((band) => band.meters > 0)
+    .sort((left, right) => right.meters - left.meters);
+}
 
 export type BazisImportResponse =
   | { ok: true; orderName: string; groups: BazisMaterialGroup[] }
@@ -100,13 +143,29 @@ export function groupBazisRowsByMaterial(
       pieces: 0,
       areaM2: 0,
       complexCount: 0,
+      edgeMeters: 0,
+      edgeBands: [],
       details: [],
     };
 
+    const detail = bazisRowToDetail(row);
     group.pieces += row.quantity;
     group.areaM2 += (row.length * row.width * row.quantity) / 1_000_000;
     if (row.complexContour) group.complexCount += row.quantity;
-    group.details.push(bazisRowToDetail(row));
+    if (row.edgeBands) {
+      for (const band of row.edgeBands) {
+        const meters = band.mm / 1000;
+        group.edgeMeters += meters;
+        group.edgeBands.push({
+          material: band.material,
+          thickness: band.thickness,
+          meters,
+        });
+      }
+    } else {
+      group.edgeMeters += detailEdgeMeters(detail);
+    }
+    group.details.push(detail);
     groups.set(key, group);
   }
 
@@ -114,6 +173,8 @@ export function groupBazisRowsByMaterial(
     .map((group) => ({
       ...group,
       areaM2: Math.round(group.areaM2 * 100) / 100,
+      edgeMeters: roundMeters(group.edgeMeters),
+      edgeBands: sumEdgeBands(group.edgeBands),
     }))
     .sort((left, right) => right.areaM2 - left.areaM2);
 }
@@ -135,12 +196,15 @@ export function groupDetailsByMaterial(
       pieces: 0,
       areaM2: 0,
       complexCount: 0,
+      edgeMeters: 0,
+      edgeBands: [],
       details: [],
     };
 
     group.pieces += detail.quantity;
     group.areaM2 +=
       (detail.length * detail.width * detail.quantity) / 1_000_000;
+    group.edgeMeters += detailEdgeMeters(detail);
     group.details.push(detail);
     groups.set(key, group);
   }
@@ -149,6 +213,7 @@ export function groupDetailsByMaterial(
     .map((group) => ({
       ...group,
       areaM2: Math.round(group.areaM2 * 100) / 100,
+      edgeMeters: roundMeters(group.edgeMeters),
     }))
     .sort((left, right) => right.areaM2 - left.areaM2);
 }

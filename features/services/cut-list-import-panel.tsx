@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import {
   ArrowRight,
@@ -27,8 +27,10 @@ import {
 } from "@/features/services/cut-list-import";
 import {
   groupDetailsByMaterial,
+  sumEdgeBands,
   type BazisImportResponse,
   type BazisMaterialGroup,
+  type ImportEdgeBand,
 } from "@/features/services/bazis-import";
 import {
   MODEL_FILE,
@@ -101,7 +103,44 @@ type CutListImportPanelProps = {
   onProjectFile?: (file: File) => void;
   materialMatching?: ImportMaterialMatching;
   fixedThickness?: number | null;
+  // Раскрой материала файла тем же расчётом, что в калькуляторе: сколько
+  // листов уйдёт сразу после загрузки, ещё до «Раскроить». presetId null —
+  // плита не выбрана (лист калькулятора, для тонких — лист ДВП/ХДФ).
+  estimateSheets?: (
+    details: ImportedDetail[],
+    presetId: string | null,
+    thickness: number,
+  ) => ImportSheetEstimate | null;
 };
+
+export type ImportSheetEstimate = {
+  sheets: number;
+  sheetLabel: string;
+  // Детали больше листа: на лист не легли.
+  unplaced: number;
+};
+
+function pluralSheets(count: number) {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return "лист";
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "листа";
+  return "листов";
+}
+
+function formatMeters(value: number) {
+  return value.toLocaleString("ru-RU", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+}
+
+function formatBand(band: ImportEdgeBand) {
+  const name = band.material || "Кромка";
+  return band.thickness && !name.includes(String(band.thickness))
+    ? `${name}, ${String(band.thickness).replace(".", ",")} мм`
+    : name;
+}
 
 const ALL_GROUPS_KEY = "\u0000all";
 
@@ -275,6 +314,7 @@ export function CutListImportPanel({
   onProjectFile,
   materialMatching,
   fixedThickness,
+  estimateSheets,
 }: CutListImportPanelProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [text, setText] = useState("");
@@ -298,6 +338,44 @@ export function CutListImportPanel({
   // Открытая подсказка «как сохранить файл из программы».
   const [guide, setGuide] = useState<DesignProgram | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Листы по каждому материалу файла: пересчитываются при смене плиты.
+  const sheetEstimates = useMemo(() => {
+    const result: Record<string, ImportSheetEstimate | null> = {};
+    if (!bazisChoice || !estimateSheets) return result;
+    for (const group of bazisChoice.groups) {
+      const key = groupKey(group);
+      result[key] = estimateSheets(
+        group.details,
+        groupMaterials[key]?.presetId || null,
+        group.thickness > 0 ? group.thickness : thicknessFromName(group.material),
+      );
+    }
+    return result;
+  }, [bazisChoice, estimateSheets, groupMaterials]);
+  const projectTotals = useMemo(() => {
+    if (!bazisChoice) return null;
+    const estimates = bazisChoice.groups.map(
+      (group) => sheetEstimates[groupKey(group)],
+    );
+    return {
+      pieces: bazisChoice.groups.reduce((sum, group) => sum + group.pieces, 0),
+      areaM2:
+        Math.round(
+          bazisChoice.groups.reduce((sum, group) => sum + group.areaM2, 0) * 10,
+        ) / 10,
+      sheets: estimates.every((item) => item)
+        ? estimates.reduce((sum, item) => sum + (item?.sheets ?? 0), 0)
+        : null,
+      edgeMeters:
+        Math.round(
+          bazisChoice.groups.reduce((sum, group) => sum + group.edgeMeters, 0) *
+            10,
+        ) / 10,
+      edgeBands: sumEdgeBands(
+        bazisChoice.groups.flatMap((group) => group.edgeBands ?? []),
+      ),
+    };
+  }, [bazisChoice, sheetEstimates]);
   // Пачка текущего файла (или вставки): новый файл — новая пачка.
   const batchRef = useRef("");
   const startBatch = () => {
@@ -755,45 +833,73 @@ export function CutListImportPanel({
             </button>
           </div>
 
-          {bazisChoice ? (
-            <dl className="mx-4 grid grid-cols-3 overflow-hidden rounded-2xl border border-[color:var(--line)] bg-[#faf8f4] sm:mx-5">
-              {[
-                [
-                  "Деталей",
-                  bazisChoice.groups
-                    .reduce((sum, group) => sum + group.pieces, 0)
-                    .toLocaleString("ru-RU"),
-                ],
-                [
-                  bazisChoice.groups.length > 1 ? "Материалы" : "Материал",
-                  String(bazisChoice.groups.length),
-                ],
-                [
-                  "Площадь",
-                  `${(
-                    Math.round(
-                      bazisChoice.groups.reduce(
-                        (sum, group) => sum + group.areaM2,
-                        0,
-                      ) * 10,
-                    ) / 10
-                  ).toLocaleString("ru-RU")} м²`,
-                ],
-              ].map(([label, value], index) => (
-                <div
-                  key={label}
-                  className={cn(
-                    "grid gap-0.5 px-3 py-2.5 sm:px-4",
-                    index > 0 && "border-l border-[color:var(--line)]",
-                  )}
-                >
-                  <dt className="text-[11.5px] text-[var(--muted)]">{label}</dt>
-                  <dd className="text-[17px] leading-6 font-extrabold text-[var(--foreground)] tabular-nums sm:text-xl">
-                    {value}
-                  </dd>
-                </div>
-              ))}
-            </dl>
+          {projectTotals ? (
+            <div className="mx-4 sm:mx-5">
+              <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-[color:var(--line)] bg-[color:var(--line)] sm:grid-cols-4">
+                {(
+                  [
+                    [
+                      "Листов",
+                      projectTotals.sheets === null
+                        ? "—"
+                        : projectTotals.sheets.toLocaleString("ru-RU"),
+                      true,
+                    ],
+                    [
+                      "Кромка",
+                      `${formatMeters(projectTotals.edgeMeters)} м`,
+                      true,
+                    ],
+                    [
+                      "Деталей",
+                      projectTotals.pieces.toLocaleString("ru-RU"),
+                      false,
+                    ],
+                    [
+                      "Площадь",
+                      `${projectTotals.areaM2.toLocaleString("ru-RU")} м²`,
+                      false,
+                    ],
+                  ] as const
+                ).map(([label, value, main]) => (
+                  <div
+                    key={label}
+                    className={cn(
+                      "grid gap-0.5 px-3 py-2.5 sm:px-4",
+                      main ? "bg-[#fdf3ec]" : "bg-[#faf8f4]",
+                    )}
+                  >
+                    <dt className="text-[11.5px] text-[var(--muted)]">
+                      {label}
+                    </dt>
+                    <dd className="text-[17px] leading-6 font-extrabold text-[var(--foreground)] tabular-nums sm:text-xl">
+                      {value}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              {projectTotals.edgeBands.length > 0 ? (
+                <ul className="mt-2 grid gap-0.5 text-[12.5px] leading-5 text-[var(--muted)]">
+                  {projectTotals.edgeBands.map((band) => (
+                    <li
+                      key={`${band.material}-${band.thickness ?? ""}`}
+                      className="flex justify-between gap-3"
+                    >
+                      <span className="min-w-0 truncate">
+                        {formatBand(band)}
+                      </span>
+                      <span className="shrink-0 font-semibold text-[var(--foreground)] tabular-nums">
+                        {formatMeters(band.meters)} м
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <p className="mt-1.5 text-[12px] leading-5 text-[var(--muted)]">
+                Листы — раскрой каждого материала на выбранной плите (пила
+                4,4 мм, торцовка 5 мм). Кромка — по контуру деталей из файла.
+              </p>
+            </div>
           ) : null}
 
           {bazisPreviewFile ? (
@@ -837,6 +943,7 @@ export function CutListImportPanel({
                   const selectId = `import-material-${key.replace(/[^\p{L}\p{N}]+/gu, "-")}`;
                   const decor = decorFromLabel(group.material);
                   const status = choice ? matchStatus[choice.confidence] : null;
+                  const estimate = sheetEstimates[key];
 
                   return (
                     <li
@@ -867,6 +974,19 @@ export function CutListImportPanel({
                             {group.complexCount > 0
                               ? ` · ${group.complexCount} с вырезами`
                               : ""}
+                          </p>
+                          <p className="mt-0.5 text-[13px] font-semibold text-[var(--foreground)] tabular-nums">
+                            {estimate
+                              ? `${estimate.sheets} ${pluralSheets(estimate.sheets)}`
+                              : "Листы — выберите плиту"}
+                            {group.edgeMeters > 0
+                              ? ` · кромка ${formatMeters(group.edgeMeters)} м`
+                              : " · без кромки"}
+                            {estimate && estimate.unplaced > 0 ? (
+                              <span className="text-[#b4432a]">
+                                {` · больше листа: ${estimate.unplaced} дет.`}
+                              </span>
+                            ) : null}
                           </p>
                         </div>
                       </div>
@@ -970,7 +1090,9 @@ export function CutListImportPanel({
                           <span>
                             {chosenOption?.sheetLabel
                               ? `Лист ${chosenOption.sheetLabel}`
-                              : ""}
+                              : estimate?.sheetLabel
+                                ? `Лист ${estimate.sheetLabel}`
+                                : ""}
                           </span>
                           {bazisChoice.groups.length > 1 ? (
                             <button

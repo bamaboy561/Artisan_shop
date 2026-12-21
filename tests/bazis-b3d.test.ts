@@ -6,6 +6,7 @@ import {
   BazisParseError,
   parseBazisProject,
   readBazisGibLabSource,
+  contourElementLength,
 } from "../lib/bazis-b3d";
 import { buildGibLabProject } from "../lib/bazis-giblab";
 import { bazisDrillingExtras } from "../lib/server/cutting-bazis-extras";
@@ -509,4 +510,24 @@ test("GibLab export joins several Bazis files without mixing their holes", () =>
   assert.equal((xml.match(/<part id="\d+" name="Дверь"/g) ?? []).length, 2);
   assert.equal((xml.match(/Bore35/g) ?? []).length, 2);
   assert.equal((xml.match(/typeId="sheet"/g) ?? []).length, 1);
+});
+
+test("длина кромки по элементу контура: отрезок, дуга, окружность", () => {
+  assert.equal(
+    contourElementLength({ type: 1, x1: 0, y1: 0, x2: 300, y2: 400 }),
+    500,
+  );
+  // Четверть окружности R100 против часовой: π·100/2.
+  const quarter = contourElementLength({
+    type: 2, cx: 0, cy: 0, x1: 100, y1: 0, x2: 0, y2: 100, flag: 1,
+  });
+  assert.ok(Math.abs(quarter - (Math.PI * 100) / 2) < 1e-6);
+  // Та же дуга по часовой — оставшиеся три четверти.
+  const rest = contourElementLength({
+    type: 2, cx: 0, cy: 0, x1: 100, y1: 0, x2: 0, y2: 100, flag: 0,
+  });
+  assert.ok(Math.abs(rest - (Math.PI * 300) / 2) < 1e-6);
+  assert.ok(
+    Math.abs(contourElementLength({ type: 3, cx: 0, cy: 0, r: 50 }) - Math.PI * 100) < 1e-6,
+  );
 });

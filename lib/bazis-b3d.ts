@@ -16,6 +16,16 @@ export type BazisEdge = {
   side: "length" | "width" | "unknown";
   material: string;
   thickness: number | null;
+  // Длина кромки по своему элементу контура (отрезок, дуга, окружность), мм.
+  // Так кромка на радиусных деталях считается по дуге, а не по габариту.
+  lengthMm: number;
+};
+
+// Кромка одной детали одной лентой: материал и толщина из Базиса, мм.
+export type BazisEdgeBand = {
+  material: string;
+  thickness: number | null;
+  mm: number;
 };
 
 export type BazisGroove = {
@@ -121,6 +131,10 @@ export type BazisPartRow = {
   edgedLengthSides: number;
   edgedWidthSides: number;
   edgeMaterial: string;
+  // Кромка всех деталей строки по лентам (материал и толщина из Базиса),
+  // мм. Суммируется по каждой детали: у одинаковых по размеру деталей
+  // ленты и дуги могут отличаться.
+  edgeBands: BazisEdgeBand[];
   complexContour: boolean;
   textured: boolean;
   // Отверстия во всех деталях строки (уже с учётом количества).
@@ -577,6 +591,25 @@ function readTransform(node: Node): Matrix {
   ];
 }
 
+// Длина элемента контура: у отрезка — расстояние, у дуги — по дуге (флаг 1 —
+// против часовой стрелки), у окружности — длина окружности.
+export function contourElementLength(element: GibLabContourElement) {
+  if (element.type === 1) {
+    return Math.hypot(element.x2 - element.x1, element.y2 - element.y1);
+  }
+  if (element.type === 3) return 2 * Math.PI * element.r;
+  const radius = Math.hypot(element.x1 - element.cx, element.y1 - element.cy);
+  const from = Math.atan2(element.y1 - element.cy, element.x1 - element.cx);
+  const to = Math.atan2(element.y2 - element.cy, element.x2 - element.cx);
+  const full = Math.PI * 2;
+  let sweep =
+    element.flag !== 0
+      ? (((to - from) % full) + full) % full
+      : (((from - to) % full) + full) % full;
+  if (sweep < 1e-9) sweep = full;
+  return radius * sweep;
+}
+
 function readPanel(
   node: Node,
   matrix: Matrix,
@@ -612,9 +645,13 @@ function readPanel(
   const lengthAlongX = textured ? textureDirection === 1 : sizeX >= sizeY;
   const length = lengthAlongX ? sizeX : sizeY;
   const width = lengthAlongX ? sizeY : sizeX;
-  const edges: BazisEdge[] = (child(node, "Butts")?.children ?? [])
-    .filter((item) => item.name === "Butt")
-    .map((butt) => {
+  const butts = (child(node, "Butts")?.children ?? []).filter(
+    (item) => item.name === "Butt",
+  );
+  const elementLengths = butts.length
+    ? readContourElements(contour).map(contourElementLength)
+    : [];
+  const edges: BazisEdge[] = butts.map((butt) => {
       const element = numeric(butt, "Elem");
       const line = element === null ? null : elements[element]?.line;
       let side: BazisEdge["side"] = "unknown";
@@ -632,6 +669,12 @@ function readPanel(
         side,
         material: cleanName(text(butt, "Mat")),
         thickness: numeric(butt, "Thick"),
+        lengthMm:
+          element === null || !(elementLengths[element] > 0)
+            ? side === "width"
+              ? width
+              : length
+            : round(elementLengths[element]),
       };
     });
 
@@ -1024,6 +1067,29 @@ function holesKey(holes: BazisPartHole[]) {
     .join(";");
 }
 
+function panelEdgeBands(
+  edges: BazisEdge[],
+  start: BazisEdgeBand[] = [],
+): BazisEdgeBand[] {
+  const bands = new Map<string, BazisEdgeBand>(
+    start.map((band) => [
+      `${band.material}\u0000${band.thickness ?? ""}`,
+      { ...band },
+    ]),
+  );
+  for (const edge of edges) {
+    const key = `${edge.material}\u0000${edge.thickness ?? ""}`;
+    const band = bands.get(key) ?? {
+      material: edge.material,
+      thickness: edge.thickness,
+      mm: 0,
+    };
+    band.mm = round(band.mm + edge.lengthMm);
+    bands.set(key, band);
+  }
+  return [...bands.values()];
+}
+
 export function groupBazisPanels(panels: BazisPanel[]): BazisPartRow[] {
   const rows = new Map<string, BazisPartRow>();
 
@@ -1057,6 +1123,7 @@ export function groupBazisPanels(panels: BazisPanel[]): BazisPartRow[] {
 
     if (existing) {
       existing.quantity += 1;
+      existing.edgeBands = panelEdgeBands(panel.edges, existing.edgeBands);
       existing.holes += panel.holes;
       for (const [diameter, count] of Object.entries(panel.drill ?? {})) {
         existing.drill[diameter] = (existing.drill[diameter] ?? 0) + count;
@@ -1073,6 +1140,7 @@ export function groupBazisPanels(panels: BazisPanel[]): BazisPartRow[] {
         edgedLengthSides,
         edgedWidthSides,
         edgeMaterial,
+        edgeBands: panelEdgeBands(panel.edges),
         complexContour: panel.complexContour,
         textured: panel.textured,
         holes: panel.holes,
