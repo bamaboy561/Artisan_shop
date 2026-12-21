@@ -11,16 +11,28 @@ const fits = (l, w, L, W) => l <= L + 1e-6 && w <= W + 1e-6;
  *  split: 'horiz' | 'vert' | 'short' | 'long' — какой рез делать первым,
  *  trim: торцовка с каждой стороны — число или {x: по длине, y: по ширине}.
  *  bins0: сначала заполняемые листы: остатки со склада {l,w} (без торцовки) и дополнительные форматы {l,w,format:true} (с торцовкой). */
-export function pack(items, bins0, L, W, k, split, trim) {
+export function pack(items, bins0, L, W, k, split, trim, limit = Infinity, largeFirst = false) {
   const unplaced = [];
   const tx = typeof trim === 'object' ? trim.x : trim, ty = typeof trim === 'object' ? trim.y : trim;
   const newSheet = (L, W, t, extra) => ({ ...extra, L, W, tx: t ? tx : 0, ty: t ? ty : 0, trim: t ? tx : 0, items: [],
     free: [{ x: 0, y: 0, w: L - (t ? 2 * tx : 0), h: W - (t ? 2 * ty : 0) }],
     cut: t ? (tx > 0 ? 2 * W : 0) + (ty > 0 ? 2 * L : 0) : 0,
     cuts: t ? [...(ty > 0 ? [{ d: 'T', len: L }] : []), ...(tx > 0 ? [{ d: 'T', len: W }] : [])] : [] });
-  const sheets = bins0.map(b => newSheet(b.l, b.w, !!b.format, b.format ? { format: b } : { stock: b }));
+  const sheets = bins0.filter(b => !b.format).map(b => newSheet(b.l, b.w, false, { stock: b }));
+  const supply = bins0.filter(b => b.format).map(b => ({ b, left: b.qty ?? 1 }));
+  supply.push({ b: { l: L, w: W }, left: limit ?? Infinity });
+  const needs = new Map(); // reserve scarce formats for parts that fit only there
+  const canTake = (it,b) => fits(it.l,it.w,b.l-2*tx,b.w-2*ty) || (it.rot && fits(it.w,it.l,b.l-2*tx,b.w-2*ty));
+  if (supply.length > 1) for (const it of items) {
+    const possible = supply.filter(f => f.left > 0 && canTake(it,f.b));
+    if (possible.length === 1) needs.set(it, possible[0]);
+  }
+  const reserved = new Map();
+  for (const f of needs.values()) reserved.set(f, (reserved.get(f) || 0) + 1);
   for (const it of items) {
     let best = null;
+    const only = needs.get(it);
+    if (only) reserved.set(only,reserved.get(only)-1);
     sheets.forEach((sh, si) => sh.free.forEach((f, fi) => {
       for (const r of it.rot ? [false, true] : [false]) {
         const l = r ? it.w : it.l, w = r ? it.l : it.w;
@@ -32,10 +44,15 @@ export function pack(items, bins0, L, W, k, split, trim) {
     }));
     if (!best) {
       // Новый основной лист — только если деталь на нём помещается, причём поворот лишь с разрешения текстуры.
-      const uL = L - 2 * tx, uW = W - 2 * ty;
-      const r = fits(it.l, it.w, uL, uW) ? false : it.rot && fits(it.w, it.l, uL, uW) ? true : null;
-      if (r === null) { unplaced.push({ ...it, why: placeWhy(it, uL, uW, L, W) }); continue; }
-      sheets.push(newSheet(L, W, true, {}));
+      const cost = f => (largeFirst ? -1 : 1) * f.b.l * f.b.w + (f.left <= (reserved.get(f) || 0) ? 1e12 : 0);
+      const next = supply.filter(f => f.left > 0 && canTake(it,f.b)).sort((a,b) => cost(a)-cost(b))[0];
+      if (!next) {
+        const why = supply.some(f => canTake(it,f.b)) ? 'закончились листы подходящего формата' : placeWhy(it,L-2*tx,W-2*ty,L,W);
+        unplaced.push({ ...it, why }); continue;
+      }
+      next.left--;
+      const b = next.b, r = !fits(it.l, it.w, b.l-2*tx, b.w-2*ty);
+      sheets.push(newSheet(b.l, b.w, true, b.format ? { format:b } : {}));
       best = { si: sheets.length - 1, fi: 0, r, l: r ? it.w : it.l, w: r ? it.l : it.w };
     }
     const sh = sheets[best.si], f = sh.free.splice(best.fi, 1)[0];
@@ -105,12 +122,13 @@ export function optimizeMaterial(P, m, parts, o, mode = 'saw', stock = []) {
     const s = mode === 'cnc' ? { l: p.l, w: p.w } : sawSize(P, p, o);
     for (let i = 0; i < p.count; i++) items.push({ p, l: s.l, w: s.w, rot: o.grain === 'off' || !p.grain });
   });
+  const usableStock = o.useStock && mode !== 'cnc' ? stock.filter(s=>s.mat===matKey(m)) : [];
   const formats = (m.formats || []).filter(f => f.l > 0 && f.w > 0 && f.qty > 0);
   const maxL = Math.max(m.L, ...formats.map(f => f.l)) , maxW = Math.max(m.W, ...formats.map(f => f.w));
   const fitsAny = it => [[m.L, m.W], ...formats.map(f => [f.l, f.w])].some(([L, W]) =>
     fits(it.l, it.w, L - 2 * tx, W - 2 * ty) || (it.rot && fits(it.w, it.l, L - 2 * tx, W - 2 * ty)));
   const ok = items.filter(it => {
-    const f = fitsAny(it);
+    const f = fitsAny(it) || usableStock.some(s=>fits(it.l,it.w,s.l,s.w) || (it.rot && fits(it.w,it.l,s.l,s.w)));
     if (!f) {
       const turn = [[m.L, m.W], ...formats.map(f => [f.l, f.w])].some(([L, W]) => !it.rot && fits(it.w, it.l, L - 2 * tx, W - 2 * ty));
       it.why = turn ? 'помещается только с поворотом, а поворот запрещён текстурой' : `больше листа ${maxL}×${maxW}`;
@@ -122,23 +140,35 @@ export function optimizeMaterial(P, m, parts, o, mode = 'saw', stock = []) {
   });
   const small = items.filter(it => !tooBig.includes(it) && Math.min(it.l, it.w) < o.minPart);
   const bins = [
-    ...(o.useStock && mode !== 'cnc' ? stock.filter(s => s.mat === matKey(m)).map(s => ({ ...s })) : []),
-    ...formats.flatMap(f => Array.from({ length: Math.min(f.qty, 200) }, () => ({ ...f, format: true }))),
+    ...usableStock.map(s => ({ ...s })),
+    ...formats.map(f => ({ ...f, qty: Math.floor(f.qty), format: true })),
   ];
-  const sig = layoutSig(m, ok, k, tx, ty, mode);
-  const man = m.manual && m.manual.sig === sig ? m.manual : null; // ручная карта, пока детали и параметры не менялись
+  const sig = layoutSig(m, ok, k, tx, ty, mode) + (m.qty != null || m.formats?.length ? JSON.stringify([m.qty,m.formats]) : '');
+  const allowedManual = rows => {
+    const ids=new Set();
+    if (m.qty != null && rows.filter(s=>!s.stock&&!s.format).length > m.qty) return false;
+    for (const s of rows) if (s.stock) {
+      if (ids.has(s.stock.id) || !usableStock.some(a=>a.id===s.stock.id && a.l===s.L && a.w===s.W)) return false;
+      ids.add(s.stock.id);
+    }
+    return true;
+  };
+  const man = m.manual && m.manual.sig === sig && allowedManual(m.manual.sheets) ? m.manual : null; // ручная карта, пока детали и параметры не менялись
   let sheets, unplaced = [];
   if (man) ({ sheets, unplaced } = sheetsFromManual(man, ok, k));
   else {
     const splits = o.dir === 'length' ? ['horiz'] : o.dir === 'width' ? ['vert'] : ['short', 'long', 'horiz', 'vert'];
     let best = null;
-    for (const ord of ORDERS) for (const sp of splits) {
-      const res = pack([...ok].sort(ord), bins, m.L, m.W, k, sp, { x: tx, y: ty });
+    const beats = (a,b) => { for (let i=0;i<a.length;i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
+    for (const large of (formats.length ? [false,true] : [false])) for (const ord of ORDERS) for (const sp of splits) {
+      const res = pack([...ok].sort(ord), bins, m.L, m.W, k, sp, { x: tx, y: ty }, m.qty, large);
       const full = res.filter(s => !s.stock);
       const lastFill = full.length ? full[full.length - 1].items.reduce((a, i) => a + i.l * i.w, 0) : 0;
       const area = full.reduce((a, s) => a + s.L * s.W, 0);
-      const score = res.unplaced.length * 1e18 + area * 1e3 + res.filter(s => s.stock).length * 1e10 - lastFill;
-      if (!best || score < best.score) best = { score, sheets: res };
+      const cut = res.reduce((sum,s) => sum + s.cut, 0);
+      const score = [res.unplaced.length, ...(o.priority === 'cut' ? [cut,area,full.length] :
+        o.priority === 'sheets' ? [full.length,area,cut] : [area,full.length,cut]), res.length, -lastFill];
+      if (!best || beats(score,best.score)) best = { score, sheets: res };
     }
     sheets = best ? best.sheets : [];
     unplaced = best ? best.sheets.unplaced : [];

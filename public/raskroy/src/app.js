@@ -2,6 +2,7 @@
    Порядок работы как в цеху: шапка заказа → выбор материала или операции (раскрой каждого материала, кромки, присадка)
    → у выбранной операции вкладки Параметры / Детали / Листы и остатки / Раскрой. */
 import * as core from './core/index.js';
+import { compareView, rememberInput } from './compare.js';
 import { labelSvg, partLabelData, offcutLabelData, TEMPLATES } from './labels.js';
 import { reportPdf, labelsPdf, saveFile } from './pdf.js';
 import * as site from './site.js';
@@ -179,6 +180,8 @@ async function openSiteOrder(id, fresh = false) {
     }
     // Код сайта для QR «СБОРКА» на этикетках: без него в названии QR не найдёт проект.
     if (o.code && !String(Q.name || '').toUpperCase().includes(o.code)) Q.name = [Q.name, o.code].filter(Boolean).join(' ');
+    if (!o.project && Q !== local && Q.importReview && !await reviewImport(Q)) return;
+    if (!o.project && Q !== local) rememberInput(Q,eff());
     saveProject(P); openProject(Q);
     if (P.site?.conflict) siteConflict(P.site.conflict);
     else siteStatus(o.savedAt ? 'Открыт проект, сохранённый на сайте' : `Заявка открыта (${o.source || 'с сайта'})`);
@@ -266,7 +269,7 @@ function updateWorkspace() {
   if (starting) toggleOrder(false);
   $('#releaseOrder').hidden = isEmpty();
   $('#orderEdit').innerHTML = `<b>${esc(P.name || 'Новый заказ')}</b><span>${esc([P.order,P.due,P.status].filter(Boolean).join(' · '))}</span><em>Изменить</em>`;
-  $('#amount').innerHTML = `<span>${fmt(C.sheets)} лист. · ${fmt(P.parts.reduce((a,p)=>a+p.count,0))} дет.</span> ${E.missing.length ? '<span class="chip bad">Смета неполная · ' + E.missing.length + ' поз. без цены</span>' : ""} <b>${fmt(E.total)} сом</b>`;
+  $('#amount').innerHTML = `<span>${fmt(C.sheets)} лист. · ${fmt(P.parts.reduce((a,p)=>a+p.count,0))} дет.</span> ${E.missing.length ? '<span class="chip bad">Смета неполная · ' + E.missing.length + ' поз. без цены</span>' : ""} <b>${ui.screen === 'compare' && E.missing.length ? 'Уточнить цены' : fmt(E.total) + ' сом'}</b>`;
 }
 
 function render() {
@@ -275,7 +278,7 @@ function render() {
   renderHeader(); renderTotals(); updateWorkspace();
   document.querySelectorAll('[data-screen]').forEach(b => b.setAttribute('aria-current', b.dataset.screen === ui.screen));
   const main = $('#main');
-  ({ projects: renderProjects, project: isEmpty() && !ui.skipStart ? renderStart : renderProject, catalog: renderCatalog, stock: renderStock, labels: renderLabels, report: renderReport, estimate: renderEstimate, settings: renderSettings, export: renderExport })[ui.screen](main);
+  ({ compare: root => compareView(root,{P,R,E,change,store,esc,toast,setUi,sheetSvg}), projects: renderProjects, project: isEmpty() && !ui.skipStart ? renderStart : renderProject, catalog: renderCatalog, stock: renderStock, labels: renderLabels, report: renderReport, estimate: renderEstimate, settings: renderSettings, export: renderExport })[ui.screen](main);
   if (!$('#focusMap')) focusMap(false);
   if (focus) { const el = document.querySelector(`[data-fid="${focus}"]`); if (el) { el.focus(); if (el.select && el.type !== 'checkbox') el.select(); } }
 }
@@ -1002,7 +1005,7 @@ function subSheets(op) {
   const mine = stock.filter(s => s.mat === key), used = new Set(x.r.stockUsed.map(s => s.stock.id));
   return `<div class="tbl"><table><thead><tr><th>Наименование</th><th class="r">Длина</th><th class="r">Ширина</th><th class="r">Торцовка</th><th class="r">Площадь, м²</th><th class="r">На складе</th><th class="r">В раскрое</th><th></th></tr></thead><tbody>
     <tr><td>Лист (основной формат)</td><td><input class="cell" data-sheet="L" data-fid="sL" type="number" value="${m.L}" aria-label="Длина листа"></td><td><input class="cell" data-sheet="W" data-fid="sW" type="number" value="${m.W}" aria-label="Ширина листа"></td>
-      <td class="n">${x.o.trimL ?? x.o.trim}/${x.o.trimW ?? x.o.trim}</td><td class="n">${fmt(m.L * m.W / 1e6, 3)}</td><td class="n">без ограничения</td><td class="n">${x.r.mainCount}${x.r.charged !== x.r.mainCount ? ` (оплата ${fmt(x.r.charged, 2)})` : ''}</td><td></td></tr>
+      <td class="n">${x.o.trimL ?? x.o.trim}/${x.o.trimW ?? x.o.trim}</td><td class="n">${fmt(m.L * m.W / 1e6, 3)}</td><td><input class="cell" data-limit type="number" min="0" step="1" placeholder="Без лимита" value="${m.qty ?? ''}" aria-label="Лимит основного формата"></td><td class="n">${x.r.mainCount}${x.r.charged !== x.r.mainCount ? ` (оплата ${fmt(x.r.charged, 2)})` : ''}</td><td></td></tr>
     ${(m.formats || []).map((f, i) => `<tr data-fmt="${i}"><td>Доп. формат</td><td><input class="cell" data-ff="l" type="number" value="${f.l}" aria-label="Длина"></td><td><input class="cell" data-ff="w" type="number" value="${f.w}" aria-label="Ширина"></td>
       <td class="n">${x.o.trimL ?? x.o.trim}/${x.o.trimW ?? x.o.trim}</td><td class="n">${fmt(f.l * f.w / 1e6, 3)}</td><td><input class="cell" data-ff="qty" type="number" min="0" value="${f.qty}" style="width:56px" aria-label="Количество на складе"></td>
       <td class="n">${x.r.formatsUsed.filter(s => s.format.id === f.id).length}</td><td class="acts"><input class="cell" data-ff="price" type="number" value="${f.price ?? ''}" placeholder="цена" style="width:70px" aria-label="Цена листа этого формата"><button class="btn xs" data-rmfmt="${i}" aria-label="Убрать формат">✕</button></td></tr>`).join('')}
@@ -1014,11 +1017,15 @@ function subSheets(op) {
     <p class="note">${x.o.useStock ? 'Остатки со склада заполняются раньше новых листов.' : 'Остатки со склада сейчас не используются (см. «Параметры»).'} Склад общий для всех заказов в этом браузере.</p>`;
 }
 function bindSheets(op, pan) {
+  pan.querySelector('[data-limit]').onchange = e => {
+    if (!e.target.checkValidity() || !Number.isSafeInteger(+e.target.value)) { render(); return toast('Нужно целое количество листов'); }
+    change(() => {op.m.qty = e.target.value === '' ? null : +e.target.value;});
+  };
   pan.querySelectorAll('[data-sheet]').forEach(el => el.onchange = () => change(() => { op.m[el.dataset.sheet] = +el.value || op.m[el.dataset.sheet]; }));
   pan.querySelectorAll('[data-rmstock]').forEach(b => b.onclick = () => { const id = b.dataset.rmstock; mutateStock(s => ({ ...s, stock: s.stock.filter(x => String(x.id) !== id) })); });
-  pan.querySelectorAll('[data-ff]').forEach(el => el.onchange = () => change(() => { const f = op.m.formats[+el.closest('[data-fmt]').dataset.fmt]; const v = el.value === '' ? undefined : +el.value; if (el.dataset.ff === 'price') { if (v === undefined) delete f.price; else f.price = v; } else f[el.dataset.ff] = Math.max(0, v || 0); }));
+  pan.querySelectorAll('[data-ff]').forEach(el => el.onchange = () => change(() => { const f = op.m.formats[+el.closest('[data-fmt]').dataset.fmt]; const v = el.value === '' ? undefined : +el.value; if (el.dataset.ff === 'price') { if (v === undefined) delete f.price; else f.price = v; } else f[el.dataset.ff] = el.dataset.ff === 'qty' ? Math.max(0, Math.floor(v || 0)) : Math.max(0.01, v || 0); }));
   pan.querySelectorAll('[data-rmfmt]').forEach(b => b.onclick = () => change(() => { op.m.formats.splice(+b.dataset.rmfmt, 1); }));
-  $('#addFmt').onclick = () => { const l = +$('#fmtL').value, w = +$('#fmtW').value, qty = +$('#fmtQ').value || 1; if (!(l > 0 && w > 0)) return toast('Укажите длину и ширину формата');
+  $('#addFmt').onclick = () => { const l = +$('#fmtL').value, w = +$('#fmtW').value, qty = $('#fmtQ').value === '' ? 1 : +$('#fmtQ').value; if (!Number.isSafeInteger(qty) || qty < 0) return toast('Проверьте количество листов'); if (!(l > 0 && w > 0)) return toast('Укажите длину и ширину формата');
     change(() => { op.m.formats = op.m.formats || []; op.m.formats.push({ id: Date.now(), l, w, qty }); }); };
   $('#addOff').onclick = () => { const l = +$('#offL').value, w = +$('#offW').value; if (!(l > 0 && w > 0)) return toast('Укажите длину и ширину остатка');
     const it = { id: newStockId(), mat: core.matKey(op.m), name: op.m.name, t: op.m.t, l, w, from: 'вручную', at: Date.now(), by: siteState?.user || '' };
@@ -1270,7 +1277,7 @@ function bindEdit(op, pan, x) {
     if (!p) return toast('На этой карте нет места. Добавьте пустой лист');
     change(() => { s.items.push({ id: u.p.id, x: p.x, y: p.y, l: p.rot ? u.w : u.l, w: p.rot ? u.l : u.w, rot: p.rot }); ui.qi = s.items.length - 1; });
   });
-  on('eSheet', () => change(() => { m.manual.sheets.push({ L: m.L, W: m.W, tx, ty, items: [], keep: true }); ui.sheet = r.sheets.length; ui.qi = null; }));
+  on('eSheet', () => { if (m.qty != null && r.mainCount >= m.qty) return toast('Основные листы закончились'); return change(() => { m.manual.sheets.push({ L: m.L, W: m.W, tx, ty, items: [], keep: true }); ui.sheet = r.sheets.length; ui.qi = null; }); });
   on('eDelSheet', () => change(() => { m.manual.sheets.splice(g.s.mi, 1); ui.sheet = Math.max(0, ui.sheet - 1); }));
   // Перетаскивание детали по карте
   const svg = pan.querySelector('svg.map.editing'); if (!svg) return;
@@ -1623,6 +1630,7 @@ function reportModel(ro) {
 }
 /* Файлы для Excitech: на каждый лист программа .anc, программа этикетировщика .cyc и картинки этикеток .bmp (960×720, 1 бит). */
 async function cncFiles(op, x, btn, send) {
+  if (P.importReview?.warnings.length) return toast('Есть замечания импорта. Выгрузка для станка заблокирована.');
   const text = btn.textContent; btn.disabled = true; btn.textContent = 'Готовлю файлы…';
   try {
     const files = [], imgs = new Map(), now = new Date(), logo = await logoData(), warn = new Set();
@@ -1647,6 +1655,7 @@ async function cncFiles(op, x, btn, send) {
     const label = `${core.cncText(P.name) || 'zakaz'} ${core.cncText(x.m.name)} ${x.m.t}`.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, '_').trim();
     const tail = warn.size ? '. ' + [...warn].join('; ') : '';
     if (send) {
+      if (P.importReview?.warnings.length) return toast('Есть замечания импорта. Отправка заблокирована.');
       const res = await mach.sendToMachine('nesting', files, { sub: base.machineSub ? label : '',
         confirmReplace: async names => window.confirm(`В папке станка уже есть ${names.length} таких файлов (${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}). Заменить?`),
         stale: n => /^(label_)?f\d+_\d+\.(anc|cyc)$/i.test(n),
@@ -1662,6 +1671,7 @@ async function cncFiles(op, x, btn, send) {
 }
 /* Файл для пилы Holzma (CadMatic PTX 1.13): все карты материала одним файлом, кодировка windows-1251. */
 async function ptxFile(x, btn, send) {
+  if (P.importReview?.warnings.length) return toast('Есть замечания импорта. Выгрузка для станка заблокирована.');
   const text = btn.textContent; btn.disabled = true;
   try {
     const res = core.holzmaPtx(P, x, sameMaps(x.r.sheets, x.o.stack), p => core.sawSize(P, p, x.o));
@@ -1669,6 +1679,7 @@ async function ptxFile(x, btn, send) {
     const base0 = `${P.name || 'zakaz'}_${x.m.name}_${x.m.t}`.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, '_').trim();
     const data = core.encode1251(res.text), tail = res.warnings.length ? '. ' + res.warnings.join('; ') : '';
     if (send) {
+      if (P.importReview?.warnings.length) return toast('Есть замечания импорта. Отправка заблокирована.');
       const r = await mach.sendToMachine('holzma', [{ name: base0 + '.ptx', data }], { sub: '',
         confirmReplace: async names => window.confirm(`В папке пилы уже есть файл ${names[0]}. Заменить?`) });
       if (r.ok) return toast(`Отправлено на пилу: ${base0}.ptx в папку ${r.dir}${tail}`);
@@ -1851,7 +1862,7 @@ function renderExport(main) {
   const xml = core.toProjectXml(P, eff(), m => core.matOpts(m, eff())), csv = core.toCsv(P, eff());
   main.innerHTML = `<section class="panel">${screenHead('Экспорт')}<div class="split">
     <div><div class="row" style="justify-content:space-between;margin-bottom:6px"><h3>Проект для GibLab (.project)</h3><div class="row"><button class="btn sm" id="dlX">Скачать</button><button class="btn sm" id="cpX">Скопировать</button></div></div>
-      <textarea class="code" id="xmlOut" readonly aria-label="XML проекта">${esc(xml)}</textarea><p class="note">Детали, материалы и кромка переносятся.</p></div>
+      <textarea class="code" id="xmlOut" readonly aria-label="XML проекта">${esc(xml)}</textarea><p class="note">Выгрузка для раскроя включает детали, листы и кромку. Программы ЧПУ, пазы и готовые карты в неё не входят.</p></div>
     <div><div class="row" style="justify-content:space-between;margin-bottom:6px"><h3>Список деталей для Excel (CSV)</h3><button class="btn sm" id="cpC">Скопировать</button></div>
       <textarea class="code" id="csvOut" readonly aria-label="CSV">${esc(csv)}</textarea><p class="note">Разделитель — точка с запятой.</p></div></div>
     <p class="note">Файл для пилы Holzma (.ptx) и программы ЧПУ Excitech делаются в операции раскроя, на вкладке «Раскрой».</p></section>`;
@@ -1862,9 +1873,51 @@ function renderExport(main) {
 }
 
 /* ===== События ===== */
-function load(buf, name) {
+function reviewImport(q) {
+  const { errors, warnings, fileName } = q.importReview;
+  const dlg = document.createElement('dialog');
+  dlg.className = 'import-review';
+  dlg.setAttribute('aria-labelledby','import-heading');
+  const modes = ['Пильный','Чистовой','После прифуговки'];
+  const dims = p => p.l && p.w ? esc(p.l + ' × ' + p.w) : '—';
+  const mats = new Map(q.materials.map(m => [m.id,m]));
+  const notes = (list, title, cls) => !list.length ? '' : '<section class="' + cls + '"><strong>' + title + ' · ' + list.length + '</strong><ul>' + list.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul></section>';
+  const total = q.parts.reduce((n,p) => n + (p.count || 0), 0);
+  const rows = q.parts.map(p => {
+    const m = mats.get(p.material);
+    const o = m && core.matOpts(m, eff());
+    const edges = Object.entries(p.edges).filter(([,k]) => k).map(([side,k]) =>
+      ({t:'Верх',b:'Низ',l:'Лево',r:'Право'})[side] + ' · ' + esc(q.bands[k]?.name || k)).join('<br>');
+    const known = Object.values(p.edges).every(k => !k || Object.hasOwn(q.bands,k));
+    return `<tr><td>№${esc(p.id)} · ${esc(p.name)}<small>${esc(m?.name || 'Без материала')}</small></td><td>${esc(p.count)}</td>
+      <td>${dims(p)}<small>${esc(modes[o?.sizeMode])}</small></td><td><b>${o && known && p.l && p.w ? dims(core.sawSize(q,p,o)) : '—'}</b></td>
+      <td>${edges || '—'}</td><td>${p.grain ? 'Запрещён' : 'Разрешён'}</td></tr>`;
+  }).join('');
+  dlg.innerHTML = `<header><div><small>ИМПОРТ GIBLAB · ${esc(fileName)}</small><h2 id="import-heading">${esc(q.name)}</h2></div>
+    <button class="btn" data-dismiss aria-label="Закрыть">✕</button></header>
+    <div class="review-body"><div class="review-counts">Деталей <b>${total}</b> Позиций <b>${q.parts.length}</b> Материалов <b>${mats.size}</b> Кромок <b>${Object.keys(q.bands).length}</b></div>
+    ${notes(errors,'Исправьте в исходном файле','review-errors')}${notes(warnings,'Только проверка · выпуск и станки заблокированы','review-warning')}
+    <h3>Листовые материалы</h3>
+    ${q.materials.map(m => `<p><b>${esc(m.name)} · ${m.t} мм</b>${m.supplied ? " · Привозной" : ""}　${m.L} × ${m.W} мм · ${m.qty ?? "∞"} шт. ${(m.formats || []).map(f=>` · ${f.l} × ${f.w} мм · ${f.qty} шт.`).join("")}　·　Пропил ${esc(core.matOpts(m, eff()).kerf)} мм</p>`).join('')}
+    ${Object.keys(q.bands).length ? '<h3>Кромка</h3>' + Object.values(q.bands).map(b => `<p><b>${esc(b.name)}</b> · ${b.t} × ${b.w} мм · Прифуговка ${b.joint} мм${b.supplied ? ' · Привозная' : ''}${b.sourceQty != null ? ' · Количество в файле ' + esc(b.sourceQty) : ''}</p>`).join('') : ''}
+    <h3>Размеры деталей, мм</h3>
+    ${rows ? '<div class="tbl"><table><thead><tr><th>Деталь / материал</th><th>Шт.</th><th>В файле</th><th>На пилу</th><th>Кромка</th><th>Поворот</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<p>Нет деталей. Можно открыть заготовку заказа.</p>'}
+    </div><footer><span>${errors.length ? 'Проект не открыт' : 'Текущий заказ сохранится отдельно'}</span>
+    <button class="btn" data-dismiss>Отмена</button><button class="btn primary" data-accept ${errors.length ? 'disabled' : ''}>${warnings.length ? 'Открыть для проверки' : 'Открыть проект'}</button></footer>`;
+  document.body.append(dlg);
+  return new Promise(resolve => {
+    dlg.addEventListener('keydown', e => e.stopPropagation());
+    dlg.querySelectorAll('[data-dismiss]').forEach(b => b.onclick = () => dlg.close());
+    dlg.querySelector('[data-accept]').onclick = () => dlg.close('open');
+    dlg.onclose = () => { dlg.remove(); resolve(!errors.length && dlg.returnValue === 'open'); };
+    dlg.showModal();
+  });
+}
+
+async function load(buf, name) {
+  if (document.querySelector('.import-review')) return;
   if (/\.(xlsx|csv|txt)$/i.test(name)) return importTable(buf, name);
-  try { const np = core.parseProject(core.decode(buf), name); saveProject(P); openProject(np); toast('Открыт проект «' + P.name + '»'); }
+  try { const np = core.parseProject(core.decode(buf), name); if (!await reviewImport(np)) return; rememberInput(np,eff()); saveProject(P); openProject(np); toast('Открыт проект «' + P.name + '»'); }
   catch (e) { toast(e.message); }
 }
 /** Таблица деталей из Excel: колонки узнаём по заголовкам, детали идут в выбранный листовой материал. */

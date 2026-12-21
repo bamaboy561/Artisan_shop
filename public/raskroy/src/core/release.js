@@ -17,7 +17,7 @@ export function productionHash(P) {
 /** Проверка перед выпуском. limits: {sawL, sawW, cncL, cncW} — 0 или пусто, если не проверять.
  *  Возвращает {errors, warnings}: с ошибками выпускать нельзя, предупреждения показываются. */
 export function releaseCheck(P, R, C, E, limits = {}) {
-  const errors = [], warnings = [];
+  const errors = [...(P.importReview?.errors || []), ...(P.importReview?.warnings || [])], warnings = [];
   const live = P.parts.filter(p => p.count > 0);
   if (!live.length) errors.push('В проекте нет деталей.');
   const mats = new Set(P.materials.map(m => m.id));

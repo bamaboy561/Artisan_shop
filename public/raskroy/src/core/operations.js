@@ -34,10 +34,12 @@ export function operations(P) {
 
 /** Раскрой всех материалов, каждый со своими параметрами. */
 export function computeProject(P, base = DEFAULTS, stock = []) {
-  const t0 = Date.now();
+  const t0 = Date.now(), reserved = new Set();
   const mats = P.materials.map(m => {
     const o = matOpts(m, base), mode = opType(m) === 'CN' ? 'cnc' : 'saw';
-    return { m, o, mode, r: optimizeMaterial(P, m, partsOf(P, m), o, mode, stock) };
+    const r = optimizeMaterial(P, m, partsOf(P, m), o, mode, stock.filter(s=>!reserved.has(s.id)));
+    for (const sheet of r.stockUsed) reserved.add(sheet.stock.id);
+    return { m, o, mode, r };
   });
   const lin = (P.linear || []).map(l => ({ l, r: optimizeLinear(l) }));
   return { base: { ...DEFAULTS, ...base }, mats, lin, grooves: grooveStats(P), edges: edgeStats(P, { ...DEFAULTS, ...base }), ms: Date.now() - t0 };

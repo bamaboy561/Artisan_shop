@@ -21,10 +21,10 @@ export function cost(P, R, prices = {}, bandPrices = {}) {
     const mainPrice = sheetPrice(m.L, m.W);
     const n = r.fullCount, lines = [];
     const fmtCost = r.formatsUsed.reduce((a, s) => a + sheetPrice(s.L, s.W, s.format.price), 0);
-    const matCost = r.charged * mainPrice + fmtCost;
+    const matCost = m.supplied ? 0 : r.charged * mainPrice + fmtCost;
     const mname = `${m.name} ${m.t} мм`;
-    if (r.charged) lines.push(L('mat', `${mname}, лист ${m.L}×${m.W}`, r.charged, 'лист', mainPrice, !priced));
-    for (const s of r.formatsUsed) lines.push(L('mat', `${mname}, лист ${s.L}×${s.W}`, 1, 'лист', sheetPrice(s.L, s.W, s.format.price), !priced && s.format.price == null));
+    if (!m.supplied && r.charged) lines.push(L('mat', `${mname}, лист ${m.L}×${m.W}`, r.charged, 'лист', mainPrice, !priced));
+    if (!m.supplied) for (const s of r.formatsUsed) lines.push(L('mat', `${mname}, лист ${s.L}×${s.W}`, 1, 'лист', sheetPrice(s.L, s.W, s.format.price), !priced && s.format.price == null));
     let work;
     if (mode === 'cnc') {
       const contour = r.sheets.reduce((a, s) => a + s.items.reduce((q, it) => q + 2 * (it.l + it.w), 0), 0) / 1000;
@@ -48,9 +48,9 @@ export function cost(P, R, prices = {}, bandPrices = {}) {
   for (const e of R.edges) {
     const band = P.bands[e.ref] || {};
     const hasOwn = band.matPrice != null && band.matPrice !== '';
-    const mp = hasOwn ? +band.matPrice : (bandPrices[e.ref] ?? 0), rate = +(band.price ?? b.edgePrice);
+    const mp = band.supplied ? 0 : hasOwn ? +band.matPrice : (bandPrices[e.ref] ?? 0), rate = +(band.price ?? b.edgePrice);
     edgeM += e.mat; edgeGlue += e.glue;
-    const lines = [L('mat', `Кромка ${e.name}`, e.mat, 'м', mp, !hasOwn && bandPrices[e.ref] == null), L('work', `Кромкование ${e.name}`, e.glue, 'м', rate)];
+    const lines = [L('mat', `Кромка ${e.name}`, e.mat, 'м', mp, !band.supplied && !hasOwn && bandPrices[e.ref] == null), L('work', `Кромкование ${e.name}`, e.glue, 'м', rate)];
     ops.push({ key: 'b:' + e.ref, type: 'EL', name: e.name, qty: e.mat, unit: 'м', mat: e.mat * mp, work: e.glue * rate, own: !!band.own, lines });
   }
   // Присадка: по диаметрам, у каждого своя цена; фрезеровка криволинейная — за метр.
