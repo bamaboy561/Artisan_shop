@@ -4512,6 +4512,7 @@ export function CutCalculator({
     manualSheetHeightMm: string;
     edgeThicknessMm: string;
     edgeWidthMm: string;
+    edgeThickness2Mm: string;
     comment: string;
     attachments: File[];
   } | null>(null);
@@ -4524,6 +4525,7 @@ export function CutCalculator({
     setManualSheetHeightMm(snap.manualSheetHeightMm);
     setEdgeThicknessMm(snap.edgeThicknessMm);
     setEdgeWidthMm(snap.edgeWidthMm);
+    setEdgeThickness2Mm(snap.edgeThickness2Mm);
     setRequestDraft((current) => ({ ...current, comment: snap.comment }));
     setDetails(snap.details);
     setExtraPresetIds(snap.extraPresetIds);
@@ -4559,6 +4561,7 @@ export function CutCalculator({
             manualSheetHeightMm,
             edgeThicknessMm,
             edgeWidthMm,
+            edgeThickness2Mm,
             comment: requestDraft.comment,
             attachments,
           }
