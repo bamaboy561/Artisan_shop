@@ -37,6 +37,8 @@ export type SubmitCuttingRequestResult =
   | {
       ok: true;
       number: string | null;
+      // Заявка попала в кабинет клиента (вошёл или узнали по номеру/почте).
+      inAccount?: boolean;
     }
   | {
       ok: false;
@@ -128,7 +130,12 @@ export async function submitCuttingRequestAction(
     ? await findRequestByClientKey(clientKey).catch(() => null)
     : null;
   if (alreadySent) {
-    return { ok: true, number: alreadySent.number ?? null };
+    const signedIn = Boolean((await getOptionalSession())?.userId);
+    return {
+      ok: true,
+      number: alreadySent.number ?? null,
+      inAccount: signedIn,
+    };
   }
 
   if (!(await takeRateLimit("cutting"))) {
@@ -271,6 +278,7 @@ export async function submitCuttingRequestAction(
     return {
       ok: true,
       number: createdRequest.number ?? null,
+      inAccount: Boolean(ownerId),
     };
   } catch (error) {
     console.error("Failed to submit cutting request", error);

@@ -5,6 +5,7 @@ import { CutCalculator } from "@/features/services/cut-calculator";
 import { getCalculatorBundle } from "@/lib/server/calculator-config";
 import { getSiteCuttingPrices } from "@/lib/server/cutting-pricing";
 import { getCalculatorContextBySlug } from "@/lib/server/catalog-public";
+import { getAccountContact } from "@/lib/server/account-contact";
 import { createSeoMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = createSeoMetadata({
@@ -27,12 +28,13 @@ export default async function CalculatorPage({
 }: CalculatorPageProps) {
   const resolvedSearchParams = await searchParams;
   const productSlug = getSearchParamValue(resolvedSearchParams.product);
-  const [productContext, bundle, sitePrices] = await Promise.all([
+  const [productContext, bundle, sitePrices, account] = await Promise.all([
     productSlug
       ? getCalculatorContextBySlug(productSlug)
       : Promise.resolve(null),
     getCalculatorBundle(),
     getSiteCuttingPrices(),
+    getAccountContact(),
   ]);
 
   return (
@@ -46,6 +48,7 @@ export default async function CalculatorPage({
             materials={bundle.materials}
             sheets={bundle.sheets}
             presets={bundle.presets}
+            account={account}
           />
         </div>
       </section>
