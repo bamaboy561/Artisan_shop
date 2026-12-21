@@ -1,5 +1,5 @@
 /* Интерфейс программы. Расчёты живут в src/core, здесь только экран и события.
-   Порядок работы как в цеху: шапка заказа → таблица операций (раскрой каждого материала, кромки, присадка)
+   Порядок работы как в цеху: шапка заказа → выбор материала или операции (раскрой каждого материала, кромки, присадка)
    → у выбранной операции вкладки Параметры / Детали / Листы и остатки / Раскрой. */
 import * as core from './core/index.js';
 import { labelSvg, partLabelData, offcutLabelData, TEMPLATES } from './labels.js';
@@ -213,7 +213,7 @@ function saveProject(Q) {
   store.set('p_' + Q.uid, Q);
   store.set('projects', core.upsertMeta(libIndex(), core.projectMeta(Q)));
 }
-function openProject(Q) { P = { date: '', due: '', note: '', ...Q }; undo = []; redo = []; sel.clear(); ui.op = null; ui.sheet = 0; ui.screen = 'project'; ui.skipStart = false; ui.rel = false; ui.wiz = null; ui.wizFocus = ''; ui.wizPick = ''; recalc(); clearTimeout(siteT); siteStatus(P.site ? 'Заявка с сайта ' + (P.site.number || '') : ''); if (P.site?.conflict) siteConflict(P.site.conflict); render(); }
+function openProject(Q) { toggleOrder(false); ui.fastEntry = false; ui.overview = true; ui.edit = null; ui.qi = null; ui.top = 'ops'; ui.sub = 'parts'; P = { date: '', due: '', note: '', ...Q }; undo = []; redo = []; sel.clear(); ui.op = null; ui.sheet = 0; ui.screen = 'project'; ui.skipStart = false; ui.rel = false; ui.wiz = null; ui.wizFocus = ''; ui.wizPick = ''; recalc(); clearTimeout(siteT); siteStatus(P.site ? 'Заявка с сайта ' + (P.site.number || '') : ''); if (P.site?.conflict) siteConflict(P.site.conflict); render(); }
 /** Любое изменение проекта: запоминаем прежнее состояние для «Отменить», считаем заново, перерисовываем. */
 function change(fn) {
   const before = JSON.stringify(P);
@@ -239,13 +239,44 @@ const resOf = m => R.mats.find(x => x.m === m);
 const bandName = k => P.bands[k]?.name || '';
 
 /* ===== Отрисовка ===== */
+function toggleOrder(open) {
+  $('#orderFields').hidden = !open;
+  $('#orderEdit').setAttribute('aria-expanded', String(open));
+}
+$('#orderEdit').onclick = () => toggleOrder($('#orderFields').hidden);
+$('#releaseOrder').onclick = () => setUi({ screen: 'project', rel: true });
+$('#drop').onkeydown = e => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#file').click(); }
+};
+document.addEventListener('click', e => {
+  document.querySelectorAll('details.fly[open], details.more[open]').forEach(box => {
+    if (!box.contains(e.target) || e.target.closest('button')) box.open = false;
+  });
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  document.querySelectorAll('details.fly[open], details.more[open]').forEach(box => {
+    if (box.contains(document.activeElement)) box.querySelector('summary').focus();
+    box.open = false;
+  });
+});
+function updateWorkspace() {
+  const starting = isEmpty() && !ui.skipStart && ui.screen === 'project';
+  document.querySelector('header.top').hidden = starting || ui.screen === 'projects';
+  if (starting) toggleOrder(false);
+  $('#releaseOrder').hidden = isEmpty();
+  $('#orderEdit').innerHTML = `<b>${esc(P.name || 'Новый заказ')}</b><span>${esc([P.order,P.due,P.status].filter(Boolean).join(' · '))}</span><em>Изменить</em>`;
+  $('#amount').innerHTML = `<span>${fmt(C.sheets)} лист. · ${fmt(P.parts.reduce((a,p)=>a+p.count,0))} дет.</span> ${E.missing.length ? '<span class="chip bad">Смета неполная · ' + E.missing.length + ' поз. без цены</span>' : ""} <b>${fmt(E.total)} сом</b>`;
+}
+
 function render() {
   if (!P) return;
   const focus = pendingFocus || document.activeElement?.dataset?.fid; pendingFocus = null;
-  renderHeader(); renderTotals();
+  renderHeader(); renderTotals(); updateWorkspace();
   document.querySelectorAll('[data-screen]').forEach(b => b.setAttribute('aria-current', b.dataset.screen === ui.screen));
   const main = $('#main');
   ({ projects: renderProjects, project: isEmpty() && !ui.skipStart ? renderStart : renderProject, catalog: renderCatalog, stock: renderStock, labels: renderLabels, report: renderReport, estimate: renderEstimate, settings: renderSettings, export: renderExport })[ui.screen](main);
+  if (!$('#focusMap')) focusMap(false);
   if (focus) { const el = document.querySelector(`[data-fid="${focus}"]`); if (el) { el.focus(); if (el.select && el.type !== 'checkbox') el.select(); } }
 }
 function renderHeader() {
@@ -273,7 +304,7 @@ function renderStart(main) {
   const named = P.name && P.name !== 'Новый проект' ? P.name : '', w = ui.wiz || { op: 'CS' }, v = (k, d) => esc(w[k] ?? d); // черновик мастера переживает перерисовку
   main.innerHTML = `<section class="panel start">
     <h2>Новый заказ</h2>
-    <p class="note">Заполните три шага и нажмите «Дальше». Всё, что здесь не указано, можно поменять потом.</p>
+    <p class="note">Укажите заказ и материал. Размеры деталей вводятся на следующем экране.</p>
     <div class="wstep"><span class="wn">1</span><div><h3>Заказ</h3>
       <div class="row wrow"><label>Название заказа<input class="inp t big" id="wName" value="${v('wName', named)}" placeholder="например, Кухня на Ахунбаева"></label>
       <label>Заказчик<input class="inp t big" id="wOrder" value="${v('wOrder', P.order || '')}" placeholder="имя или телефон"></label>
@@ -287,7 +318,7 @@ function renderStart(main) {
         <label class="pick"><input type="radio" name="wOp" value="CS" ${w.op !== 'CN' ? 'checked' : ''}> на пиле</label>
         <label class="pick"><input type="radio" name="wOp" value="CN" ${w.op === 'CN' ? 'checked' : ''}> на ЧПУ (нестинг Excitech)</label></div></div></div>
     <div class="wstep"><span class="wn">3</span><div><h3>Детали</h3><p class="note">На следующем экране вводите детали: длина, ширина, количество и Enter. Программа сразу считает раскрой.</p>
-      <button class="btn primary big" id="wGo">Дальше: ввести детали →</button></div></div>
+      <button class="btn primary big" id="wGo">Перейти к деталям →</button></div></div>
   </section>
   <section class="panel"><h3>Или начните с готового</h3><div class="row wrow">
     <label class="btn" for="file">Открыть файл из Базиса или GibLab (.project)</label>
@@ -349,9 +380,9 @@ function bindSteps(main) {
   main.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => setUi({ screen: b.dataset.goto }));
   main.querySelectorAll('[data-step]').forEach(b => b.onclick = () => {
     const k = b.dataset.step, s = steps().find(x => x.k === k), m0 = curOp()?.m || P.materials[0];
-    if (k === 'order') { const el = $('#hName'); el.focus(); el.select(); return; }
+    if (k === 'order') { toggleOrder(true); const el = $('#hName'); el.focus(); el.select(); return; }
     if (k === 'mat') return P.materials.length ? setUi({ top: 'ops', op: 'm:' + P.materials[0].id, sub: 'params' }) : addOp('CS');
-    if (k === 'parts') { if (!m0) return addOp('CS'); setUi({ top: 'ops', op: 'm:' + m0.id, sub: 'parts' }); return setTimeout(() => $('#qL')?.focus(), 30); }
+    if (k === 'parts') { if (!m0) return addOp('CS'); setUi({ top: 'ops', op: 'm:' + m0.id, sub: 'parts' }); return setTimeout(() => { const fast = $('.fastEntry'); if (fast) fast.open = true; $('#qL')?.focus(); }, 30); }
     if (k === 'cut') { const m = s.m || m0; if (m) setUi({ top: 'ops', op: 'm:' + m.id, sub: 'cut' }); return; }
     if (k === 'cnc') { const m = P.materials.find(x => (x.op || 'CS') === 'CN'); if (m) setUi({ top: 'ops', op: 'm:' + m.id, sub: 'cut' }); return; }
     if (k === 'rel') { setUi({ rel: true }); setTimeout(() => $('#relPanel')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 30); }
@@ -364,13 +395,7 @@ function renderProject(main) {
   if (op && ui.op !== op.key) ui.op = op.key;
   const rows = Object.fromEntries(C.ops.map(r => [r.key, r]));
   const topTabs = `<div class="tabs" role="tablist"><button class="tab" role="tab" data-top="ops" aria-selected="${ui.top === 'ops'}">Операции</button><button class="tab" role="tab" data-top="products" aria-selected="${ui.top === 'products'}">Изделия</button></div>`;
-  const tools = ui.top === 'ops' ? `<div class="row tools">
-      <button class="btn sm" data-add="CS" title="Материал, который режем на пиле">+ Материал (пила)</button><button class="btn sm" data-add="CN" title="Материал, который режем на ЧПУ">+ Материал (ЧПУ)</button><button class="btn sm" data-add="EL">+ Кромка</button>
-      <details class="more"><summary class="btn sm">Ещё ▾</summary><div class="morelist">
-        <button class="btn sm" data-add="GR">+ Паз</button><button class="btn sm" data-add="CL">+ Погонаж (столешницы, планки)</button><button class="btn sm" data-add="O">+ Комплектация (фурнитура, услуги)</button>
-        <button class="btn sm" data-move="-1">↑ Строку выше</button><button class="btn sm" data-move="1">↓ Строку ниже</button>
-        <button class="btn sm" data-delop>Удалить выбранную строку</button></div></details>
-      <button class="btn sm primary" id="relOpen">Выпустить в работу</button></div>` : '';
+  const tools = ui.top === "ops" && op ? `<div class="row tools"><button class="btn sm" data-move="-1">Выше</button><button class="btn sm" data-move="1">Ниже</button><button class="btn sm" data-delop>Удалить операцию</button></div>` : "";
   let table;
   if (ui.top === 'ops') {
     table = `<div class="tbl short"><table class="ops"><thead><tr><th>№</th><th>Тип</th><th>Наименование</th><th class="r">Кол-во</th><th class="r">Материал, сом</th><th class="r">Работа, сом</th><th class="r">Итого, сом</th></tr></thead><tbody>
@@ -379,20 +404,67 @@ function renderProject(main) {
         return `<tr data-op="${esc(o.key)}" aria-selected="${o.key === ui.op}" tabindex="0"><td class="n">${i + 1}</td><td><span class="tag t-${o.type}">${o.type}</span></td><td>${esc(o.name)}${warn}</td>
         <td class="n">${fmt(r.qty, r.unit === 'м' ? 1 : 0)} ${r.unit}</td><td class="n">${fmt(r.mat)}</td><td class="n">${fmt(r.work)}</td><td class="n"><b>${fmt(r.total)}</b></td></tr>`; }).join('')}
       ${list.length ? '' : '<tr><td colspan="7" class="empty">Проект пустой. Добавьте операцию кнопками выше (например, «+ Листовой раскрой»), откройте файл .project или загрузите таблицу Excel.</td></tr>'}
-      </tbody><tfoot><tr><td></td><td></td><td>Итого по заказу</td><td></td><td class="n">${fmt(C.mat)}</td><td class="n">${fmt(C.work)}</td><td class="n"><b>${fmt(C.total)}</b></td></tr></tfoot></table></div>`;
+      </tbody><tfoot><tr><td></td><td></td><td>${E.missing.length ? 'Сумма по известным ценам' : 'Итого по заказу'}</td><td></td><td class="n">${fmt(C.mat)}</td><td class="n">${fmt(C.work)}</td><td class="n"><b>${fmt(C.total)}</b></td></tr></tfoot></table></div>`;
   } else table = productsTable();
-  main.innerHTML = `${stepsBar()}${releaseBanner()}${ui.rel ? releasePanel() : ''}<section class="panel"><div class="bar">${topTabs}${tools}</div>${table}</section>
-    ${op && ui.top === 'ops' ? `<section class="panel" id="opPanel">${opPanel(op)}</section>` : ''}`;
+  const expanded = ui.overview !== false;
+  const issues = list.filter(o => o.m && problemsOf(resOf(o.m)).length).length;
+  const picker = list.length ? `<select id="opPick" class="inp" aria-label="Материал или операция">
+    ${list.map(o => `<option value="${esc(o.key)}" ${o.key === ui.op ? 'selected' : ''}>${o.m && problemsOf(resOf(o.m)).length ? '⚠ ' : ''}${esc(o.name)} · ${esc(TYPE_NAME[o.type])}</option>`).join('')}
+    </select>` : '<strong>Добавьте материал или операцию</strong>';
+  main.innerHTML = `${releaseBanner()}${ui.rel ? releasePanel() : ''}
+    <section class="panel station">
+      <div class="switcher">
+        ${expanded ? topTabs : picker}
+        <details class="fly addMenu"><summary class="btn">＋ Добавить</summary><div>
+          <button data-add="CS">Материал для пилы</button>
+          <button data-add="CN">Материал для ЧПУ</button>
+          <button data-add="EL">Кромку</button><button data-add="GR">Паз</button>
+          <button data-add="CL">Погонаж</button><button data-add="O">Фурнитуру или услугу</button>
+        </div></details>
+        ${expanded ? tools : ""}
+        <button class="btn overview" aria-expanded="${expanded}" id="overview">${expanded ? "Свернуть список" : "Операции"}${issues ? ' · ⚠ '+issues : ''}</button>
+        ${op?.m ? '<button class="btn primary" id="optimize">Раскроить</button>' : ""}
+      </div>
+      ${expanded ? `<div class="breakdown">${table}</div>` : ''}
+      ${op ? `<section id="opPanel">${opPanel(op)}</section>` : ''}
+    </section>
+    <details class="guide" ${ui.guide ? 'open' : ''}><summary>Проверка этапов заказа</summary>${stepsBar()}</details>`;
+  $('#overview').onclick = () => setUi({ overview: !expanded, top: 'ops' });
+  main.querySelector('.guide').ontoggle = e => { if (e.target.isConnected) ui.guide = e.target.open; };
+  const active = main.querySelector('[data-op][aria-selected=true]');
+  if (active) {
+    const box = active.closest('.tbl');
+    const dy = active.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
+    if (dy > 0) box.scrollTop = dy + 2;
+  }
+  const pickOp = key => {
+    const target = list.find(o => o.key === key);
+    if (!target || ui.op === key) return;
+    setUi({ op: key, top:'ops', sheet: 0, sub: SUBS[target.type].some(s => s[0] === ui.sub) ? ui.sub : 'params' });
+  };
+  if ($('#opPick')) $('#opPick').onchange = e => pickOp(e.target.value);
+
+  if ($('#optimize')) $('#optimize').onclick = () => runCut(op);
   bindRelease(main); bindSteps(main);
   main.querySelectorAll('[data-top]').forEach(b => b.onclick = () => setUi({ top: b.dataset.top }));
   main.querySelectorAll('[data-op]').forEach(tr => {
-    const pick = () => { if (ui.op !== tr.dataset.op) setUi({ op: tr.dataset.op, sheet: 0, sub: SUBS[ops().find(o => o.key === tr.dataset.op).type].some(s => s[0] === ui.sub) ? ui.sub : 'params' }); };
-    tr.onclick = pick; tr.onkeydown = e => { if (e.key === 'Enter') pick(); };
+    const pick = () => pickOp(tr.dataset.op);
+    tr.onclick = pick;
+    tr.onkeydown = e => {
+      if (e.key === 'Enter') return pick();
+      const index = list.findIndex(o => o.key === tr.dataset.op);
+      const target = { ArrowDown:index+1, ArrowUp:index-1, Home:0, End:list.length-1 }[e.key];
+      if (target === undefined) return;
+      e.stopPropagation(); e.preventDefault();
+      if (!list[target]) return;
+      pickOp(list[target].key);
+      main.querySelectorAll('[data-op]')[target].focus();
+    };
   });
   main.querySelectorAll('[data-add]').forEach(b => b.onclick = () => addOp(b.dataset.add));
   main.querySelectorAll('[data-move]').forEach(b => b.onclick = () => moveOp(op, +b.dataset.move));
   const del = main.querySelector('[data-delop]'); if (del) del.onclick = () => deleteOp(op, del);
-  if (op && ui.top === 'ops') bindOpPanel(op);
+  if (op) bindOpPanel(op);
 }
 function productsTable() {
   const by = {};
@@ -444,7 +516,7 @@ function opPanel(op) {
     head = `<span class="chip">${op.m.L}×${op.m.W}</span><span class="chip">${r.fullCount} лист.</span>${r.stockUsed.length ? `<span class="chip good">остатков со склада: ${r.stockUsed.length}</span>` : ''}
       <span class="chip ${r.util >= .75 ? 'good' : r.util < .55 ? 'bad' : ''}">заполнение ${fmt(r.util * 100, 1)} %</span>${r.tooBig.length ? `<span class="chip bad">не влезают: ${r.tooBig.length}</span>` : ''}${r.unplaced.length ? `<span class="chip bad">не разложено: ${r.unplaced.length}</span>` : ''}${r.errors.length ? `<span class="chip bad">ошибки на картах: ${r.errors.length}</span>` : ''}`; }
   const body = (op.m ? problemsBox(resOf(op.m)) : '') + ({ params: subParams, parts: subParts, sheets: subSheets, cut: subCut })[ui.sub](op);
-  return `<div class="op-head"><span class="tag t-${op.type}">${op.type}</span><h2>${esc(TYPE_NAME[op.type])}: ${esc(op.name)}</h2>${head}</div>
+  return `<div class="op-head">${op.m && ui.sub !== "cut" ? head : ""}</div>
     <div class="tabs sub" role="tablist">${subs.map(([k, n]) => `<button class="tab" role="tab" data-sub="${k}" aria-selected="${k === ui.sub}">${n}</button>`).join('')}</div>
     <div class="view">${body}</div>`;
 }
@@ -611,7 +683,7 @@ function subParts(op) {
   if (op.type === 'GR') {
     const len = R.grooves[op.ref]?.len || 0;
     return `<p class="note">Отметьте стороны деталей, где нужен этот паз. Паз идёт по всей стороне. Всего: ${fmt(len, 2)} м.</p>
-      <div class="tbl"><table class="grp"><thead><tr><th>№</th><th>Наименование</th><th>Материал</th><th class="r">Длина</th><th class="r">Ширина</th><th class="r">Кол</th><th>Верх</th><th>Низ</th><th>Лево</th><th>Право</th></tr></thead><tbody>
+      <div class="tbl"><table class="grp"><thead><tr><th>№</th><th>Наименование</th><th>Материал</th><th class="r">Длина</th><th class="r">Ширина</th><th class="r">Кол</th><th>ОВ</th><th>ОН</th><th>Лево</th><th>Право</th></tr></thead><tbody>
       ${P.parts.map(p => `<tr data-id="${p.id}"><td class="n">${p.id}</td><td>${esc(p.name)}</td><td>${esc(P.materials.find(m => m.id === p.material)?.name || '—')}</td><td class="n">${p.l}</td><td class="n">${p.w}</td><td class="n">${p.count}</td>
         ${['t', 'b', 'l', 'r'].map(sd => `<td><input type="checkbox" data-gs="${sd}" aria-label="Паз" ${p.gr?.[sd] === op.ref ? 'checked' : ''}></td>`).join('')}</tr>`).join('')}
       </tbody></table></div>`;
@@ -650,7 +722,7 @@ function subParts(op) {
   const modeName = { 0: 'пильные', 1: 'чистовые, с кромкой', 2: 'после прифуговки' }[+(x.o.sizeMode ?? 1)];
   const nSel = parts.filter(p => sel.has(p.id)).length;
   const nb = Object.keys(P.bands).length, qb = ui.qBand && P.bands[ui.qBand] ? ui.qBand : '';
-  return `<div class="quick"><div class="row"><b>Новая деталь</b>
+  return `<details class="fastEntry" ${!parts.length || ui.fastEntry ? "open" : ""}><summary>Быстрый ввод</summary><div class="quick"><div class="row"><b>Новая деталь</b>
       <label>Длина<input class="inp big" id="qL" type="number" min="0" placeholder="мм"></label><span class="x">×</span>
       <label>Ширина<input class="inp big" id="qW" type="number" min="0" placeholder="мм"></label>
       <label>Кол-во<input class="inp big" id="qN" type="number" min="1" value="1" style="width:70px"></label>
@@ -658,13 +730,19 @@ function subParts(op) {
       <label>Кромка по кругу<select class="inp" id="qBand" style="width:160px">${nb ? `<option value="">без кромки</option>${Object.entries(P.bands).map(([k, b]) => `<option value="${esc(k)}" ${k === qb ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}` : '<option value="">кромки в заказе нет</option>'}</select></label>
       <label class="chk"><input type="checkbox" id="qGrain" ${ui.qGrain === false ? '' : 'checked'}> текстура</label>
       <button class="btn primary" id="qAdd">Добавить</button></div>
-      <p class="note">Введите размеры и нажмите Enter: деталь добавится, курсор вернётся в «Длину». Размеры ${modeName}${nb ? '' : '. Чтобы клеить кромку, сначала добавьте её кнопкой «+ Кромка» над таблицей'}.</p></div>
+      <p class="note">Размеры в мм, ${modeName}. Enter — добавить деталь. Кромка в меню «＋ Добавить».</p></div></details>
     <div class="ptools" role="toolbar" aria-label="Действия с деталями">
-      ${[['props', '⚙', 'Свойства и присадка', 'Ctrl+Пробел'], ['grainOff', 'Т−', 'Снять текстуру', 'Ctrl+D'], ['grainOn', 'Т+', 'Установить текстуру', 'Ctrl+E'],
-        ['swap', '⇄', 'Поменять длину и ширину', 'Ctrl+W, в браузере Alt+W'], ['group', '☰', 'Групповые действия', 'Ctrl+B'], ['move', '→', 'Перенести в другую операцию', 'Ctrl+M'], 0,
-        ['ins', '↥+', 'Вставить строку выше', 'Ctrl+PageUp'], ['add', '↧+', 'Добавить строку ниже', 'Ctrl+PageDown'], ['paste', '⎘', 'Вставить из Excel', 'Ctrl+V'], ['del', '✕', 'Удалить', 'Del']]
-        .map(b => b ? `<button class="btn sm pt" data-pt="${b[0]}" title="${b[2]} (${b[3]})" aria-label="${b[2]}"><span>${b[1]}</span> ${b[2].split(' ')[0]}</button>` : '<span class="sep"></span>').join('')}
-      <span class="note ptsum">Площадь: <b>${fmt(area, 3)} м²</b> · Кол-во: <b>${fmt(total)} шт</b> · размеры ${modeName}</span></div>
+      <button class="btn sm" data-pt="add">＋ Строка</button>
+      <button class="btn sm" data-pt="props">Свойства и присадка</button>
+      <button class="btn sm" data-pt="paste">Вставить из Excel</button>
+      <details class="fly"><summary class="btn sm">Действия со строкой</summary><div>
+      ${[['grainOff', 'Снять текстуру'], ['grainOn','Установить текстуру'], ['swap','Поменять длину и ширину'],
+        ['group','Групповые действия'], ['move','Перенести в другую операцию'], ['ins','Вставить строку выше'],
+        ['add','Добавить строку ниже'], ['del','Удалить строку']].map(([k,n])=>`<button data-pt="${k}">${n}</button>`).join('')}
+      </div></details>
+
+      <button class="btn sm" id="columns" aria-pressed="${ui.allCols !== false}">${ui.allCols !== false ? "Меньше столбцов" : "Все столбцы"}</button>
+      <span class="note ptsum">Площадь <b>${fmt(area, 3)} м²</b> · <b>${fmt(total)} шт</b></span></div>
     <div class="row bar2 bulk" ${nSel ? '' : 'hidden'}><b>Выбрано: ${nSel}</b>
       <button class="btn sm" data-bulk="grainOn">Поставить текстуру</button><button class="btn sm" data-bulk="grainOff">Снять текстуру</button>
       <button class="btn sm" data-bulk="swap">Поменять Д и Ш</button>
@@ -677,7 +755,7 @@ function subParts(op) {
       <div class="row" style="margin-top:8px"><button class="btn sm primary" id="doPaste">Добавить строки в «${esc(op.m.name)}»</button>
         <label class="btn sm" for="xlsFile">Взять из файла Excel (.xlsx, .csv)…</label><input type="file" id="xlsFile" accept=".xlsx,.csv,.txt" hidden>
         <span class="note">В файле колонки узнаются по заголовкам: Длина, Ширина, Кол-во, Наименование, Кромка…</span></div></div>
-    <div class="tbl"><table class="parts"><thead><tr><th><input type="checkbox" id="selAll" aria-label="Выбрать все" ${nSel && nSel === parts.length ? 'checked' : ''}></th><th>№</th><th class="r">Длина</th><th class="r">Ширина</th><th class="r">Кол</th><th title="Текстура (пробел — вкл./выкл.)">Ткт</th><th title="Кромка верх (пробел — сменить)">ОВ</th><th title="Кромка низ (пробел — сменить)">ОН</th><th title="Кромка лево (пробел — сменить)">ОЛ</th><th title="Кромка право (пробел — сменить)">ОП</th><th>Наименование</th><th class="r">Пильный</th><th class="r">Отв.</th><th class="r" title="Вошло в раскрой">ИК</th><th class="r" title="Осталось разложить">Ост</th><th>Операция</th><th></th></tr></thead><tbody>
+    <div class="tbl"><table class="parts ${ui.allCols !== false ? "" : "simple"}"><thead><tr><th><input type="checkbox" id="selAll" aria-label="Выбрать все" ${nSel && nSel === parts.length ? 'checked' : ''}></th><th>№</th><th class="r">Длина</th><th class="r">Ширина</th><th class="r">Кол-во</th><th title="Текстура (пробел — вкл./выкл.)">Текстура</th><th title="Кромка верх (пробел — сменить)">Верх</th><th title="Кромка низ (пробел — сменить)">Низ</th><th title="Кромка лево (пробел — сменить)">Лево</th><th title="Кромка право (пробел — сменить)">Право</th><th>Наименование</th><th class="r">Размер распила</th><th class="r">Присадка</th><th class="r" title="Вошло в раскрой">На карте</th><th class="r" title="Осталось разложить">Осталось</th><th>Операция</th><th></th></tr></thead><tbody>
     ${parts.map(p => { const s = core.sawSize(P, p, x.o), pl = placed.get(p.id) || 0; return `<tr data-id="${p.id}" ${sel.has(p.id) ? 'aria-selected="true"' : ''}>
       <td><input type="checkbox" data-sel aria-label="Выбрать деталь" ${sel.has(p.id) ? 'checked' : ''}></td><td class="n">${p.id}</td>
       <td><input class="cell" data-f="l" data-fid="p${p.id}l" type="number" value="${p.l}" aria-label="Длина"></td><td><input class="cell" data-f="w" data-fid="p${p.id}w" type="number" value="${p.w}" aria-label="Ширина"></td>
@@ -694,6 +772,13 @@ function subParts(op) {
 `;
 }
 function bindParts(op, pan) {
+  const columns = pan.querySelector("#columns");
+  if (columns) columns.onclick = () => {
+    ui.allCols = ui.allCols === false; store.set("ui", ui);
+    pan.querySelector("table.parts").classList.toggle("simple", !ui.allCols);
+    columns.textContent = ui.allCols ? "Меньше столбцов" : "Все столбцы";
+    columns.setAttribute("aria-pressed", String(!!ui.allCols));
+  };
   if (op.type === 'XNC') { pan.querySelectorAll('table.xnc [data-xp]').forEach(b => b.onclick = () => { const id = +b.closest('tr').dataset.id; ui.xp = ui.xp === id ? null : id; render(); }); bindPartEditor(pan); return; }
   if (op.type === 'GR') { pan.querySelector('table.grp').addEventListener('change', e => { const el = e.target; const p = P.parts.find(q => q.id === +el.closest('tr').dataset.id);
     change(() => { p.gr = p.gr || { t: null, b: null, l: null, r: null }; p.gr[el.dataset.gs] = el.checked ? op.ref : null; }); }); return; }
@@ -743,13 +828,16 @@ function bindParts(op, pan) {
       if (a === 'del') { P.parts = P.parts.filter(p => !list.includes(p)); sel.clear(); }
     });
   });
+  const fast = pan.querySelector('.fastEntry');
+  fast.ontoggle = () => { if (fast.isConnected) ui.fastEntry = fast.open; };
   const qAdd = () => {
+    ui.fastEntry = true;
     const l = +$('#qL').value, w = +$('#qW').value, n = Math.max(1, Math.round(+$('#qN').value || 1));
     if (!(l > 0)) return $('#qL').focus(); if (!(w > 0)) return $('#qW').focus();
     const k = $('#qBand').value || null, grain = $('#qGrain').checked, name = $('#qName').value.trim() || 'Деталь';
     ui.qBand = k || ''; ui.qGrain = grain;
     change(() => { P.parts.push({ id: core.nextId(P), name, l, w, count: n, grain, edges: { t: k, b: k, l: k, r: k }, material: op.m.id, holes: [], mill: 0, product: '' }); });
-    setTimeout(() => $('#qL')?.focus(), 30);
+    setTimeout(() => { const fast = $('.fastEntry'); if (fast) fast.open = true; $('#qL')?.focus(); }, 30);
   };
   $('#qAdd').onclick = qAdd;
   pan.querySelectorAll('.quick input').forEach(el => el.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); qAdd(); } });
@@ -999,15 +1087,15 @@ function subCut(op) {
       <p class="note">T — торцовка, C — рез полосы, P — рез, который даёт деталь. Цифра — уровень: 1 — резы по листу, 2 — по полосе, 3 — дорез.</p>`
     : '<p class="note warn">Карту правили вручную так, что её нельзя порезать сквозными резами на пиле.</p>';
   const thumbs = `<div class="thumbs">${groups.map((q, i) => `<button class="thumb${i === ui.sheet ? ' on' : ''}" data-sheetgo="${i}" aria-label="Карта ${i + 1}">${sheetSvg(q.s, x.o, cnc, true)}
-      <span class="mono">№${i + 1} S:${q.s.L}/${q.s.W} C:${q.n}</span></button>`).join('')}</div>`;
-  const right = edit ? side : `<div class="seg" role="tablist"><button role="tab" class="${cside === 'maps' ? 'on' : ''}" data-cside="maps">Таблица карт</button><button role="tab" class="${cside === 'cmd' ? 'on' : ''}" data-cside="cmd">${cnc ? 'Программа ЧПУ' : 'Таблица команд'}</button></div>
+      <span class="mono">№${i + 1} · ${q.s.L} × ${q.s.W} · ${q.n} шт.</span></button>`).join('')}</div>`;
+  const right = edit ? side : `<div class="seg" role="tablist"><button role="tab" class="${cside === 'maps' ? 'on' : ''}" data-cside="maps">Карты листов</button><button role="tab" class="${cside === 'cmd' ? 'on' : ''}" data-cside="cmd">${cnc ? 'Программа ЧПУ' : 'Таблица команд'}</button></div>
       ${cside === 'maps' ? thumbs : cmdTable}`;
   const onMap = {}; s.items.forEach(it => { const k = it.p.id; onMap[k] = onMap[k] || { p: it.p, n: 0, l: it.l, w: it.w }; onMap[k].n++; });
   const allItems = r.sheets.reduce((a, q) => a + q.items.length, 0), last = groups.length - 1;
   const tip = (t, v) => `<span title="${t}">${v}</span>`;
-  return `<div class="cstat mono">${tip('Номер карты / всего карт', `№: <b>${ui.sheet + 1}</b>/${groups.length}`)}${tip('Размер листа, мм', `S: <b>${s.L}/${s.W}</b>${s.stock ? ' ост.' : s.format ? ' доп.' : ''}`)}${tip('Листов с такой картой / всего листов', `C: <b>${g.n}</b>/${r.sheets.length}`)}${tip('Деталей на карте / всего', `Ср: <b>${s.items.length}</b>/${allItems}`)}${tip('Длина резов, м: на карте / всего', `LT: <b>${fmt(s.cut / 1000, 2)}</b>/${fmt(r.cut, 2)}`)}<span title="Заполнение: карта / весь раскрой" class="${fill >= 75 ? 'good' : fill < 55 ? 'bad' : ''}">F: <b>${fmt(fill, 1)}%</b>/${fmt(r.util * 100, 1)}%</span>${!cnc && x.o.stack > 1 ? tip('Пакетом по ' + x.o.stack + ' листа', `П: <b>${g.passes}</b> прох.`) : ''}
-      <span class="cnav"><button class="btn xs" data-sheetgo="0" aria-label="Первая карта" title="Первая карта (Home)">⏮</button><button class="btn xs" data-sheetnav="-1" aria-label="Предыдущая карта" title="Предыдущая (←)">◀</button><button class="btn xs" data-sheetnav="1" aria-label="Следующая карта" title="Следующая (→)">▶</button><button class="btn xs" data-sheetgo="${last}" aria-label="Последняя карта" title="Последняя карта (End)">⏭</button></span></div>
-    <div class="row ctools">${edit ? '<span class="chip good">режим правки</span>' : `<button class="btn sm" id="eStart" title="Редактирование раскроя">✎ Править карту</button>`}
+  return `<div class="cstat mono">${tip('Номер карты / всего карт', `Карта <b>${ui.sheet + 1}</b>/${groups.length}`)}${tip('Размер листа, мм', `Лист <b>${s.L} × ${s.W}</b>${s.stock ? ' ост.' : s.format ? ' доп.' : ''}`)}${tip('Листов с такой картой / всего листов', `Листов <b>${g.n}</b>/${r.sheets.length}`)}${tip('Деталей на карте / всего', `Деталей <b>${s.items.length}</b>/${allItems}`)}${tip('Длина резов, м: на карте / всего', `Рез, м <b>${fmt(s.cut / 1000, 2)}</b>/${fmt(r.cut, 2)}`)}<span title="Заполнение: карта / весь раскрой" class="${fill >= 75 ? 'good' : fill < 55 ? 'bad' : ''}">Заполнение <b>${fmt(fill, 1)}%</b>/${fmt(r.util * 100, 1)}%</span>${!cnc && x.o.stack > 1 ? tip('Пакетом по ' + x.o.stack + ' листа', `П: <b>${g.passes}</b> прох.`) : ''}
+      <span class="cnav"><button class="btn xs" id="zoomOut" aria-label="Уменьшить">−</button><button class="btn xs" id="zoomReset" title="Вписать лист">100%</button><button class="btn xs" id="zoomIn" aria-label="Увеличить">+</button><button class="btn sm" id="focusMap">На весь экран</button><button class="btn xs" data-sheetgo="0" aria-label="Первая карта" title="Первая карта (Home)">⏮</button><button class="btn xs" data-sheetnav="-1" aria-label="Предыдущая карта" title="Предыдущая (←)">◀</button><button class="btn xs" data-sheetnav="1" aria-label="Следующая карта" title="Следующая (→)">▶</button><button class="btn xs" data-sheetgo="${last}" aria-label="Последняя карта" title="Последняя карта (End)">⏭</button></span></div>
+    <div class="row ctools"><strong>${esc(op.name)}</strong>${edit ? '<span class="chip good">режим правки</span>' : `<button class="btn sm" id="eStart" title="Редактирование раскроя">✎ Править карту</button>`}
       ${stockBtn(op.m, r)}
       ${cnc ? `${mach.canUseFolders() ? '<button class="btn sm primary" id="cncSend">Отправить на станок</button>' : ''}<button class="btn sm ${mach.canUseFolders() ? '' : 'primary'}" id="cncZip">Скачать программы ЧПУ</button>`
         : `${mach.canUseFolders() ? '<button class="btn sm primary" id="ptxSend" title="Файл CadMatic 4 (.ptx) в папку пилы">Отправить на пилу Holzma</button>' : ''}<button class="btn sm ${mach.canUseFolders() ? '' : 'primary'}" id="ptxSave" title="Файл CadMatic 4 (PTX 1.13) со всеми картами этого материала">Скачать .ptx для Holzma</button><span class="chip bad" title="Сделано по старому образцу файла PTX. Первую карту проверьте на пиле без листа.">не проверено</span>`}
@@ -1022,7 +1110,84 @@ function subCut(op) {
 }
 /** Карты для навигации: одинаковые подряд объединяются, а в режиме правки каждый лист отдельно. */
 const mapsOf = x => ((ui.edit === 'm:' + x.m.id && x.r.manual) || x.mode === 'cnc' ? x.r.sheets.map((s, i) => ({ s, i, n: 1, passes: 1 })) : sameMaps(x.r.sheets, x.o.stack));
+function runCut(op) {
+  const material = op?.m;
+  if (!material) return;
+  const parts = P.parts.filter(p => p.material === material.id && p.count > 0);
+  const bad = parts.find(p => !(p.l > 0 && p.w > 0));
+  if (!parts.length || bad) {
+    setUi({ sub: 'parts', top: 'ops' });
+    if (bad) focusCell(bad.id, bad.l > 0 ? 'w' : 'l');
+    else { $('.fastEntry').open = true; $('#qL')?.focus(); }
+    return toast(bad ? 'Проверьте размеры детали №' + bad.id : 'Добавьте детали для раскроя');
+  }
+  recalc();
+  const manual = resOf(material).r.manual;
+  setUi({ top: 'ops', sub: 'cut', sheet: 0, edit: null, qi: null });
+  if (manual) toast('Сохранена ручная раскладка. Для новой оптимизации выберите «Вернуть автоматический раскрой».');
+  $('#opPanel')?.scrollIntoView({block:'nearest'});
+}
+
+function bindMapZoom(pan) {
+  const svg = pan.querySelector('.cutview > div > svg.map');
+  const reset = pan.querySelector('#zoomReset');
+  if (!svg || !reset) return;
+  const box = svg.viewBox.baseVal;
+  const {x, y, width, height} = box;
+  let scale = 1, drag;
+  function move(left, top) {
+    box.x = Math.max(x, Math.min(left, x + width - box.width));
+    box.y = Math.max(y, Math.min(top, y + height - box.height));
+  }
+  function zoom(value, event) {
+    const next = Math.max(1, Math.min(8, value));
+    const p = event ? new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse())
+      : { x: box.x + box.width/2, y: box.y + box.height/2 };
+    const left = p.x - (p.x - box.x)*scale/next;
+    const top = p.y - (p.y - box.y)*scale/next;
+    scale = next;
+    box.width = width / scale;
+    box.height = height / scale;
+    move(left, top);
+    reset.textContent = Math.round(scale * 100) + '%';
+    svg.classList.toggle('magnified', scale > 1);
+  }
+  svg.addEventListener('wheel', e => {
+    if (e.ctrlKey || e.metaKey || !e.deltaY) return;
+    e.preventDefault();
+    zoom(scale * (e.deltaY < 0 ? 1.25 : 0.8), e);
+  }, {passive:false});
+  reset.onclick = () => zoom(1);
+  pan.querySelector('#zoomIn').onclick = () => zoom(scale*1.25);
+  pan.querySelector('#zoomOut').onclick = () => zoom(scale/1.25);
+  svg.addEventListener('pointerdown', e => {
+    if (scale === 1 || e.button !== 0 || svg.classList.contains('editing')) return;
+    drag = {x:e.clientX, y:e.clientY, left:box.x, top:box.y, ratio:svg.getScreenCTM().a};
+    svg.setPointerCapture(e.pointerId);
+  });
+  svg.addEventListener('pointermove', e => {
+    if (drag && svg.hasPointerCapture(e.pointerId))
+      move(drag.left - (e.clientX-drag.x)/drag.ratio, drag.top - (e.clientY-drag.y)/drag.ratio);
+  });
+  svg.addEventListener('lostpointercapture', () => { drag = null; });
+}
+function focusMap(active) {
+  document.body.classList.toggle('mapFocus', active);
+  const button = $('#focusMap');
+  if (button) {
+    button.textContent = active ? 'Вернуться к заказу' : 'На весь экран';
+    button.setAttribute('aria-pressed', String(active));
+  }
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && document.body.classList.contains('mapFocus')) focusMap(false);
+});
 function bindCut(op, pan) {
+  bindMapZoom(pan);
+  if ($('#focusMap')) {
+    focusMap(document.body.classList.contains('mapFocus'));
+    $('#focusMap').onclick = () => { focusMap(!document.body.classList.contains('mapFocus')); window.scrollTo(0,0); };
+  }
   if (!op.m) return;
   const x = resOf(op.m);
   pan.querySelectorAll('[data-sheetnav]').forEach(b => b.onclick = () => { const n = mapsOf(x).length; ui.qi = null; setUi({ sheet: (ui.sheet + +b.dataset.sheetnav + n) % n }); });
@@ -1226,7 +1391,7 @@ function renderProjects(main) {
   const flOpts = v => `<option value="">без папки</option>` + fl.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('');
   const fItem = (key, name, n) => `<button class="fitem" data-folder="${esc(key)}" aria-current="${(f.folder || '') === key}"><span>${name}</span><b>${n || 0}</b></button>`;
   const curName = f.folder && f.folder !== '-' ? f.folder : '';
-  main.innerHTML = `<section class="panel">${screenHead('Все заказы', `<button class="btn sm primary" id="libNew">Новый заказ${curName ? ' в «' + esc(curName) + '»' : ''}</button>`)}
+  main.innerHTML = `<section class="panel">${screenHead('Проекты', `<div class="row"><label for="file" class="btn sm">Открыть .project или XML</label><button class="btn sm primary" id="libNew">Новый заказ${curName ? ' в «' + esc(curName) + '»' : ''}</button></div>`)}
    <div class="libgrid"><nav class="folders" aria-label="Папки">
       ${fItem('', 'Все проекты', idx.length)}${fItem('-', 'Без папки', fc[''])}
       <div class="mh">Папки</div>
@@ -1267,7 +1432,8 @@ function renderProjects(main) {
   const body = uid => (uid === P.uid ? P : store.get('p_' + uid, null));
   main.querySelectorAll('tr[data-uid]').forEach(tr => {
     const uid = tr.dataset.uid;
-    tr.querySelector('[data-open]').onclick = e => { e.preventDefault(); if (uid === P.uid) return setUi({ screen: 'project' }); const Q = body(uid); if (!Q) return toast('Проект не найден в памяти браузера'); saveProject(P); openProject(Q); };
+    tr.ondblclick = e => { if (!e.target.closest('input,select,button,a')) tr.querySelector('[data-open]').click(); };
+    tr.querySelector('[data-open]').onclick = e => { e.preventDefault(); if (uid === P.uid) return setUi({ screen: 'project', top:'ops', overview:true }); const Q = body(uid); if (!Q) return toast('Проект не найден в памяти браузера'); saveProject(P); openProject(Q); };
     tr.querySelectorAll('[data-lf]').forEach(el => el.onchange = () => {
       const k = el.dataset.lf;
       if (uid === P.uid) return change(() => { P[k] = el.value.trim(); });
@@ -1738,7 +1904,7 @@ const KEYS = [['Таблица деталей (как в GibLab)'],
   ['Ctrl+Пробел', 'Присадка и фрезеровка детали'], ['Ctrl+D / Ctrl+E', 'Снять / установить текстуру'], ['Ctrl+W (в браузере Alt+W)', 'Поменять длину и ширину'], ['Ctrl+B', 'Групповые действия'], ['Ctrl+M', 'Перенести в другую операцию'], ['Ctrl+PageUp', 'Вставить строку над текущей'], ['Ctrl+PageDown', 'Добавить строку под текущей'],
   ['Del, Shift+Del', 'Удалить строку'], ['Ctrl+↑ / Ctrl+↓', 'Переместить строку'], ['Ctrl+V', 'Вставить детали из Excel: Длина, Ширина, Кол-во, Текстура, ОВ, ОН, ОЛ, ОП, Наименование'],
   ['Esc', 'Отменить ввод в ячейке'],
-  ['Карты раскроя'], ['↑ / ↓, ← / →', 'Предыдущая / следующая карта'], ['Home / End', 'Первая / последняя карта'], ['Del', 'В ручной правке — убрать выбранную деталь с карты'],
+  ['Карты раскроя'], ['Колесо мыши', 'Масштаб карты. При увеличении перетаскивайте лист мышью, 100% возвращает полный лист.'], ['↑ / ↓, ← / →', 'Предыдущая / следующая карта'], ['Home / End', 'Первая / последняя карта'], ['Del', 'В ручной правке — убрать выбранную деталь с карты'],
   ['Везде'], ['Ctrl+Z', 'Отменить'], ['Ctrl+Y или Ctrl+Shift+Z', 'Вернуть'], ['Ctrl+S', 'Сохранить (заказ и так сохраняется сам)'],
   ['Ctrl+P', 'Печать карт'], ['Alt+N', 'Новый заказ'], ['Alt+D', 'Ввести новую деталь'], ['Alt+R', 'Раскрой выбранного материала'], ['Esc', 'Закрыть окно'], ['F1', 'Этот список']];
 function showKeys() {
@@ -1777,7 +1943,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.altKey && !mod) {
     if (c === 'KeyN') { e.preventDefault(); return document.querySelector('[data-act="new"]').click(); }
-    if (c === 'KeyD') { e.preventDefault(); gotoOpSub('parts'); return setTimeout(() => $('#qL')?.focus(), 30); }
+    if (c === 'KeyD') { e.preventDefault(); gotoOpSub('parts'); return setTimeout(() => { const fast = $('.fastEntry'); if (fast) fast.open = true; $('#qL')?.focus(); }, 30); }
     if (c === 'KeyR') { e.preventDefault(); return gotoOpSub('cut'); }
     if ((c === 'ArrowLeft' || c === 'ArrowRight') && ui.screen === 'project' && ui.sub === 'cut') { e.preventDefault(); return document.querySelector(`[data-sheetnav="${c === 'ArrowLeft' ? -1 : 1}"]`)?.click(); }
   }

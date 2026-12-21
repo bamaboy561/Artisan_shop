@@ -12,14 +12,34 @@
 <link rel="apple-touch-icon" href="icons/icon.svg">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Unbounded:wght@500;600&display=swap">
 <link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/workspace.css">
 <script src="vendor/qrcode.min.js" defer></script>
 <script type="module" src="src/app.js"></script>
 </head>
 <body>
+<nav class="mast" aria-label="Основное меню">
+  <strong><svg width="30" height="30" viewBox="0 0 30 30" fill="#ff975e" aria-hidden="true"><rect width="13" height="30" rx="2"/><rect x="16" width="14" height="17" rx="2"/><rect x="16" y="20" width="14" height="10" rx="2"/></svg>Artisan <span>Раскрой</span></strong>
+  <button data-screen="projects">Все заказы</button>
+  <label for="file" id="drop" tabindex="0" role="button" title="Перетащите файл или выберите .project, .xml, .xlsx, .csv">Импорт файла</label>
+  <input id="file" type="file" accept=".project,.xml,.xlsx,.csv" hidden>
+  <details class="fly"><summary>Цех и настройки</summary><div>
+    <button data-screen="stock">Склад остатков</button>
+    <button data-screen="catalog">Каталог материалов</button>
+    <button data-screen="export">Выгрузка для GibLab</button>
+    <button data-screen="settings">Настройки</button>
+    <button id="keysBtn">Горячие клавиши · F1</button>
+  </div></details>
+  <button class="new" data-act="new">＋ Новый заказ</button>
+</nav>
 <div class="wrap">
 <header class="top panel">
-  <div class="brand">Artisan<br>Раскрой</div>
-  <div class="hf">
+  <div class="orderline">
+    <button id="orderEdit" aria-expanded="false" aria-controls="orderFields"></button>
+    <div class="history"><button data-act="undo" title="Отменить · Ctrl+Z" aria-label="Отменить">↶</button><button data-act="redo" title="Вернуть · Ctrl+Y" aria-label="Вернуть">↷</button></div>
+    <span id="siteStatus" class="sitestatus" hidden></span>
+    <details class="fly price"><summary id="amount"></summary><div id="totals"></div></details>
+  </div>
+  <div class="hf" id="orderFields" hidden>
     <label>Заказ<input class="inp t" id="hName" data-h="name" placeholder="например, Кухня Иванов"></label>
     <label>Заказчик<input class="inp t" id="hOrder" data-h="order" placeholder="имя или телефон"></label>
     <label>Готовность к<input class="inp t" id="hDue" type="date" data-h="due"></label>
@@ -30,34 +50,17 @@
       <label>Папка<select class="inp t" id="hFolder" data-h="folder"></select></label>
       <label class="grow">Примечание<input class="inp t" id="hNote" data-h="note"></label>
     </div>
-    <span id="siteStatus" class="sitestatus" hidden></span>
   </div>
+  <nav class="workspace" aria-label="Текущий заказ">
+    <button data-screen="project">Детали и раскрой</button>
+    <button data-screen="estimate">Смета и КП</button>
+    <button data-screen="labels">Этикетки</button>
+    <button data-screen="report">Печать карт</button>
+    <button id="releaseOrder">Выпустить в работу</button>
+  </nav>
 </header>
 
 <div class="grid">
-  <aside class="side">
-    <nav class="menu panel" aria-label="Меню">
-      <button class="mi new" data-act="new">+ Новый заказ</button>
-      <div class="mh">Текущий заказ</div>
-      <button class="mi" data-screen="project">Детали и раскрой</button>
-      <button class="mi" data-screen="estimate">Смета и КП</button>
-      <button class="mi" data-screen="labels">Этикетки</button>
-      <button class="mi" data-screen="report">Печать карт</button>
-      <div class="mi-row"><button class="mi" data-act="undo" title="Ctrl+Z">↶ Отменить</button><button class="mi" data-act="redo" title="Ctrl+Y">↷ Вернуть</button></div>
-      <div class="mh">Заказы</div>
-      <button class="mi" data-screen="projects">Все заказы</button>
-      <label class="mi" for="file">Открыть файл…</label>
-      <input id="file" type="file" accept=".project,.xml,.xlsx,.csv" hidden>
-      <div class="mh">Цех</div>
-      <button class="mi" data-screen="stock">Склад остатков</button>
-      <button class="mi" data-screen="catalog">Каталог материалов</button>
-      <button class="mi" data-screen="settings">Настройки</button>
-      <button class="mi" data-screen="export">Выгрузка для GibLab</button>
-      <button class="mi" id="keysBtn">Горячие клавиши (F1)</button>
-    </nav>
-    <div class="panel totals" id="totals"></div>
-    <div class="drop" id="drop">Перетащите сюда файл .project из GibLab или Базиса, либо таблицу Excel (.xlsx, .csv)</div>
-  </aside>
   <main id="main" style="min-width:0"><div class="panel empty">Загрузка…</div></main>
 </div>
 </div>

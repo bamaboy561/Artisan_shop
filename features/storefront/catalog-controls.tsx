@@ -22,6 +22,7 @@ import { StorefrontDialog } from "./controls";
 import s from "./storefront.module.css";
 
 export function CatalogControls({
+  smart,
   state,
   options,
   thicknesses,
@@ -29,6 +30,10 @@ export function CatalogControls({
   count,
   children,
 }: {
+  smart: {
+    name: string;
+    values: { value: string; label: string; count: number }[];
+  }[];
   state: StorefrontFilterState;
   options: CatalogFilterOptions;
   thicknesses: string[];
@@ -48,7 +53,10 @@ export function CatalogControls({
       ),
     );
   }
-  function toggle(key: "brands" | "groups" | "thicknesses", value: string) {
+  function toggle(
+    key: "facets" | "brands" | "groups" | "thicknesses",
+    value: string,
+  ) {
     update({
       [key]: state[key].includes(value)
         ? state[key].filter((item) => item !== value)
@@ -62,10 +70,15 @@ export function CatalogControls({
     });
   }
   const hasFilters =
+    !!state.min ||
+    !!state.max ||
+    state.facets.length > 0 ||
     state.brands.length + state.groups.length + state.thicknesses.length > 0 ||
     state.inStockOnly ||
     !!state.q;
   const activeCount =
+    Number(!!state.min || !!state.max) +
+    state.facets.length +
     state.brands.length +
     state.groups.length +
     state.thicknesses.length +
@@ -73,6 +86,68 @@ export function CatalogControls({
   function filters() {
     return (
       <div className={s.filterContent}>
+        <form
+          className={s.priceRange}
+          key={state.min + "-" + state.max}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const data = new FormData(e.currentTarget);
+            update({
+              min: String(data.get("min")),
+              max: String(data.get("max")),
+            });
+          }}
+        >
+          <b>Цена, сом</b>
+          <div>
+            <input
+              name="min"
+              type="number"
+              min="0"
+              max="2147483647"
+              placeholder="От"
+              aria-label="Цена от"
+              defaultValue={state.min}
+            />
+            <input
+              name="max"
+              type="number"
+              min="0"
+              max="2147483647"
+              placeholder="До"
+              aria-label="Цена до"
+              defaultValue={state.max}
+            />
+            <button disabled={pending}>ОК</button>
+          </div>
+        </form>
+        {smart.map(({ name, values }) => (
+          <details
+            key={name}
+            className={s.smartFilter}
+            open={
+              name === "Тип товара" ||
+              values.some((v) => state.facets.includes(v.value))
+            }
+          >
+            <summary>
+              {name} · {values.length}
+            </summary>
+            <fieldset disabled={pending}>
+              {values.map(({ value, label, count }) => (
+                <label key={value}>
+                  <input
+                    type="checkbox"
+                    checked={state.facets.includes(value)}
+                    onChange={() => toggle("facets", value)}
+                  />
+                  {label}
+                  <span>{count}</span>
+                </label>
+              ))}
+            </fieldset>
+          </details>
+        ))}
         {(["brands", "groups"] as const).map(
           (key) =>
             options[key].length > 0 && (
@@ -129,6 +204,9 @@ export function CatalogControls({
             disabled={pending}
             onClick={() =>
               update({
+                min: "",
+                max: "",
+                facets: [],
                 brands: [],
                 groups: [],
                 thicknesses: [],
@@ -236,6 +314,26 @@ export function CatalogControls({
         </div>
         {hasFilters && (
           <div className={s.filterChips}>
+            {(state.min || state.max) && (
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => update({ min: "", max: "" })}
+              >
+                {state.min || 0} – {state.max || "∞"} сом <X size={14} />
+              </button>
+            )}
+            {state.facets.map((v) => (
+              <button
+                key={v}
+                type="button"
+                disabled={pending}
+                onClick={() => toggle("facets", v)}
+              >
+                {v.replace("=", " · ")}
+                <X size={14} />
+              </button>
+            ))}
             {state.q && (
               <button
                 type="button"

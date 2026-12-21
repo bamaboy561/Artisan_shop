@@ -105,11 +105,11 @@ export function LiveSearch({
   }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    navigate(
-      expanded && active >= 0 && products[active]
-        ? `/product/${products[active].slug}`
-        : catalogHref,
-    );
+    const chosen =
+      active >= 0
+        ? products[active]
+        : products.find((p) => p.sku.toLowerCase() === query.toLowerCase());
+    navigate(expanded && chosen ? "/product/" + chosen.slug : catalogHref);
   }
   function keyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing) return;

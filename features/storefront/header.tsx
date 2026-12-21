@@ -1,29 +1,28 @@
 "use client";
 
-import Link from "next/link";
+/* eslint-disable @next/next/no-html-link-for-pages,@next/next/no-img-element */
 import { usePathname } from "next/navigation";
 import {
-  ArrowRight,
-  Calculator,
+  ArrowUpRight,
   Heart,
-  Home,
+  House,
   LayoutGrid,
   MapPin,
-  Menu,
-  Search,
-  ShoppingBag,
+  Phone,
+  ShoppingCart,
+  Scissors,
   UserRound,
 } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { resolveSeason, type SeasonMode } from "@/lib/season";
 import { useCart } from "@/components/providers/cart-provider";
-import { companyContacts, primaryNavigation } from "@/lib/site-config";
-import { ArtisanLogo } from "@/components/brand/artisan-logo";
-import { StorefrontDialog } from "./controls";
+import { companyContacts } from "@/lib/site-config";
 import { LiveSearch } from "./live-search";
 import { SeasonGarland, SeasonHat, SeasonSnow } from "./season";
 import seasonStyles from "./season.module.css";
-import s from "./storefront.module.css";
+import "./showroom.css";
+import { Navigation } from "./navigation";
+const root = "";
 
 export function StorefrontHeader({
   categories,
@@ -40,28 +39,19 @@ export function StorefrontHeader({
     () => "",
   );
   const season = greeting ? { greeting } : null;
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const { itemCount } = useCart();
-  const pathname = usePathname();
-  function closeSearch() {
-    setSearchOpen(false);
-    setMenuOpen(false);
-  }
-  const featuredCategories = categories
-    .filter((category) => /^(МДФ|ЛДСП|Фурнитура)/i.test(category.name))
-    .slice(0, 3);
-  const dock = [
-    { href: "/", label: "Главная", icon: Home },
-    { href: "/catalog", label: "Каталог", icon: LayoutGrid },
-    { href: "/calculator", label: "Распил", icon: Calculator },
-    { href: "/account", label: "Кабинет", icon: UserRound },
-    {
-      href: "/cart",
-      label: `Корзина${itemCount ? ` ${itemCount}` : ""}`,
-      icon: ShoppingBag,
-    },
+
+  const { itemCount: count } = useCart();
+  const pathname = usePathname(),
+    page = pathname.split("/")[1];
+  const priority = [
+    "mdf",
+    "ldsp",
+    "furnitura",
+    "hpl-compact-plita",
+    "organizaciya-kuhni",
   ];
+  const rank = (s: string) =>
+    priority.includes(s) ? priority.indexOf(s) : 100;
   return (
     <>
       {season && (
@@ -69,148 +59,100 @@ export function StorefrontHeader({
           <span className={seasonStyles.greeting}>{season.greeting}</span>
         </div>
       )}
-      <div className={s.previewBar}>
-        <span>
-          <MapPin size={13} /> Бишкек, Кыргызстан
-        </span>
-        <Link href="/contacts">{companyContacts.hours}</Link>
-      </div>
-      <header className={s.header}>
-        <div className={`${s.container} ${s.headerMain}`}>
-          <Link
-            href="/"
-            className={`${s.wordmark} ${season ? seasonStyles.hatHost : ""}`}
-            aria-label="Artisan, главная"
-          >
-            {season && <SeasonHat />}
-            <ArtisanLogo className={s.logo} variant="horizontal" />
-            <ArtisanLogo className={s.logoCompact} variant="compact" />
-          </Link>
-          <LiveSearch key={pathname} onNavigate={closeSearch} />
-          <div className={s.headerActions}>
-            <button
-              type="button"
-              className={`${s.iconButton} ${s.mobileOnly}`}
-              aria-label="Открыть поиск"
-              aria-expanded={searchOpen}
-              title="Поиск"
-              onClick={() => setSearchOpen(!searchOpen)}
-            >
-              <Search size={23} />
-            </button>
-            <Link
-              className={`${s.iconButton} ${s.desktopOnly}`}
-              href="/account/favorites"
-              aria-label="Избранное"
-              title="Избранное"
-            >
-              <Heart size={22} />
-            </Link>
-            <Link
-              className={`${s.iconButton} ${s.desktopOnly}`}
-              href="/account"
-              aria-label="Личный кабинет"
-              title="Личный кабинет"
-            >
-              <UserRound size={22} />
-            </Link>
-            <Link
-              className={s.iconButton}
-              href="/cart"
-              aria-label={`Корзина, товаров: ${itemCount}`}
-              title="Корзина"
-            >
-              <ShoppingBag size={23} />
-              {itemCount > 0 && <b>{itemCount}</b>}
-            </Link>
-            <button
-              type="button"
-              className={`${s.iconButton} ${s.mobileOnly}`}
-              aria-label="Открыть меню"
-              title="Меню"
-              onClick={() => setMenuOpen(true)}
-            >
-              <Menu size={24} />
-            </button>
-          </div>
-        </div>
-        {searchOpen && (
-          <LiveSearch
-            key={`mobile-${pathname}`}
-            mobile
-            onNavigate={closeSearch}
-          />
-        )}
-        <nav className={s.nav} aria-label="Основная навигация">
-          <div className={s.container}>
-            <Link href="/catalog" className={s.catalogNav}>
-              <LayoutGrid size={17} /> Каталог
-            </Link>
-            {featuredCategories.map((category) => (
-              <Link key={category.slug} href={`/catalog/${category.slug}`}>
-                {category.name}
-              </Link>
-            ))}
-            <Link href="/brands">Бренды</Link>
-            <Link href="/calculator">Распил и услуги</Link>
-            <Link href="/konstruktor">Конструктор мебели</Link>
-            <a href={`tel:${companyContacts.phoneTel}`} className={s.phone}>
+      <div className="az-shop">
+        <div className="bar">
+          <div className="wrap row">
+            <a href={root + "/contacts"}>
+              <MapPin />
+              Бишкек, Кулатова 3/1
+            </a>
+            <span>{companyContacts.hours}</span>
+            <a className="cutTop" href={root + "/calculator"}>
+              <Scissors />
+              Расчёт распила <ArrowUpRight />
+            </a>
+            <a href={root + "/konstruktor"}>
+              Конструктор мебели <ArrowUpRight />
+            </a>
+            <a href={"tel:" + companyContacts.phoneTel}>
+              <Phone />
               {companyContacts.phone}
             </a>
           </div>
-        </nav>
-      </header>
+        </div>
+        <div className="mast">
+          <header className="wrap row">
+            <a
+              href="/"
+              aria-label="Artisan"
+              className={season ? seasonStyles.hatHost : undefined}
+            >
+              {season && <SeasonHat />}
+              <img
+                className="logo"
+                src="/brand/artisan-logo-horizontal.svg"
+                alt="Artisan"
+              />
+            </a>
+            <a
+              className="cta desktop"
+              aria-current={page === "catalog"}
+              href="/catalog"
+            >
+              <LayoutGrid />
+              Каталог
+            </a>
+            <div className="az-search">
+              <LiveSearch key={pathname} onNavigate={() => {}} />
+            </div>{" "}
+            <nav aria-label="Основная навигация">
+              <a className="mobile" aria-current={!page} href="/">
+                <House />
+                Главная
+              </a>
+              <a
+                className="mobile"
+                aria-current={
+                  page === "catalog" || page === "product" || page === "search"
+                }
+                href="/catalog"
+              >
+                <LayoutGrid />
+                Каталог
+              </a>
+              <a
+                aria-current={pathname === "/account/favorites"}
+                href="/account/favorites"
+              >
+                <Heart />
+                Избранное
+              </a>
+              <a href={root + "/account"}>
+                <UserRound />
+                Кабинет
+              </a>
+              <a aria-current={page === "cart"} href="/cart">
+                <ShoppingCart />
+                Корзина{count > 0 && <i>{count}</i>}
+              </a>
+            </nav>
+            <a className="mobile" href={root + "/calculator"}>
+              <Scissors />
+              Распил
+            </a>
+          </header>
+        </div>
+        <Navigation
+          categories={[...categories].sort(
+            (a, b) => rank(a.slug) - rank(b.slug),
+          )}
+        />
+      </div>
       {season && <SeasonGarland />}
       {season && pathname === "/" && <SeasonSnow />}
-      {/* В оформлении заказа и в калькуляторе внизу своя панель с итогом:
-          две панели одна над другой закрывали форму. */}
-      {pathname !== "/checkout" && pathname !== "/calculator" && (
-        <nav
-          className={`${s.mobileDock} ${s.liveDock}`}
-          aria-label="Мобильная навигация"
-        >
-          {dock.map(({ href, label, icon: Icon }) => (
-            <Link
-              key={href}
-              href={href}
-              aria-current={
-                (href === "/" ? pathname === "/" : pathname.startsWith(href))
-                  ? "page"
-                  : undefined
-              }
-            >
-              <Icon size={21} />
-              {label}
-            </Link>
-          ))}
-        </nav>
-      )}
-      <StorefrontDialog
-        open={menuOpen}
-        onClose={() => setMenuOpen(false)}
-        title="Artisan"
-      >
-        <div className={s.menuLinks}>
-          {primaryNavigation.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={() => setMenuOpen(false)}
-            >
-              {item.label}
-              <ArrowRight size={18} />
-            </Link>
-          ))}
-          <Link href="/account/favorites" onClick={() => setMenuOpen(false)}>
-            Избранное
-            <Heart size={18} />
-          </Link>
-        </div>
-      </StorefrontDialog>
     </>
   );
 }
-
 function subscribeNever() {
   return () => {};
 }

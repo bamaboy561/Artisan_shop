@@ -29,10 +29,8 @@ export async function StorefrontCatalog({
   searchParams: Record<string, string | string[] | undefined>;
   category?: CatalogCategory;
 }) {
-  const { state, options, thicknesses, pagination } = getStorefrontCatalog(
-    products,
-    searchParams,
-  );
+  const { smart, state, options, thicknesses, pagination } =
+    getStorefrontCatalog(products, searchParams);
   const basePath = category ? `/catalog/${category.slug}` : "/catalog";
   const currentHref = buildStorefrontHref(basePath, state);
   const title = category?.name ?? "Каталог";
@@ -115,6 +113,7 @@ export async function StorefrontCatalog({
         ))}
       </nav>
       <CatalogControls
+        smart={smart}
         state={state}
         options={options}
         thicknesses={thicknesses}

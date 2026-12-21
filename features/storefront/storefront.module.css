@@ -4606,3 +4606,6 @@
 .footerLinks + .footerLinks {
   margin-top: 10px;
 }
+
+.smartFilter summary{font-weight:650;cursor:pointer;padding:7px 0}.smartFilter fieldset{max-height:215px;overflow:auto}.smartFilter label{overflow-wrap:anywhere}
+.priceRange>div{display:flex;gap:5px;margin-top:6px}.priceRange input{width:0;flex:1;min-width:0;background:white;padding:7px;border:1px solid var(--pv-line);border-radius:6px}.priceRange button{color:white;background:#a33b17;padding:7px 12px;border-radius:6px}

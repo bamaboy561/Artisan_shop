@@ -1,7 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight, Drill, Ruler, Scissors } from "lucide-react";
-import { ProductImage } from "@/components/catalog/product-image";
 import { getBrandProfiles } from "@/features/brands/data";
 import {
   getPublicCategories,
@@ -9,28 +8,44 @@ import {
   getPromotionalProducts,
 } from "@/lib/server/catalog-public";
 import { getCurrentFavoriteProductSlugs } from "@/lib/server/favorites";
-import { getPublicHighlightedPromotions } from "@/lib/server/promotions-public";
+import { getPublicProductsBySlugs } from "@/lib/server/catalog-public";
 import { companyContacts } from "@/lib/site-config";
-import { StorefrontBento } from "./bento";
+import { Intro } from "./intro";
 import { StorefrontCard } from "./card";
 import s from "./storefront.module.css";
 
+const decorSlugs = [
+  "agt-supra-mat-forest-green-zelenyy-les-3027",
+  "agt-mdf-supra-mat-london-blues-london-goluboy-one",
+  "agt-mdf-supra-mat-sahara-cream-one-8mm",
+  "agt-mdf-supra-mat-pembe-papatya-rozovaya-romashka-double",
+  "dub-komi-2-75-1-83-1086-ow",
+  "dub-delano-seryy-2-75-1-83-4081-ow",
+  "seryy-temnyy-2-75-1-83-171-vl",
+  "s01-bezhevyy-grozovoy-e1-327",
+  "extravert-ldsp-s01-bezhevyy-kashemirovyy-e1",
+];
 export async function StorefrontHome() {
-  const [categories, featured, promotional, brands, favorites, promotions] =
+  const [categories, featured, promotional, brands, favorites, decors] =
     await Promise.all([
       getPublicCategories(),
       getFeaturedProducts(4),
       getPromotionalProducts(4),
       getBrandProfiles(),
       getCurrentFavoriteProductSlugs(),
-      getPublicHighlightedPromotions(),
+      getPublicProductsBySlugs(decorSlugs).catch(() => []),
     ]);
   const products = featured.length
     ? featured
     : brands.flatMap((brand) => brand.products.slice(0, 1)).slice(0, 4);
   return (
     <>
-      <StorefrontBento promotion={promotions[0]} />
+      <Intro
+        categories={categories.map(({ slug, name }) => ({ slug, name }))}
+        links={decorSlugs.map((slug) =>
+          decors.some((p) => p.slug === slug) ? "/product/" + slug : "/catalog",
+        )}
+      />
       {promotional.length > 0 && (
         <section className={`${s.section} ${s.container}`}>
           <div className={s.sectionHeading}>
@@ -51,39 +66,6 @@ export async function StorefrontHome() {
           </div>
         </section>
       )}
-      <section className={`${s.section} ${s.container}`}>
-        <div className={s.sectionHeading}>
-          <div>
-            <h2>Разделы каталога</h2>
-          </div>
-          <Link href="/catalog" className={s.textLink}>
-            Весь каталог <ArrowUpRight size={19} />
-          </Link>
-        </div>
-        <div className={s.categoryGrid}>
-          {categories.map((category, index) => (
-            <Link
-              key={category.slug}
-              href={`/catalog/${category.slug}`}
-              className={s.categoryTile}
-            >
-              <div>
-                <ProductImage
-                  src={category.coverImage}
-                  alt={category.name}
-                  fallbackLabel={category.name}
-                  fill
-                  sizes="(max-width: 600px) 50vw, 25vw"
-                  loading={index < 4 ? "eager" : undefined}
-                  className={s.cover}
-                />
-              </div>
-              <h3>{category.name}</h3>
-              <p>{category.summary}</p>
-            </Link>
-          ))}
-        </div>
-      </section>
       {products.length > 0 && (
         <section className={`${s.collectionBand}`}>
           <div className={`${s.container} ${s.section}`}>

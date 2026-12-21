@@ -146,6 +146,8 @@ test("saving a production comment cannot overwrite an automatic amount", async (
 test("quantity edits use frozen rates; legacy totals remain unchanged", async () => {
   const f = fixture();
   const inbox = loadAction("../lib/server/request-inbox.ts", {
+    "@/lib/server/file-storage": { isFileStorageConfigured: () => false },
+    "@/features/bazis/model-file": loadAction("../features/bazis/model-file.ts", {}),
     "node:fs/promises": {},
     "node:path": { default: path },
     "@/generated/prisma": {},
@@ -200,6 +202,8 @@ test("new requests save the configured labor price and snapshot together", async
     return { id: "r1", number: data.number };
   };
   const inbox = loadAction("../lib/server/request-inbox.ts", {
+    "@/lib/server/file-storage": { isFileStorageConfigured: () => false },
+    "@/features/bazis/model-file": loadAction("../features/bazis/model-file.ts", {}),
     "node:fs/promises": {},
     "node:path": { default: path },
     "@/generated/prisma": {
@@ -245,6 +249,9 @@ test("server actions let admins and the cutting manager edit prices and deny una
   let actor = { roleCode: "MANAGER", userId: "m" };
   let writes = 0;
   const actions = loadAction("../app/admin/cutting/pricing/actions.ts", {
+    "@/lib/server/operation-events": { logOperationEvent: async () => {} },
+    "@/lib/server/giblab-project-apply": {},
+    "@/lib/server/giblab-preview": { getWorkshopPreview: async () => null },
     "next/navigation": {
       redirect: (url) => {
         throw new Error(`redirect:${url}`);
@@ -341,6 +348,9 @@ test("site prices: admin and cutting-manager edits reach the calculator, broken 
   let saved;
   let actor = { roleCode: "MANAGER", userId: "m" };
   const actions = loadAction("../app/admin/cutting/pricing/actions.ts", {
+    "@/lib/server/operation-events": { logOperationEvent: async () => {} },
+    "@/lib/server/giblab-project-apply": {},
+    "@/lib/server/giblab-preview": { getWorkshopPreview: async () => null },
     "next/navigation": {
       redirect: (url) => {
         throw new Error(`redirect:${url}`);
@@ -584,6 +594,8 @@ test("new request total includes drilling; reprice keeps it and saves edits", as
     return { id: "r1", number: data.number };
   };
   const inbox = loadAction("../lib/server/request-inbox.ts", {
+    "@/lib/server/file-storage": { isFileStorageConfigured: () => false },
+    "@/features/bazis/model-file": loadAction("../features/bazis/model-file.ts", {}),
     "node:fs/promises": {},
     "node:path": { default: path },
     "@/generated/prisma": {
@@ -656,6 +668,8 @@ test("site requests are priced by site prices, as the client saw them", async ()
     return { id: "r1", number: data.number };
   };
   const inbox = loadAction("../lib/server/request-inbox.ts", {
+    "@/lib/server/file-storage": { isFileStorageConfigured: () => false },
+    "@/features/bazis/model-file": loadAction("../features/bazis/model-file.ts", {}),
     "node:fs/promises": {},
     "node:path": { default: path },
     "@/generated/prisma": {
