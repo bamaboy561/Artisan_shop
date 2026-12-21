@@ -71,8 +71,8 @@ test("метраж кромки материала: по лентам Базис
     row({
       quantity: 2,
       edgeBands: [
-        { material: "Кромка ПВХ Кашемир 1/22", thickness: 1, mm: 1257.1 },
-        { material: "Кромка ПВХ Кашемир 2/22", thickness: 2, mm: 300 },
+        { material: "Кромка ПВХ Кашемир 1/22", thickness: 1, mm: 2514.2 },
+        { material: "Кромка ПВХ Кашемир 2/22", thickness: 2, mm: 600 },
       ],
     }),
     row({

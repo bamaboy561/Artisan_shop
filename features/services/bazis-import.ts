@@ -18,8 +18,8 @@ export type BazisImportRow = {
   quantity: number;
   edgedLengthSides: number;
   edgedWidthSides: number;
-  // Кромка одной детали по лентам из Базиса, мм (длина по контуру, дуги
-  // по дуге). Без неё метраж считается по сторонам детали.
+  // Кромка всех деталей строки по лентам из Базиса, мм (длина по контуру,
+  // дуги по дуге). Без неё метраж считается по сторонам детали.
   edgeBands?: Array<{ material: string; thickness: number | null; mm: number }>;
   complexContour: boolean;
   textured?: boolean;
@@ -154,7 +154,7 @@ export function groupBazisRowsByMaterial(
     if (row.complexContour) group.complexCount += row.quantity;
     if (row.edgeBands) {
       for (const band of row.edgeBands) {
-        const meters = (band.mm * row.quantity) / 1000;
+        const meters = band.mm / 1000;
         group.edgeMeters += meters;
         group.edgeBands.push({
           material: band.material,

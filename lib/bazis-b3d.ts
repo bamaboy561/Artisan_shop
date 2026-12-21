@@ -131,7 +131,9 @@ export type BazisPartRow = {
   edgedLengthSides: number;
   edgedWidthSides: number;
   edgeMaterial: string;
-  // Кромка одной детали по лентам (материал и толщина из Базиса), мм.
+  // Кромка всех деталей строки по лентам (материал и толщина из Базиса),
+  // мм. Суммируется по каждой детали: у одинаковых по размеру деталей
+  // ленты и дуги могут отличаться.
   edgeBands: BazisEdgeBand[];
   complexContour: boolean;
   textured: boolean;
@@ -1065,8 +1067,16 @@ function holesKey(holes: BazisPartHole[]) {
     .join(";");
 }
 
-function panelEdgeBands(edges: BazisEdge[]): BazisEdgeBand[] {
-  const bands = new Map<string, BazisEdgeBand>();
+function panelEdgeBands(
+  edges: BazisEdge[],
+  start: BazisEdgeBand[] = [],
+): BazisEdgeBand[] {
+  const bands = new Map<string, BazisEdgeBand>(
+    start.map((band) => [
+      `${band.material}\u0000${band.thickness ?? ""}`,
+      { ...band },
+    ]),
+  );
   for (const edge of edges) {
     const key = `${edge.material}\u0000${edge.thickness ?? ""}`;
     const band = bands.get(key) ?? {
@@ -1113,6 +1123,7 @@ export function groupBazisPanels(panels: BazisPanel[]): BazisPartRow[] {
 
     if (existing) {
       existing.quantity += 1;
+      existing.edgeBands = panelEdgeBands(panel.edges, existing.edgeBands);
       existing.holes += panel.holes;
       for (const [diameter, count] of Object.entries(panel.drill ?? {})) {
         existing.drill[diameter] = (existing.drill[diameter] ?? 0) + count;
