@@ -1144,3 +1144,24 @@ model OperationEvent {
   @@index([entityType, entityId, isVisibleToClient, createdAt])
   @@index([actorId, createdAt])
 }
+
+// Лог ведут триггеры из prisma/sql/pre-push/product-history.sql.
+// Снимки остаются доступными после удаления товара и учётной записи.
+model ProductChange {
+  id       BigInt   @id @default(autoincrement())
+  batch    String
+  pid      String
+  sku      String
+  title    String
+  field    String
+  prior    Json
+  result   Json
+  actor    String
+  origin   String
+  atTime   DateTime @default(dbgenerated("clock_timestamp()")) @map("at_time") @db.Timestamptz(6)
+  reversed String?
+
+  @@unique([batch, pid, field])
+  @@index([pid, field, id(sort: Desc)], map: "product_change_field")
+  @@index([atTime(sort: Desc)], map: "product_change_recent")
+}

@@ -1,4 +1,6 @@
 "use server";
+import { allowed,permissions } from "@/features/admin/product-table/rights-store";
+import { recorded, tag } from "@/features/admin/product-table/actor";
 
 import { setStaffAccountAccessAction } from "@/app/admin/staff/actions";
 import { syncRequestById } from "@/lib/server/request-sync";
@@ -1631,7 +1633,7 @@ export async function createCategoryAction(formData: FormData) {
     return;
   }
 
-  await ensureAdminAccess();
+  if (!await allowed(getDb(), (await ensureAdminAccess()).userId, "edit")) redirect("/admin/products/table");
 
   const name = getString(formData, "name");
 
@@ -1669,7 +1671,7 @@ export async function createCategoryAction(formData: FormData) {
 
 export async function updateCategoryKindAction(formData: FormData) {
   if (!hasDatabaseUrl()) return;
-  await ensureAdminAccess();
+  if (!await allowed(getDb(), (await ensureAdminAccess()).userId, "edit")) redirect("/admin/products/table");
 
   const id = getString(formData, "id");
   const kindRaw = getString(formData, "kind");
@@ -1691,7 +1693,7 @@ export async function updateCategoryAction(formData: FormData) {
     return;
   }
 
-  await ensureAdminAccess();
+  if (!await allowed(getDb(), (await ensureAdminAccess()).userId, "edit")) redirect("/admin/products/table");
 
   const id = getString(formData, "id");
   const name = getString(formData, "name");
@@ -1749,7 +1751,7 @@ export async function deleteCategoryAction(formData: FormData) {
     return;
   }
 
-  await ensureAdminAccess();
+  if (!await allowed(getDb(), (await ensureAdminAccess()).userId, "edit")) redirect("/admin/products/table");
 
   const id = getString(formData, "id");
 
@@ -1783,7 +1785,7 @@ export async function createBrandAction(formData: FormData) {
     return;
   }
 
-  await ensureAdminAccess();
+  if (!await allowed(getDb(), (await ensureAdminAccess()).userId, "edit")) redirect("/admin/products/table");
 
   const name = getString(formData, "name");
   const slug = normalizeBrandSlug(getString(formData, "slug"));
@@ -1819,7 +1821,7 @@ export async function updateBrandAction(formData: FormData) {
     return;
   }
 
-  await ensureAdminAccess();
+  if (!await allowed(getDb(), (await ensureAdminAccess()).userId, "edit")) redirect("/admin/products/table");
 
   const id = getString(formData, "id");
   const name = getString(formData, "name");
@@ -1865,7 +1867,7 @@ export async function deleteBrandAction(formData: FormData) {
     return;
   }
 
-  await ensureAdminAccess();
+  if (!await allowed(getDb(), (await ensureAdminAccess()).userId, "edit","bulk")) redirect("/admin/products/table");
 
   const id = getString(formData, "id");
 
@@ -1894,7 +1896,8 @@ export async function createProductAction(formData: FormData) {
     return;
   }
 
-  await ensureAdminAccess();
+  const historyActor = (await ensureAdminAccess()).userId;
+  if (!await allowed(getDb(),historyActor,"edit","price","stock")) redirect("/admin/products/table");
 
   const name = getString(formData, "name");
   const categoryId = getString(formData, "categoryId");
@@ -1957,7 +1960,7 @@ export async function createProductAction(formData: FormData) {
   );
   const imageUrls = await resolveProductImageUrls(formData, slug);
 
-  const createdProduct = await db.product.create({
+  const createdProduct = await recorded(db, historyActor, "Создание", db.product.create({
     data: {
       name,
       slug,
@@ -2020,7 +2023,7 @@ export async function createProductAction(formData: FormData) {
             }
           : undefined,
     },
-  });
+  }));
 
   const pendingItemId = getString(formData, "pendingItemId");
   if (pendingItemId) {
@@ -2040,7 +2043,8 @@ export async function deleteProductAction(formData: FormData) {
     return;
   }
 
-  await ensureAdminAccess();
+  const historyActor = (await ensureAdminAccess()).userId;
+  if (!await allowed(getDb(),historyActor,"edit","price","stock")) redirect("/admin/products/table");
 
   const id = getString(formData, "id");
 
@@ -2052,6 +2056,7 @@ export async function deleteProductAction(formData: FormData) {
   await ensureProductBundleItemsTable(db);
 
   await db.$transaction([
+    tag(db,historyActor,"Удаление"),
     db.favorite.deleteMany({ where: { productId: id } }),
     db.productImage.deleteMany({ where: { productId: id } }),
     db.productAttribute.deleteMany({ where: { productId: id } }),
@@ -2080,7 +2085,8 @@ export async function duplicateProductAction(formData: FormData) {
     return;
   }
 
-  await ensureAdminAccess();
+  const historyActor = (await ensureAdminAccess()).userId;
+  if (!await allowed(getDb(),historyActor,"edit","price","stock")) redirect("/admin/products/table");
 
   const id = getString(formData, "id");
 
@@ -2106,7 +2112,7 @@ export async function duplicateProductAction(formData: FormData) {
   const name = `${source.name} (копия)`;
   const slug = await getUniqueProductSlug(db, `${source.slug}-kopiya`);
   const sku = await getUniqueProductSku(db, `${source.sku}-copy`);
-  const copy = await db.product.create({
+  const copy = await recorded(db, historyActor, "Копия", db.product.create({
     data: {
       name,
       slug,
@@ -2152,7 +2158,7 @@ export async function duplicateProductAction(formData: FormData) {
       },
     },
     select: { id: true },
-  });
+  }));
 
   revalidateAdminCatalog();
   redirect(`/admin/products/${copy.id}?notice=copied`);
@@ -2163,7 +2169,9 @@ export async function updateProductAction(formData: FormData) {
     return;
   }
 
-  await ensureAdminAccess();
+  const historyActor = (await ensureAdminAccess()).userId;
+  const {rights}=await permissions(getDb(),historyActor);
+  if (!rights.edit) redirect("/admin/products/table");
 
   const id = getString(formData, "id");
   const status = getString(formData, "status");
@@ -2174,7 +2182,8 @@ export async function updateProductAction(formData: FormData) {
     return;
   }
 
-  await getDb().product.update({
+  const db = getDb();
+  await recorded(db, historyActor, "Карточка", db.product.update({
     where: { id },
     data: {
       status:
@@ -2183,8 +2192,7 @@ export async function updateProductAction(formData: FormData) {
       orderMode:
         Object.values(ProductOrderMode).find((item) => item === orderMode) ??
         ProductOrderMode.REQUEST_PRICE,
-      inventoryStatus:
-        Object.values(InventoryStatus).find(
+      inventoryStatus: !rights.stock ? undefined : Object.values(InventoryStatus).find(
           (item) => item === inventoryStatus,
         ) ?? InventoryStatus.ON_REQUEST,
       calculatorMaterialId: getOptionalString(formData, "calculatorMaterialId"),
@@ -2194,7 +2202,7 @@ export async function updateProductAction(formData: FormData) {
       ),
       isFeatured: getString(formData, "isFeatured") === "on",
     },
-  });
+  }));
 
   revalidateAdminCatalog();
 }
@@ -2204,7 +2212,9 @@ export async function updateProductDetailsAction(formData: FormData) {
     return;
   }
 
-  await ensureAdminAccess();
+  const historyActor = (await ensureAdminAccess()).userId;
+  const {rights}=await permissions(getDb(),historyActor);
+  if (!rights.edit) redirect("/admin/products/table");
 
   const id = getString(formData, "id");
   const name = getString(formData, "name");
@@ -2282,6 +2292,7 @@ export async function updateProductDetailsAction(formData: FormData) {
           : { increment: submittedStock - initialStock };
 
   await db.$transaction(async (tx) => {
+    await tag(tx,historyActor,"Карточка");
     await tx.product.update({
       where: { id },
       data: {
@@ -2310,9 +2321,9 @@ export async function updateProductDetailsAction(formData: FormData) {
         calculatorSheetPresetId: ifSubmitted("calculatorSheetPresetId", () =>
           getOptionalString(formData, "calculatorSheetPresetId"),
         ),
-        price: getOptionalInt(formData, "price"),
-        compareAtPrice: getOptionalInt(formData, "compareAtPrice"),
-        stockQuantity: stockQuantityUpdate,
+        price: !rights.price ? undefined : getOptionalInt(formData, "price"),
+        compareAtPrice: !rights.price ? undefined : getOptionalInt(formData, "compareAtPrice"),
+        stockQuantity: rights.stock ? stockQuantityUpdate : undefined,
         seoTitle: getOptionalString(formData, "seoTitle"),
         seoDescription: getOptionalString(formData, "seoDescription"),
         status:
@@ -2321,8 +2332,7 @@ export async function updateProductDetailsAction(formData: FormData) {
         orderMode:
           Object.values(ProductOrderMode).find((item) => item === orderMode) ??
           ProductOrderMode.REQUEST_PRICE,
-        inventoryStatus:
-          Object.values(InventoryStatus).find(
+        inventoryStatus: !rights.stock ? undefined : Object.values(InventoryStatus).find(
             (item) => item === inventoryStatus,
           ) ?? InventoryStatus.ON_REQUEST,
         isFeatured: getString(formData, "isFeatured") === "on",
@@ -2381,7 +2391,9 @@ export async function importProductsFromExcelAction(formData: FormData) {
     return;
   }
 
-  await ensureAdminAccess();
+  const historyActor = (await ensureAdminAccess()).userId;
+  if (!await allowed(getDb(),historyActor,"edit","price","stock","bulk")) redirect("/admin/products/table");
+  const historyBatch = crypto.randomUUID();
 
   const file = getFileList(formData, "productsFile")[0];
 
@@ -2742,10 +2754,10 @@ export async function importProductsFromExcelAction(formData: FormData) {
           };
         }
 
-        await db.product.update({
+        await recorded(db, historyActor, "Импорт Excel", db.product.update({
           where: { id: existingProduct.id },
           data: updateData,
-        });
+        }), historyBatch);
         if (imageUrl) {
           const [sameImage, lastImage] = await Promise.all([
             db.productImage.findFirst({
@@ -2760,14 +2772,14 @@ export async function importProductsFromExcelAction(formData: FormData) {
           ]);
 
           if (!sameImage) {
-            await db.productImage.create({
+            await recorded(db, historyActor, "Импорт Excel", db.productImage.create({
               data: {
                 productId: existingProduct.id,
                 url: imageUrl,
                 alt: row.name || existingProduct.name,
                 sortOrder: (lastImage?.sortOrder ?? 0) + 10,
               },
-            });
+            }), historyBatch);
           }
         }
         updated += 1;
@@ -2810,10 +2822,10 @@ export async function importProductsFromExcelAction(formData: FormData) {
             : undefined,
       };
 
-      const product = await db.product.create({
+      const product = await recorded(db, historyActor, "Импорт Excel", db.product.create({
         data: createData,
         select: { id: true, sku: true, slug: true },
-      });
+      }), historyBatch);
       const createdProduct = { ...product, name: productName };
       const createdNameKey = normalizeImportLookup(productName);
 
@@ -2882,10 +2894,11 @@ export async function bulkUpdateProductsAction(formData: FormData) {
     return;
   }
 
-  await ensureAdminAccess();
+  const historyActor = (await ensureAdminAccess()).userId;
 
   const productIds = Array.from(new Set(getStringList(formData, "productIds")));
   const bulkAction = getString(formData, "bulkAction");
+  if (!await allowed(getDb(),historyActor,"bulk",bulkAction==="price-percent"?"price":"edit")) redirect("/admin/products/table");
 
   if (productIds.length === 0 || !bulkAction) {
     return;
@@ -2895,52 +2908,52 @@ export async function bulkUpdateProductsAction(formData: FormData) {
 
   switch (bulkAction) {
     case "publish":
-      await db.product.updateMany({
+      await recorded(db, historyActor, "Групповая правка", db.product.updateMany({
         where: { id: { in: productIds } },
         data: { status: ProductStatus.ACTIVE },
-      });
+      }));
       break;
     case "move-to-draft":
-      await db.product.updateMany({
+      await recorded(db, historyActor, "Групповая правка", db.product.updateMany({
         where: { id: { in: productIds } },
         data: { status: ProductStatus.DRAFT },
-      });
+      }));
       break;
     case "archive":
-      await db.product.updateMany({
+      await recorded(db, historyActor, "Групповая правка", db.product.updateMany({
         where: { id: { in: productIds } },
         data: { status: ProductStatus.ARCHIVED },
-      });
+      }));
       break;
     case "feature":
-      await db.product.updateMany({
+      await recorded(db, historyActor, "Групповая правка", db.product.updateMany({
         where: { id: { in: productIds } },
         data: { isFeatured: true },
-      });
+      }));
       break;
     case "unfeature":
-      await db.product.updateMany({
+      await recorded(db, historyActor, "Групповая правка", db.product.updateMany({
         where: { id: { in: productIds } },
         data: { isFeatured: false },
-      });
+      }));
       break;
     case "set-cart":
-      await db.product.updateMany({
+      await recorded(db, historyActor, "Групповая правка", db.product.updateMany({
         where: { id: { in: productIds } },
         data: { orderMode: ProductOrderMode.CART },
-      });
+      }));
       break;
     case "set-request-price":
-      await db.product.updateMany({
+      await recorded(db, historyActor, "Групповая правка", db.product.updateMany({
         where: { id: { in: productIds } },
         data: { orderMode: ProductOrderMode.REQUEST_PRICE },
-      });
+      }));
       break;
     case "set-service":
-      await db.product.updateMany({
+      await recorded(db, historyActor, "Групповая правка", db.product.updateMany({
         where: { id: { in: productIds } },
         data: { orderMode: ProductOrderMode.SERVICE },
-      });
+      }));
       break;
     case "price-percent": {
       // Изменение цены на процент: +10 дороже на 10%, -5 дешевле на 5%.
@@ -2956,7 +2969,7 @@ export async function bulkUpdateProductsAction(formData: FormData) {
       });
 
       await db.$transaction(
-        priced.map((product) =>
+        [tag(db,historyActor,"Групповая правка"), ...priced.map((product) =>
           db.product.update({
             where: { id: product.id },
             data: {
@@ -2966,7 +2979,7 @@ export async function bulkUpdateProductsAction(formData: FormData) {
               ),
             },
           }),
-        ),
+        )],
       );
       break;
     }
@@ -2983,10 +2996,10 @@ export async function bulkUpdateProductsAction(formData: FormData) {
         return;
       }
 
-      await db.product.updateMany({
+      await recorded(db, historyActor, "Групповая правка", db.product.updateMany({
         where: { id: { in: productIds } },
         data: { categoryId: category.id },
-      });
+      }));
       break;
     }
     case "set-brand": {
@@ -3002,10 +3015,10 @@ export async function bulkUpdateProductsAction(formData: FormData) {
         return;
       }
 
-      await db.product.updateMany({
+      await recorded(db, historyActor, "Групповая правка", db.product.updateMany({
         where: { id: { in: productIds } },
         data: { brandId: brand.id },
-      });
+      }));
       break;
     }
     default:

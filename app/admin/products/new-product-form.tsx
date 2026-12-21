@@ -1,5 +1,6 @@
 "use client";
 
+import { ManufacturerReview } from "@/features/admin/manufacturer/review";
 import { upload } from "@vercel/blob/client";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 
@@ -629,6 +630,11 @@ export function NewProductForm({
   const isEdit = Boolean(defaults);
   const allowServerSubmitRef = useRef(false);
   const isUploadingImagesRef = useRef(false);
+  const [supplierSku, setSupplierSku] = useState(
+    defaults?.sku ?? prefill?.sku ?? "",
+  );
+  const [attributes, setAttributes] = useState(defaults?.attributesText ?? "");
+  const [appliedSku, setAppliedSku] = useState("");
   const [name, setName] = useState(defaults?.name ?? prefill?.name ?? "");
   const [categoryId, setCategoryId] = useState(defaults?.categoryId ?? "");
   const [brandId, setBrandId] = useState(defaults?.brandId ?? "");
@@ -901,6 +907,7 @@ export function NewProductForm({
             }
           >
             <GeneratedSkuInput
+              onManualSku={setSupplierSku}
               defaultValue={defaults?.sku ?? prefill?.sku ?? undefined}
               compact={compact}
               hideHelp={compact}
@@ -994,6 +1001,28 @@ export function NewProductForm({
         </div>
       </CompactPanel>
 
+      {appliedSku && appliedSku !== supplierSku && (
+        <p role="alert">
+          Артикул изменён. Проверьте внесённые ранее фото и характеристики для{" "}
+          {appliedSku}.
+        </p>
+      )}
+      <ManufacturerReview
+        key={supplierSku}
+        sku={supplierSku}
+        name={name}
+        category={selectedCategory?.name ?? ""}
+        brands={brands}
+        brandId={brandId}
+        images={imageUrlFields}
+        attributes={attributes}
+        apply={(next) => {
+          setAppliedSku(supplierSku);
+          setBrandId(next.brandId);
+          setImageUrlFields(next.images);
+          setAttributes(next.attributes);
+        }}
+      />
       <CompactPanel title="Сборка комплекта">
         <BundleCatalogPicker
           products={bundleProductOptions}
@@ -1251,7 +1280,8 @@ export function NewProductForm({
             name="attributes"
             rows={4}
             placeholder={"Цвет: Кашемир\nПоверхность: Матовая\nТолщина: 16 мм"}
-            defaultValue={defaults?.attributesText ?? ""}
+            value={attributes}
+            onChange={(event) => setAttributes(event.target.value)}
           />
         </FieldLabel>
       </CompactDetails>

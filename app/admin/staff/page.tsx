@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { KeyRound, Search, ShieldCheck, UserRoundCog } from "lucide-react";
 
 import {
@@ -415,6 +416,9 @@ export default async function StaffPage({ searchParams }: StaffPageProps) {
             descriptionClassName="max-w-3xl text-sm leading-6"
           />
         </div>
+        {session.roleCode === RoleCode.SUPER_ADMIN && (
+          <Link href="/admin/products/permissions" className="mt-4 inline-block rounded-lg border px-4 py-2 text-sm font-semibold">Права на товары</Link>
+        )}
       </section>
 
       {notice ? (

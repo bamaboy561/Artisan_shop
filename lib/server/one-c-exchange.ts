@@ -1,3 +1,4 @@
+import { recorded } from "@/features/admin/product-table/actor";
 import "server-only";
 
 import { getUnpaidReservedQuantities } from "@/lib/server/inventory-reservations";
@@ -260,6 +261,7 @@ export async function syncOneCProducts(
   input: z.output<typeof oneCProductSyncSchema>,
 ) {
   const db = getDb();
+  const historyBatch = crypto.randomUUID();
   const skuKeys = input.products.map((product) =>
     product.sku.trim().toLocaleLowerCase("ru-RU"),
   );
@@ -337,10 +339,10 @@ export async function syncOneCProducts(
       continue;
     }
 
-    await db.product.update({
+    await recorded(db,"system","Обмен 1С",db.product.update({
       where: { id: product.id },
       data: updateData,
-    });
+    }),historyBatch);
     updated += 1;
 
     revalidatePath(`/product/${product.slug}`);

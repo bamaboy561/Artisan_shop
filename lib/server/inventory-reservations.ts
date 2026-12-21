@@ -1,3 +1,4 @@
+import { tag } from "@/features/admin/product-table/actor";
 import {
   InventoryStatus,
   OrderStatus,
@@ -137,6 +138,7 @@ export async function reserveInventoryItems(
   items: InventoryReservationItem[],
   options: ReservationOptions = {},
 ) {
+  if(items.length) await tag(tx,"system","Резерв заказа");
   for (const item of aggregateItems(items).values()) {
     const availabilityWhere = options.requireOnlineAvailability
       ? {
@@ -194,6 +196,7 @@ export async function releaseInventoryItems(
   tx: Prisma.TransactionClient,
   items: InventoryReservationItem[],
 ) {
+  if(items.length) await tag(tx,"system","Резерв заказа");
   for (const item of aggregateItems(items).values()) {
     const released = await tx.product.updateMany({
       where: {

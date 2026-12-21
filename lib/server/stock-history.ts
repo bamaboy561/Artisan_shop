@@ -1,3 +1,6 @@
+import {permissions} from "@/features/admin/product-table/rights-store";
+import {fieldRight} from "@/features/admin/product-table/rights";
+import { tag } from "@/features/admin/product-table/actor";
 import type { InventoryStatus, PrismaClient } from "@/generated/prisma";
 import type { SavedStockLink } from "@/lib/server/stock-pending";
 import { ensureStockPendingItemsTable } from "@/lib/server/stock-pending-schema";
@@ -77,7 +80,8 @@ export async function getStockImportHistory(
 
 // Возвращает товарам значения до загрузки. Товар, который после неё уже
 // поменяли (заказ, ручная правка, новая загрузка), не трогаем.
-export async function undoStockImport(db: PrismaClient, id: string) {
+export async function undoStockImport(db: PrismaClient, id: string, actor="system") {
+  const historyBatch=crypto.randomUUID();
   await ensureStockPendingItemsTable(db);
   const log = await db.stockImportLog.findUnique({ where: { id } });
   if (!log || log.undoneAt) return null;
@@ -92,18 +96,22 @@ export async function undoStockImport(db: PrismaClient, id: string) {
   const links = (Array.isArray(log.links) ? log.links : []) as
     | SavedStockLink[]
     | [];
+  const {rights}=await permissions(db,actor);
+  if (!rights.undo || !rights.bulk || (links.length && !rights.stock) ||
+      changes.some(change=>Object.keys({...change.before,...change.after}).some(key=>!rights[fieldRight(key)]))) return null;
   let restored = 0;
   let skipped = 0;
   for (let offset = 0; offset < changes.length; offset += 100) {
     const batch = changes.slice(offset, offset + 100);
-    const results = await db.$transaction(
-      batch.map((change) =>
+    const [, ...results] = await db.$transaction([
+      tag(db,actor,"Отмена остатков",historyBatch),
+      ...batch.map((change) =>
         db.product.updateMany({
           where: { id: change.productId, ...change.after },
           data: change.before,
         }),
       ),
-    );
+    ]);
     for (const result of results) {
       if (result.count) restored += 1;
       else skipped += 1;

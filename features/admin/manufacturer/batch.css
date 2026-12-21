@@ -1,0 +1,402 @@
+.mass {
+  max-width: 1160px;
+  margin: auto;
+  padding: 18px 3% 55px;
+  color: #232722;
+  font:
+    14px/1.45 Arial,
+    sans-serif;
+}
+.mass * {
+  box-sizing: border-box;
+}
+.mass button,
+.mass select,
+.mass input {
+  font: inherit;
+  color: inherit;
+}
+.mass button,
+.mass select,
+.mass summary,
+.mass input[type="checkbox"] {
+  cursor: pointer;
+}
+.mass button,
+.mass header,
+.mass summary,
+.mass-title,
+.mass-tools,
+.mass-tools label,
+.mass-line,
+.mass aside,
+.mass nav {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mass button {
+  border: 0;
+  background: none;
+  padding: 9px;
+  font-weight: 600;
+  gap: 7px;
+  justify-content: center;
+}
+.mass button:hover,
+.mass a:hover {
+  color: #bb4724;
+}
+.mass header {
+  color: #746f66;
+  font-size: 13px;
+  border-bottom: 1px solid #deddd6;
+  padding-bottom: 14px;
+}
+.mass header strong {
+  font-size: 26px;
+  color: #222;
+  letter-spacing: -1px;
+}
+.mass header strong span,
+.mass-info a {
+  color: #ba4723;
+}
+.mass header b {
+  margin-left: auto;
+  color: #276250;
+  background: #e2eee7;
+  border-radius: 20px;
+  padding: 5px 12px;
+  font-size: 12px;
+}
+.mass header a {
+  color: inherit;
+  text-decoration: none;
+}
+.mass-title {
+  justify-content: space-between;
+  margin: 28px 0 20px;
+}
+.mass h1 {
+  font-size: clamp(26px, 3vw, 36px);
+  letter-spacing: -1px;
+  margin: 0;
+  line-height: 1.2;
+  font-weight: 650;
+}
+.mass p {
+  margin: 6px 0 0;
+  color: #686b64;
+}
+.mass button.mass-go {
+  background: #c64d24;
+  border-radius: 10px;
+  padding: 15px 19px;
+  color: white;
+  white-space: nowrap;
+}
+.mass button.mass-go:hover {
+  background: #ad3e19;
+}
+.mass button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.mass aside {
+  background: #e1efe5;
+  flex-wrap: wrap;
+  padding: 7px 16px;
+  border-radius: 10px;
+  color: #236349;
+  margin-bottom: 16px;
+}
+.mass-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 22px;
+}
+.mass-stats button,
+.mass-panel {
+  border: 1px solid #e3e2dc;
+  background: white;
+  border-radius: 14px;
+}
+.mass-stats button {
+  text-align: left;
+  justify-content: start;
+  color: #686b64;
+  font-size: 13px;
+  font-weight: 400;
+  gap: 14px;
+  padding: 16px;
+}
+.mass-stats button.chosen {
+  background: #24382f;
+  color: white;
+  border-color: #24382f;
+}
+.mass-stats svg {
+  color: #c84e25;
+}
+.mass-stats .chosen svg {
+  color: #f7b393;
+}
+.mass-stats strong {
+  display: block;
+  font-size: 26px;
+  line-height: 1.15;
+  color: #242a25;
+  margin-top: 3px;
+}
+.mass-stats .chosen strong {
+  color: white;
+}
+.mass nav {
+  padding: 0 16px;
+  border-bottom: 1px solid #eee;
+  overflow: auto;
+  gap: 8px;
+}
+.mass nav button {
+  white-space: nowrap;
+  font-size: 13px;
+  padding: 17px 8px;
+  color: #676c66;
+  border-bottom: 2px solid transparent;
+}
+.mass nav button[aria-pressed="true"] {
+  color: #bc431f;
+  border-color: currentColor;
+}
+.mass small {
+  font-size: 12px;
+  color: #747971;
+  font-weight: 400;
+}
+.mass-tools {
+  padding: 16px 20px 4px;
+}
+.mass-tools label,
+.mass-tools select {
+  border-radius: 8px;
+  border: 1px solid #deded8;
+  padding: 0 12px;
+  height: 40px;
+  min-width: 0;
+}
+.mass-tools label {
+  flex: 1;
+}
+.mass-tools input {
+  border: none;
+  background: none;
+  width: 100%;
+  min-width: 0;
+}
+.mass-tools select {
+  background: white;
+  min-width: 180px;
+}
+.mass p.mass-note {
+  padding: 6px 20px 14px;
+  font-size: 13px;
+}
+.mass-line {
+  padding: 0 20px;
+  border-top: 1px solid #efefeb;
+  align-items: flex-start;
+}
+.mass-line:hover {
+  background: #fbfaf7;
+}
+.mass-line input {
+  accent-color: #245744;
+  width: 16px;
+  height: 16px;
+  margin: 27px 0 0;
+}
+.mass details {
+  flex: 1;
+  min-width: 0;
+}
+.mass summary {
+  list-style: none;
+  min-height: 70px;
+  padding: 10px 0;
+}
+.mass summary::-webkit-details-marker {
+  display: none;
+}
+.mass-img {
+  background: center/contain no-repeat white;
+  width: 50px;
+  height: 50px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+.mass-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.mass-name small {
+  display: block;
+  margin-top: 4px;
+}
+.mass-tag {
+  font-size: 12px;
+  color: #36604f;
+  background: #edf4ef;
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+.mass-info {
+  padding: 14px;
+  background: #f6f6f2;
+  border-radius: 10px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.mass-info a {
+  display: inline-flex;
+  align-items: center;
+  margin: 2px 10px 5px 0;
+}
+.mass-info > div {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr 1fr;
+  gap: 6px;
+  border-top: 1px solid #e1e3de;
+  padding: 7px 0;
+}
+.mass-more {
+  margin: 12px auto;
+}
+@media (max-width: 820px) {
+  .mass-stats {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .mass-stats button {
+    padding: 10px;
+    gap: 7px;
+    font-size: 12px;
+  }
+  .mass-title,
+  .mass-tools,
+  .mass summary,
+  .mass header {
+    flex-wrap: wrap;
+  }
+  .mass header {
+    gap: 5px;
+  }
+  .mass header b {
+    font-size: 10px;
+  }
+  .mass-tools label {
+    flex-basis: 100%;
+  }
+  .mass-tools select {
+    flex: 1;
+    min-width: 0;
+  }
+  .mass-line,
+  .mass-tools {
+    padding-inline: 10px;
+  }
+  .mass-name {
+    flex-basis: 65%;
+  }
+  .mass summary {
+    gap: 6px;
+  }
+  .mass summary svg {
+    margin-left: auto;
+  }
+  .mass-go {
+    width: 100%;
+  }
+  .mass h1 {
+    font-size: 27px;
+  }
+  .mass-info {
+    font-size: 12px;
+  }
+  .mass nav {
+    padding: 0 8px;
+  }
+}
+
+.audit-controls {
+  margin: 0 0 16px;
+  background: white;
+  border: 1px solid #deded8;
+  border-radius: 12px;
+  padding: 12px 16px;
+}
+.mass .audit-actions,
+.mass .audit-entry,
+.mass dialog footer,
+.mass dialog li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.audit-controls details {
+  flex: 1;
+  min-width: 230px;
+}
+.mass .audit-controls summary {
+  min-height: 38px;
+  font-weight: bold;
+}
+.audit-entry {
+  font-size: 13px;
+  border-top: 1px solid #eee;
+}
+.mass dialog {
+  margin: auto;
+  background: #fff;
+  padding: 24px;
+  border-radius: 18px;
+  border: none;
+  color: inherit;
+  max-width: min(450px, 94vw);
+  width: 100%;
+}
+.mass dialog::backdrop {
+  background: #18231dad;
+}
+.mass dialog h2 {
+  font-size: 21px;
+  margin: 0 0 12px;
+  font-weight: bold;
+}
+.mass dialog ul {
+  padding: 0;
+  margin: 16px 0;
+}
+.mass dialog li {
+  border-bottom: 1px solid #eee;
+  padding: 8px 0;
+}
+.mass dialog footer {
+  margin-top: 20px;
+}
+.mass dialog [role="alert"] {
+  color: #a13014;
+}
+.mass .mass-panel nav {
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.mass .mass-panel nav button {
+  padding: 12px 7px;
+}

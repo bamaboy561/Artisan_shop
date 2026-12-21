@@ -140,6 +140,7 @@ export function GeneratedSlugInput({
 }
 
 type GeneratedSkuInputProps = {
+  onManualSku?: (value: string) => void;
   className?: string;
   compact?: boolean;
   defaultValue?: string | null;
@@ -152,6 +153,7 @@ type GeneratedSkuInputProps = {
 };
 
 export function GeneratedSkuInput({
+  onManualSku,
   className,
   compact = false,
   defaultValue,
@@ -181,6 +183,7 @@ export function GeneratedSkuInput({
           type="button"
           onClick={() => {
             setIsManual(false);
+            onManualSku?.("");
             setManualValue("");
           }}
           className="text-xs font-medium text-[var(--accent)]"
@@ -199,6 +202,7 @@ export function GeneratedSkuInput({
         )}
         onChange={(event) => {
           setIsManual(true);
+          onManualSku?.(event.target.value.trim().toUpperCase());
           setManualValue(event.target.value.trim().toUpperCase());
         }}
       />

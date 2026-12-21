@@ -1,3 +1,5 @@
+import {allowed} from "@/features/admin/product-table/rights-store";
+import {getDb} from "@/lib/db";
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { NextResponse } from "next/server";
 
@@ -21,6 +23,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  if (!await allowed(getDb(),session.userId,"edit")) return NextResponse.json({error:"Нет права редактировать товары"},{status:403});
   // Свой сервер: фото приходит формой и сохраняется в папку хранилища.
   if (isLocalFileStorage()) {
     return saveToLocalStorage(request);

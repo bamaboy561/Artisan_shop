@@ -224,7 +224,7 @@ export default async function AdminProductsPage({
     );
   }
 
-  await requireAdminSession("/login?next=/admin/products", "/admin/products");
+  const catalogUser=await requireAdminSession("/login?next=/admin/products", "/admin/products");
 
   const [
     {
@@ -441,6 +441,10 @@ export default async function AdminProductsPage({
             <PackagePlus className="size-4" strokeWidth={1.8} />
             Новый товар
           </Link>
+{catalogUser.roleCode==="SUPER_ADMIN" && (          <Link href="/admin/products/permissions" className="inline-flex h-9 items-center rounded-[var(--radius-control)] border border-white/20 px-3 text-xs font-semibold text-white">Права сотрудников</Link>)}
+          <Link href="/admin/products/history" className="inline-flex h-9 items-center rounded-[var(--radius-control)] border border-white/20 px-3 text-xs font-semibold text-white">История</Link>
+          <Link href="/admin/products/table" className="inline-flex h-9 items-center rounded-[var(--radius-control)] bg-white px-3 text-xs font-semibold text-black">Таблица товаров</Link>
+          <Link href="/admin/products/audit" className="inline-flex h-9 items-center rounded-[var(--radius-control)] border border-white/20 px-3 text-xs font-semibold text-white">Проверка базы</Link>
           <Link
             href="#catalog-list"
             className="inline-flex h-9 items-center gap-2 rounded-[var(--radius-control)] border border-white/12 px-3.5 text-xs font-semibold text-white/76 transition hover:border-white/28 hover:text-white"

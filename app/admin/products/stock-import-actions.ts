@@ -1,4 +1,6 @@
 "use server";
+import { allowed } from "@/features/admin/product-table/rights-store";
+import { tag } from "@/features/admin/product-table/actor";
 
 import { createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
@@ -76,6 +78,8 @@ export async function processStockImportAction(
   if (intent !== "preview" && intent !== "apply")
     return { phase: "error", message: "Сначала проверьте файл." };
 
+  if (!await allowed(getDb(),session.userId,"bulk",mode==="price"?"price":"stock",mode==="stock"?"stock":"price"))
+    return {phase:"error",message:"Нет прав на массовое изменение выбранных данных."};
   let parsed: Awaited<ReturnType<typeof parseProductImportFile>>;
   try {
     parsed = await parseProductImportFile(file, { stockReports: true });
@@ -95,6 +99,7 @@ export async function processStockImportAction(
     };
 
   const db = getDb();
+  const historyBatch = crypto.randomUUID();
   let products: StockProduct[];
   let links = new Map<string, string>();
   try {
@@ -400,8 +405,9 @@ export async function processStockImportAction(
     const batch = ready.slice(offset, offset + 100);
     try {
       // Optimistic version checks also protect changes made after preview was revalidated.
-      const updates = await db.$transaction(
-        batch.map((entry) =>
+      const [, ...updates] = await db.$transaction([
+        tag(db,session.userId,"Импорт остатков",historyBatch),
+        ...batch.map((entry) =>
           db.product.updateMany({
             where: {
               id: entry.productId!,
@@ -410,7 +416,7 @@ export async function processStockImportAction(
             data: entry.changes,
           }),
         ),
-      );
+      ]);
       updates.forEach((update, index) => {
         batch[index].status = update.count === 1 ? "updated" : "conflict";
         if (update.count !== 1) {
@@ -436,8 +442,9 @@ export async function processStockImportAction(
     for (let offset = 0; offset < missingToZero.length; offset += 100) {
       const batch = missingToZero.slice(offset, offset + 100);
       try {
-        const updates = await db.$transaction(
-          batch.map((item) =>
+        const [, ...updates] = await db.$transaction([
+          tag(db,session.userId,"Импорт остатков",historyBatch),
+          ...batch.map((item) =>
             db.product.updateMany({
               where: {
                 id: item.id,
@@ -450,7 +457,7 @@ export async function processStockImportAction(
               },
             }),
           ),
-        );
+        ]);
         updates.forEach((update, index) => {
           if (update.count === 1) zeroedItems.push(batch[index]);
         });
@@ -581,7 +588,7 @@ export async function dismissStockPendingItemAction(formData: FormData) {
     "/login?next=/admin/products",
     "/admin/products",
   );
-  if (!canAccessGeneralAdmin(session.roleCode) || !hasDatabaseUrl()) return;
+  if (!canAccessGeneralAdmin(session.roleCode) || !hasDatabaseUrl() || !await allowed(getDb(),session.userId,"stock")) return;
   const id = formData.get("id");
   if (typeof id !== "string" || !id) return;
   await ensureStockPendingItemsTable(getDb());
@@ -599,7 +606,7 @@ export async function clearStockPendingItemsAction() {
     "/login?next=/admin/products",
     "/admin/products",
   );
-  if (!canAccessGeneralAdmin(session.roleCode) || !hasDatabaseUrl()) return;
+  if (!canAccessGeneralAdmin(session.roleCode) || !hasDatabaseUrl() || !await allowed(getDb(),session.userId,"stock")) return;
   await ensureStockPendingItemsTable(getDb());
   await getDb().stockPendingItem.deleteMany({
     where: { dismissedAt: null, linkedProductId: null },
@@ -615,7 +622,7 @@ export async function linkStockPendingItemAction(formData: FormData) {
     "/login?next=/admin/products",
     "/admin/products",
   );
-  if (!canAccessGeneralAdmin(session.roleCode) || !hasDatabaseUrl()) return;
+  if (!canAccessGeneralAdmin(session.roleCode) || !hasDatabaseUrl() || !await allowed(getDb(),session.userId,"stock")) return;
   const id = formData.get("id");
   const productId = formData.get("productId");
   if (typeof id !== "string" || !id) return;
@@ -681,7 +688,8 @@ export async function undoStockImportAction(formData: FormData) {
   if (!canAccessGeneralAdmin(session.roleCode) || !hasDatabaseUrl()) return;
   const id = formData.get("id");
   if (typeof id !== "string" || !id) return;
-  const result = await undoStockImport(getDb(), id);
+  if (!await allowed(getDb(),session.userId,"undo","bulk")) return;
+  const result = await undoStockImport(getDb(), id, session.userId);
   if (result?.restored) revalidateCatalog();
   else revalidatePath("/admin/products");
 }
