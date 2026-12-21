@@ -192,6 +192,9 @@ type DetailRow = {
   height: string;
   quantity: string;
   edgedSides: EdgeSide[];
+  // Стороны со второй кромкой (другой толщины, например 2 мм при
+  // основной 1 мм). Только из edgedSides; без второй кромки — пусто.
+  edgeSides2?: EdgeSide[];
   orientationMode: OrientationMode;
   // Присадка одной детали из проекта Базиса: диаметр → отверстий.
   drill?: DrillCounts;
@@ -244,6 +247,7 @@ function buildRequestSnapshot(
     height: number;
     quantity: number;
     edgedSides: EdgeSide[];
+    edgeSides2?: EdgeSide[];
     hardware?: HardwareItem[];
     milling?: PartMilling;
     group?: DetailGroup;
@@ -255,6 +259,7 @@ function buildRequestSnapshot(
   }>,
   mainLabel: string,
   mainThickness: number,
+  secondEdgeThickness: number | null = null,
 ): RequestSnapshot | undefined {
   const labels = new Map(groups.map((group) => [group.key, group.label]));
   const thicknesses = new Map(
@@ -274,7 +279,11 @@ function buildRequestSnapshot(
       length: row.width,
       width: row.height,
       quantity: row.quantity,
-      edges: [...row.edgedSides],
+      edges: row.edgedSides.map((side) =>
+        secondEdgeThickness && row.edgeSides2?.includes(side)
+          ? `${side}:${secondEdgeThickness}`
+          : side,
+      ),
       holes: (row.hardware ?? []).map(
         (item) =>
           `${HARDWARE[item.kind].label} ×${item.kind === "handle" ? 1 : item.count} ${SIDE_LABELS[item.side]}`,
@@ -382,6 +391,8 @@ type CalculatedDetailRow = Omit<DetailRow, "width" | "height" | "quantity"> & {
   areaSqM: number;
   perimeterMeters: number;
   edgeMeters: number;
+  // Метры второй кромки (входят в edgeMeters) и её стороны.
+  edgeMeters2: number;
   lineTotal: number;
   // Отверстия фурнитуры со своей ценой (минификс, конфирмат, шкант).
   work?: HardwareWorkHoles[];
@@ -626,6 +637,7 @@ function getGibLabPartGeometry(row: CalculatedDetailRow) {
       length: row.width,
       width: row.height,
       edgedSides: normalizeEdgeSides(row.edgedSides),
+      edgeSides2: normalizeEdgeSides(row.edgeSides2 ?? []),
       textured: row.orientationMode !== "free",
       name: row.title,
     };
@@ -635,6 +647,7 @@ function getGibLabPartGeometry(row: CalculatedDetailRow) {
     length: row.height,
     width: row.width,
     edgedSides: rotateEdgeSides(row.edgedSides),
+    edgeSides2: rotateEdgeSides(row.edgeSides2 ?? []),
     textured: true,
     name: `${row.title} 90`,
   };
@@ -695,12 +708,15 @@ function buildGibLabProjectXml({
   basisSettings,
   edgeThicknessMm,
   edgeWidthMm,
+  edgeThickness2Mm = null,
   projectReference,
 }: {
   groups: GibLabMaterialGroup[];
   basisSettings: BasisMapSettings;
   edgeThicknessMm: number;
   edgeWidthMm: number;
+  // Вторая кромка (другой толщины) на отдельных сторонах деталей.
+  edgeThickness2Mm?: number | null;
   projectReference?: string | null;
 }) {
   const filled = groups
@@ -717,6 +733,9 @@ function buildGibLabProjectXml({
   const edgeToolGoodId = 4;
   const bandGoodId = 5;
   const edgeOperationId = 2;
+  // Вторая лента — свой товар и своя операция кромкования.
+  const band2GoodId = 6;
+  const edgeOperation2Id = 3;
   const bandWidth = edgeWidthMm;
   // Цена кромки — у первого материала с кромкой.
   const edgeRate =
@@ -825,11 +844,12 @@ function buildGibLabProjectXml({
       }
       const hasEdging =
         group.material.edgeRatePerMeter > 0 && geometry.edgedSides.length > 0;
+      const secondSides = edgeThickness2Mm ? geometry.edgeSides2 : [];
       const edgeAttributes = hasEdging
         ? geometry.edgedSides
             .map(
               (side) =>
-                `${giblabEdgeAttributeBySide[side]}="@operation#${edgeOperationId}"`,
+                `${giblabEdgeAttributeBySide[side]}="@operation#${secondSides.includes(side) ? edgeOperation2Id : edgeOperationId}"`,
             )
             .join(" ")
         : "";
@@ -837,7 +857,10 @@ function buildGibLabProjectXml({
       return {
         id: partId,
         xml: `\t\t<part id="${partId}" l="${geometry.length}" w="${geometry.width}" count="${row.quantity}" txt="${geometry.textured ? "true" : "false"}" name="${escapeXml(geometry.name)}"${edgeAttributes ? ` ${edgeAttributes}` : ""} />`,
-        hasEdging,
+        hasEdging:
+          hasEdging &&
+          geometry.edgedSides.some((side) => !secondSides.includes(side)),
+        hasEdging2: hasEdging && secondSides.length > 0,
       };
     });
     const sheetPartId = groupIndex + 1;
@@ -856,6 +879,10 @@ function buildGibLabProjectXml({
   const allParts = groupEntries.flatMap((entry) => entry.parts);
   const edgeOperationParts = allParts
     .filter((part) => part.hasEdging)
+    .map((part) => `\t\t<part id="${part.id}" />`)
+    .join("\n");
+  const edgeOperation2Parts = allParts
+    .filter((part) => part.hasEdging2)
     .map((part) => `\t\t<part id="${part.id}" />`)
     .join("\n");
   const workshopOnly = filled.flatMap((group) =>
@@ -890,8 +917,13 @@ function buildGibLabProjectXml({
     edgeOperationParts.length > 0
       ? `\n\t<good id="${edgeToolGoodId}" typeId="tool.edgeline" />\n\t<good id="${bandGoodId}" typeId="band" name="${escapeXml(`Кромка ${edgeThicknessMm} мм ${bandWidth}x${edgeThicknessMm}`)}" code="${escapeXml(`ARTISAN-EDGE-${String(edgeThicknessMm).replace(".", "_")}MM`)}" unit="м" cost="${edgeRate.toFixed(2)}" t="${edgeThicknessMm}" w="${bandWidth}" />\n\t<operation id="${edgeOperationId}" typeId="EL" tool1="${edgeToolGoodId}">\n${edgeOperationParts}\n\t\t<material id="${bandGoodId}" />\n\t</operation>`
       : "";
+  const edge2Thickness = edgeThickness2Mm ?? 0;
+  const edgeBlock2 =
+    edgeOperation2Parts.length > 0
+      ? `${edgeOperationParts.length > 0 ? "" : `\n\t<good id="${edgeToolGoodId}" typeId="tool.edgeline" />`}\n\t<good id="${band2GoodId}" typeId="band" name="${escapeXml(`Кромка ${edge2Thickness} мм ${bandWidth}x${edge2Thickness}`)}" code="${escapeXml(`ARTISAN-EDGE-${String(edge2Thickness).replace(".", "_")}MM`)}" unit="м" cost="${edgeRate.toFixed(2)}" t="${edge2Thickness}" w="${bandWidth}" />\n\t<operation id="${edgeOperation2Id}" typeId="EL" tool1="${edgeToolGoodId}">\n${edgeOperation2Parts}\n\t\t<material id="${band2GoodId}" />\n\t</operation>`
+      : "";
 
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<project currency="сом" version="1">\n${comments}\n\t<good id="${productGoodId}" typeId="product" count="1" name="${escapeXml(projectName)}">\n${allParts.map((part) => part.xml).join("\n")}\n\t</good>\n\t<good id="${cutToolGoodId}" typeId="tool.cutting" />\n${groupEntries.map((entry) => entry.sheetXml).join("\n")}\n${groupEntries.map((entry) => entry.cutXml).join("\n")}${edgeBlock}${drillingOperations.length > 0 ? `\n${drillingOperations.join("\n")}` : ""}\n</project>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<project currency="сом" version="1">\n${comments}\n\t<good id="${productGoodId}" typeId="product" count="1" name="${escapeXml(projectName)}">\n${allParts.map((part) => part.xml).join("\n")}\n\t</good>\n\t<good id="${cutToolGoodId}" typeId="tool.cutting" />\n${groupEntries.map((entry) => entry.sheetXml).join("\n")}\n${groupEntries.map((entry) => entry.cutXml).join("\n")}${edgeBlock}${edgeBlock2}${drillingOperations.length > 0 ? `\n${drillingOperations.join("\n")}` : ""}\n</project>\n`;
 }
 
 function createDetailId(seed: number | string) {
@@ -958,6 +990,8 @@ type CalculatorDraftSettings = {
   manualSheetHeightMm: string;
   edgeThicknessMm: string;
   edgeWidthMm: string;
+  // Вторая кромка на отдельных сторонах деталей; "" — нет.
+  edgeThickness2Mm?: string;
   comment: string;
   // Добавленные материалы заказа (плиты из каталога).
   extraPresetIds: string[];
@@ -1027,6 +1061,7 @@ function readDraftSettings(
     manualSheetHeightMm: text("manualSheetHeightMm"),
     edgeThicknessMm: text("edgeThicknessMm", "1"),
     edgeWidthMm: text("edgeWidthMm"),
+    edgeThickness2Mm: text("edgeThickness2Mm"),
     comment: text("comment"),
     extraPresetIds: Array.isArray(raw.extraPresetIds)
       ? raw.extraPresetIds
@@ -1083,7 +1118,19 @@ function readCalculatorDraft(): CalculatorDraft | null {
             typeof row.presetId === "string" && row.presetId
               ? row.presetId
               : undefined;
-          return { ...row, hardware, milling, partRole, presetId };
+          const edgeSides2 = Array.isArray(row.edgeSides2)
+            ? normalizeEdgeSides(
+                row.edgeSides2.filter((side) => row.edgedSides.includes(side)),
+              )
+            : [];
+          return {
+            ...row,
+            edgeSides2: edgeSides2.length ? edgeSides2 : undefined,
+            hardware,
+            milling,
+            partRole,
+            presetId,
+          };
         })
       : [];
 
@@ -1237,12 +1284,39 @@ function getEdgeMeters(
 function getReadableEdgeSelection(
   edgedSides: EdgeSide[],
   edgeThicknessLabel: string,
+  second?: { sides: EdgeSide[]; label: string },
 ) {
   if (edgedSides.length === 0) {
     return `Кромка ${edgeThicknessLabel} не выбрана`;
   }
 
-  return `Кромка ${edgeThicknessLabel}: ${normalizeEdgeSides(edgedSides)
+  const secondSides = second?.sides ?? [];
+  const mainSides = normalizeEdgeSides(edgedSides).filter(
+    (side) => !secondSides.includes(side),
+  );
+  const parts = [
+    mainSides.length
+      ? `Кромка ${edgeThicknessLabel}: ${mainSides.map((side) => edgeSideMeta[side].label).join(", ")}`
+      : "",
+    second && secondSides.length
+      ? `Кромка ${second.label}: ${normalizeEdgeSides(secondSides)
+          .map((side) => edgeSideMeta[side].label)
+          .join(", ")}`
+      : "",
+  ].filter(Boolean);
+  return parts.join("; ");
+}
+
+// Подпись кромки детали для цеха: «Периметр» или «Верх, Низ», а стороны
+// второй кромки — отдельно: «Периметр; 2 мм: Верх».
+function getWorkshopEdgeLabel(
+  edgedSides: EdgeSide[],
+  secondSides: EdgeSide[] | undefined,
+  secondLabel: string,
+) {
+  const compact = getCompactEdgeLabel(edgedSides);
+  if (!secondSides?.length) return compact;
+  return `${compact}; ${secondLabel}: ${normalizeEdgeSides(secondSides)
     .map((side) => edgeSideMeta[side].label)
     .join(", ")}`;
 }
@@ -2171,6 +2245,7 @@ function buildCuttingRequestMessage({
   workshopOnly,
   multiMaterial,
   edgeThicknessLabel,
+  edgeThickness2Label = "",
   calculation,
   cutMap,
   estimate,
@@ -2186,11 +2261,14 @@ function buildCuttingRequestMessage({
   workshopOnly: string[];
   multiMaterial: boolean;
   edgeThicknessLabel: string;
+  // Вторая кромка другой толщины; "" — нет.
+  edgeThickness2Label?: string;
   calculation: {
     totalPieces: number;
     totalAreaSqM: number;
     totalContourCutMeters: number;
     totalEdgeMeters: number;
+    totalEdgeMeters2?: number;
   };
   cutMap: {
     sheets: Array<{ index: number }>;
@@ -2224,7 +2302,14 @@ function buildCuttingRequestMessage({
     `Площадь деталей: ${calculation.totalAreaSqM.toFixed(2)} м²`,
     `Рез по карте: ${(cutMap.cutLength / 1000).toFixed(1)} м`,
     `Контур деталей: ${calculation.totalContourCutMeters.toFixed(1)} м`,
-    `Кромка ${edgeThicknessLabel}: ${calculation.totalEdgeMeters.toFixed(1)} м`,
+    ...(edgeThickness2Label && (calculation.totalEdgeMeters2 ?? 0) > 0
+      ? [
+          `Кромка ${edgeThicknessLabel}: ${(calculation.totalEdgeMeters - (calculation.totalEdgeMeters2 ?? 0)).toFixed(1)} м`,
+          `Кромка ${edgeThickness2Label}: ${(calculation.totalEdgeMeters2 ?? 0).toFixed(1)} м (отдельные стороны — см. детали)`,
+        ]
+      : [
+          `Кромка ${edgeThicknessLabel}: ${calculation.totalEdgeMeters.toFixed(1)} м`,
+        ]),
     ...estimate.edgeTapes.map(
       (tape) =>
         `Лента ${tape.name}: ${tape.meters.toFixed(1)} м × ${formatPrice(tape.price)} — ${formatPrice(Math.round(tape.cost))}`,
@@ -2345,6 +2430,8 @@ export function CutCalculator({
   const [manualSheetHeightMm, setManualSheetHeightMm] = useState("");
   const [edgeThicknessMm, setEdgeThicknessMm] = useState("1");
   const [edgeWidthMm, setEdgeWidthMm] = useState("");
+  // Вторая кромка другой толщины на отдельных сторонах деталей.
+  const [edgeThickness2Mm, setEdgeThickness2Mm] = useState("");
   const [details, setDetails] = useState<DetailRow[]>(createInitialRows);
   // Другие материалы заказа: фасады из МДФ, ХДФ задних стенок и т. п.
   const [extraPresetIds, setExtraPresetIds] = useState<string[]>([]);
@@ -2502,6 +2589,7 @@ export function CutCalculator({
         setManualSheetHeightMm(settings.manualSheetHeightMm);
         setEdgeThicknessMm(settings.edgeThicknessMm);
         setEdgeWidthMm(settings.edgeWidthMm);
+        setEdgeThickness2Mm(settings.edgeThickness2Mm ?? "");
         setExtraPresetIds(
           pinToPrevious && !settings.extraPresetIds.includes(previousMain.id)
             ? [...settings.extraPresetIds, previousMain.id]
@@ -2702,6 +2790,19 @@ export function CutCalculator({
   const edgeThicknessLabel = `${formatManualSize(edgeThicknessValue)} мм`;
   const edgeWidthLabel = `${formatManualSize(edgeWidthValue)} мм`;
   const edgeSizeLabel = `${edgeThicknessLabel} × ${edgeWidthLabel}`;
+  // Вторая кромка: своя толщина, ширина та же. Совпадает с основной —
+  // значит её нет.
+  const edgeThickness2Parsed = parseManualSize(edgeThickness2Mm);
+  const edgeThickness2Value =
+    edgeThickness2Parsed && edgeThickness2Parsed !== edgeThicknessValue
+      ? edgeThickness2Parsed
+      : null;
+  const edgeThickness2Label = edgeThickness2Value
+    ? `${formatManualSize(edgeThickness2Value)} мм`
+    : "";
+  const edgeSize2Label = edgeThickness2Value
+    ? `${edgeThickness2Label} × ${edgeWidthLabel}`
+    : "";
 
   const basisSettings = defaultBasisSettings;
 
@@ -2784,6 +2885,15 @@ export function CutCalculator({
         millingMeters(width, height, detail.milling).chamferEdge * quantity;
       const edgeMeters =
         getEdgeMeters(width, height, quantity, detail.edgedSides) + chamferEdge;
+      // Стороны второй кромки — только если она задана.
+      const edgeSides2 = edgeThickness2Value
+        ? normalizeEdgeSides(
+            (detail.edgeSides2 ?? []).filter((side) =>
+              detail.edgedSides.includes(side),
+            ),
+          )
+        : [];
+      const edgeMeters2 = getEdgeMeters(width, height, quantity, edgeSides2);
       const materialCost = areaSqM * rowMaterial.pricePerSqM;
       // По ценам сайта распил считается за лист и в строку детали не входит.
       const edgeCost = edgeMeters * sitePrices.edge;
@@ -2820,6 +2930,8 @@ export function CutCalculator({
         areaSqM,
         perimeterMeters,
         edgeMeters,
+        edgeSides2,
+        edgeMeters2,
         lineTotal: materialCost + edgeCost,
       };
     });
@@ -2833,9 +2945,17 @@ export function CutCalculator({
         0,
       ),
       totalEdgeMeters: rows.reduce((sum, row) => sum + row.edgeMeters, 0),
+      totalEdgeMeters2: rows.reduce((sum, row) => sum + row.edgeMeters2, 0),
       sheetAreaSqM: (sheet.width * sheet.height) / 1_000_000,
     };
-  }, [details, material, materialGroups, sheet, sitePrices]);
+  }, [
+    details,
+    edgeThickness2Value,
+    material,
+    materialGroups,
+    sheet,
+    sitePrices,
+  ]);
 
   // Раскрой большого проекта считается заметное время: поля ввода
   // обновляются сразу, карта листов — следом. Каждый материал — своя
@@ -2892,18 +3012,32 @@ export function CutCalculator({
         (sum, row) => sum + row.edgeMeters,
         0,
       );
+      const edgeMeters2 = group.liveRows.reduce(
+        (sum, row) => sum + row.edgeMeters2,
+        0,
+      );
       // Кромочная лента в тон плите (товар из «Кромки»): метры × цена.
-      const edgeTape =
-        edgeMeters > 0
-          ? pickEdgeTape(
-              group.presetId
-                ? findPresetById(presets, group.presetId)?.edgeTapes
-                : null,
-              edgeThicknessValue,
-              edgeWidthValue,
-            )
-          : null;
-      const edgeTapeCost = edgeTape ? edgeMeters * edgeTape.price : 0;
+      // Вторая кромка — своя лента своей толщины.
+      const groupTapes = group.presetId
+        ? findPresetById(presets, group.presetId)?.edgeTapes
+        : null;
+      const edgeTapeLines = [
+        { meters: edgeMeters - edgeMeters2, thickness: edgeThicknessValue },
+        { meters: edgeMeters2, thickness: edgeThickness2Value ?? 0 },
+      ]
+        .filter((line) => line.meters > 0.0001)
+        .map((line) => {
+          const tape = pickEdgeTape(groupTapes, line.thickness, edgeWidthValue);
+          return {
+            meters: line.meters,
+            tape,
+            cost: tape ? line.meters * tape.price : 0,
+          };
+        });
+      const edgeTapeCost = edgeTapeLines.reduce(
+        (sum, line) => sum + line.cost,
+        0,
+      );
       const drilling = priceDrilling(
         group.liveRows,
         sitePrices.drilling,
@@ -2929,7 +3063,8 @@ export function CutCalculator({
         materialCost,
         cuttingCost,
         edgeMeters,
-        edgeTape,
+        edgeMeters2,
+        edgeTapeLines,
         edgeTapeCost,
         total:
           materialCost +
@@ -2944,6 +3079,7 @@ export function CutCalculator({
     basisSettings,
     calculation.rows,
     deferredRows,
+    edgeThickness2Value,
     edgeThicknessValue,
     edgeWidthValue,
     extraPresetIds,
@@ -3076,19 +3212,21 @@ export function CutCalculator({
       0,
     );
     const edgeTapes = cutGroups.flatMap((group) =>
-      group.edgeTape && group.edgeTapeCost > 0
-        ? [
-            {
-              name: group.edgeTape.name,
-              meters: group.edgeMeters,
-              price: group.edgeTape.price,
-              cost: group.edgeTapeCost,
-            },
-          ]
-        : [],
+      group.edgeTapeLines.flatMap((line) =>
+        line.tape && line.cost > 0
+          ? [
+              {
+                name: line.tape.name,
+                meters: line.meters,
+                price: line.tape.price,
+                cost: line.cost,
+              },
+            ]
+          : [],
+      ),
     );
-    const edgeTapeMissing = cutGroups.some(
-      (group) => group.edgeMeters > 0 && !group.edgeTape,
+    const edgeTapeMissing = cutGroups.some((group) =>
+      group.edgeTapeLines.some((line) => !line.tape),
     );
     const setupFee = 0;
     // Присадка по прайсу: отверстия приходят из проекта Базиса.
@@ -3222,13 +3360,13 @@ export function CutCalculator({
         title: row.title,
         sizeLabel: `${row.width} × ${row.height} мм`,
         quantity: row.quantity,
-        edgeLabel: `${getCompactEdgeLabel(row.edgedSides)}${chamfers ? `; ${chamfers}` : ""}`,
+        edgeLabel: `${getWorkshopEdgeLabel(row.edgedSides, row.edgeSides2, edgeThickness2Label)}${chamfers ? `; ${chamfers}` : ""}`,
         orientationLabel,
         sheetsLabel,
         statusLabel,
       };
     });
-  }, [calculation.rows, cutGroups, multiMaterial]);
+  }, [calculation.rows, cutGroups, edgeThickness2Label, multiMaterial]);
 
   // Состояние присадки строки: ошибка в фурнитуре или «не нужна» (полка
   // без отверстий). Иначе кнопка показывает отверстия или «+ Присадка».
@@ -3289,6 +3427,7 @@ export function CutCalculator({
             height: row.height,
             quantity: row.quantity,
             edgedSides: row.edgedSides,
+            edgeSides2: row.edgeSides2,
             orientationMode: row.orientationMode,
             hardware: row.hardware ?? [],
             milling: row.milling ?? null,
@@ -3296,8 +3435,9 @@ export function CutCalculator({
         })),
         edgeThicknessValue,
         edgeWidthValue,
+        edgeThickness2Value,
       }),
-    [edgeThicknessValue, edgeWidthValue, gibLabGroups],
+    [edgeThickness2Value, edgeThicknessValue, edgeWidthValue, gibLabGroups],
   );
 
   const edgeOptionLabel = useMemo(() => {
@@ -3305,10 +3445,25 @@ export function CutCalculator({
       return "Без кромки";
     }
 
-    return edgingAvailable
-      ? `Кромка ${edgeSizeLabel} · ${calculation.totalEdgeMeters.toFixed(1)} м`
-      : `Разметка кромки ${edgeSizeLabel} · ${calculation.totalEdgeMeters.toFixed(1)} м`;
-  }, [calculation.totalEdgeMeters, edgeSizeLabel, edgingAvailable]);
+    const second = calculation.totalEdgeMeters2;
+    const main = calculation.totalEdgeMeters - second;
+    const text =
+      second > 0
+        ? [
+            main > 0 ? `${edgeSizeLabel} · ${main.toFixed(1)} м` : "",
+            `${edgeSize2Label} · ${second.toFixed(1)} м`,
+          ]
+            .filter(Boolean)
+            .join(" + ")
+        : `${edgeSizeLabel} · ${calculation.totalEdgeMeters.toFixed(1)} м`;
+    return edgingAvailable ? `Кромка ${text}` : `Разметка кромки ${text}`;
+  }, [
+    calculation.totalEdgeMeters,
+    calculation.totalEdgeMeters2,
+    edgeSize2Label,
+    edgeSizeLabel,
+    edgingAvailable,
+  ]);
 
   const requestPayload = useMemo<SubmitCuttingRequestInput>(() => {
     // Все детали ушли на другой материал: заявка — про него, а не про
@@ -3368,6 +3523,7 @@ export function CutCalculator({
         },
         estimate,
         edgeThicknessLabel: edgeSizeLabel,
+        edgeThickness2Label: edgeSize2Label,
         workshopRows,
         multiMaterial,
         comment: requestDraft.comment,
@@ -3448,6 +3604,7 @@ export function CutCalculator({
         cutGroups,
         mainLabel,
         material.thicknessMm ?? 16,
+        edgeThickness2Value,
       ),
     };
   }, [
@@ -3457,7 +3614,9 @@ export function CutCalculator({
     cutGroups,
     cutMap.utilization,
     edgeOptionLabel,
+    edgeSize2Label,
     edgeSizeLabel,
+    edgeThickness2Value,
     estimate,
     exportableRows,
     mapSheet.label,
@@ -3494,6 +3653,7 @@ export function CutCalculator({
       basisSettings,
       edgeThicknessMm: edgeThicknessValue,
       edgeWidthMm: edgeWidthValue,
+      edgeThickness2Mm: edgeThickness2Value,
       projectReference,
     });
     const blob = new Blob([projectXml], {
@@ -3528,6 +3688,9 @@ export function CutCalculator({
         ...(source && !source.group
           ? {
               edgedSides: [...source.edgedSides],
+              ...(source.edgeSides2?.length
+                ? { edgeSides2: [...source.edgeSides2] }
+                : {}),
               orientationMode: source.orientationMode,
               ...(source.presetId ? { presetId: source.presetId } : {}),
             }
@@ -3573,6 +3736,9 @@ export function CutCalculator({
             ...createRow(ownIndexes.length + 1),
             id: createDetailId(`${ownIndexes.length + 1}-paste`),
             edgedSides: [...previous.edgedSides],
+            ...(previous.edgeSides2?.length
+              ? { edgeSides2: [...previous.edgeSides2] }
+              : {}),
             orientationMode: previous.orientationMode,
           });
           index = next.length - 1;
@@ -3876,6 +4042,7 @@ export function CutCalculator({
         !manualSheetHeightMm &&
         edgeThicknessMm === "1" &&
         !edgeWidthMm &&
+        !edgeThickness2Mm &&
         extraPresetIds.length === 0 &&
         !requestDraft.comment.trim();
 
@@ -3903,6 +4070,7 @@ export function CutCalculator({
             manualSheetHeightMm,
             edgeThicknessMm,
             edgeWidthMm,
+            edgeThickness2Mm,
             comment: requestDraft.comment,
             extraPresetIds,
           },
@@ -3934,6 +4102,7 @@ export function CutCalculator({
     manualSheetHeightMm,
     edgeThicknessMm,
     edgeWidthMm,
+    edgeThickness2Mm,
     extraPresetIds,
     step,
     drillingRowId,
@@ -4301,13 +4470,33 @@ export function CutCalculator({
           return row;
         }
 
+        const second = row.edgeSides2 ?? [];
+        // Есть вторая кромка: нажатие — основная, ещё нажатие — вторая,
+        // третье — без кромки.
+        if (edgeThickness2Value && row.edgedSides.includes(side)) {
+          if (!second.includes(side)) {
+            return {
+              ...row,
+              edgeSides2: normalizeEdgeSides([...second, side]),
+            };
+          }
+          const rest = second.filter((item) => item !== side);
+          return {
+            ...row,
+            edgedSides: row.edgedSides.filter((item) => item !== side),
+            edgeSides2: rest.length ? rest : undefined,
+          };
+        }
+
         const nextSides = row.edgedSides.includes(side)
           ? row.edgedSides.filter((currentSide) => currentSide !== side)
           : [...row.edgedSides, side];
+        const rest = second.filter((item) => nextSides.includes(item));
 
         return {
           ...row,
           edgedSides: normalizeEdgeSides(nextSides),
+          edgeSides2: rest.length ? rest : undefined,
         };
       }),
     );
@@ -4385,6 +4574,7 @@ export function CutCalculator({
     setManualSheetHeightMm("");
     setEdgeThicknessMm("1");
     setEdgeWidthMm("");
+    setEdgeThickness2Mm("");
     setRequestDraft((current) => ({ ...current, comment: "" }));
     setDrillingRowId(null);
     setDetails(createInitialRows());
@@ -4470,6 +4660,7 @@ export function CutCalculator({
             basisSettings,
             edgeThicknessMm: edgeThicknessValue,
             edgeWidthMm: edgeWidthValue,
+            edgeThickness2Mm: edgeThickness2Value,
             projectReference: null,
           });
           formData.append(
@@ -4601,7 +4792,13 @@ export function CutCalculator({
   const detailEdgeLabels = Object.fromEntries(
     details.map((detail) => [
       detail.id,
-      getReadableEdgeSelection(detail.edgedSides, edgeSizeLabel),
+      getReadableEdgeSelection(
+        detail.edgedSides,
+        edgeSizeLabel,
+        edgeThickness2Value
+          ? { sides: detail.edgeSides2 ?? [], label: edgeSize2Label }
+          : undefined,
+      ),
     ]),
   );
   const orientationOptions = (
@@ -5221,6 +5418,43 @@ export function CutCalculator({
               ) : null}
             </div>
 
+            {edgingAvailable ? (
+              <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-[12px] text-[var(--muted)] sm:text-[13px]">
+                <label className="flex items-center gap-2 font-medium text-[var(--foreground)]">
+                  Разная кромка на сторонах: вторая
+                  <Input
+                    aria-label="Толщина второй кромки, мм"
+                    className="h-8 w-16 text-[13px]"
+                    inputMode="decimal"
+                    placeholder="2"
+                    value={edgeThickness2Mm}
+                    onChange={(event) =>
+                      setEdgeThickness2Mm(event.target.value)
+                    }
+                  />
+                  мм
+                </label>
+                {edgeThickness2Value ? (
+                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="flex items-center gap-1.5">
+                      <span className="block h-[4px] w-5 rounded-full bg-[var(--accent)]" />
+                      {edgeThicknessLabel} — одно нажатие на сторону
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="block h-[8px] w-5 rounded-full bg-[#1f2b25]" />
+                      {edgeThickness2Label} — второе нажатие
+                    </span>
+                    <span>третье — без кромки</span>
+                  </span>
+                ) : (
+                  <span>
+                    Нужно, например, 1 мм с одной стороны и 2 мм с другой —
+                    впишите толщину второй кромки.
+                  </span>
+                )}
+              </div>
+            ) : null}
+
             <CutDetailTable
               rows={ownDetails}
               colors={detailColors}
@@ -5231,8 +5465,12 @@ export function CutCalculator({
               onChange={updateRow}
               onToggleEdge={toggleEdgeSide}
               onSetEdges={(id, sides) =>
-                updateRow(id, { edgedSides: normalizeEdgeSides(sides) })
+                updateRow(id, {
+                  edgedSides: normalizeEdgeSides(sides),
+                  edgeSides2: undefined,
+                })
               }
+              secondEdgeLabel={edgeThickness2Label}
               onDuplicate={duplicateRow}
               onRemove={removeRow}
               onAddRowAfter={addRowAfter}
@@ -5436,6 +5674,8 @@ export function CutCalculator({
                 thickness={drillingMaterial.thicknessMm ?? 16}
                 edgedSides={drillingRow.edgedSides}
                 edgeThickness={edgeThicknessValue}
+                edgeThickness2={edgeThickness2Value}
+                edgeSides2={drillingRow.edgeSides2}
                 grain={drillingRow.orientationMode === "fixed"}
                 quantity={parsePositive(drillingRow.quantity) || 1}
                 value={drillingRow.hardware ?? []}
@@ -6091,8 +6331,8 @@ export function CutCalculator({
 
             <p className="mt-3 text-[11px] leading-4.5 text-[var(--muted)] sm:text-[12px] sm:leading-5">
               Экспорт собирает файл <span className="font-mono">.project</span>{" "}
-              для GibLab по текущим деталям, кромке 1 мм, формату листа и
-              параметрам раскроя.
+              для GibLab по текущим деталям, кромке, формату листа и параметрам
+              раскроя.
             </p>
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[color:var(--line)] pt-4">
               <button
@@ -6536,7 +6776,10 @@ export function CutCalculator({
               </div>
             ) : null}
             <div className="flex items-center justify-between gap-3 text-sm text-[var(--muted)]">
-              <span>Кромление {edgeSizeLabel}</span>
+              <span>
+                Кромление {edgeSizeLabel}
+                {calculation.totalEdgeMeters2 > 0 ? ` и ${edgeSize2Label}` : ""}
+              </span>
               <span>{formatPrice(Math.round(estimate.edgeCost))}</span>
             </div>
             {estimate.edgeTapes.map((tape) => (

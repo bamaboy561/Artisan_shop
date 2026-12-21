@@ -1,7 +1,6 @@
 "use client";
-import {OperationsEditor} from "./operations-editor";
-import {operationsOf,type Operation} from "./part-operations";
-
+import { OperationsEditor } from "./operations-editor";
+import { operationsOf, type Operation } from "./part-operations";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -1867,6 +1866,8 @@ export function DrillingEditor({
   onRoleChange,
   onImport,
   edgeThickness,
+  edgeThickness2,
+  edgeSides2,
   parts = [],
   onOpenPart,
   partNotice,
@@ -1885,7 +1886,7 @@ export function DrillingEditor({
   onChange: (items: HardwareItem[]) => void;
   milling?: PartMilling;
   onMillingChange: (milling: PartMilling | undefined) => void;
-  onOperations?: (ops:Operation[])=>void;
+  onOperations?: (ops: Operation[]) => void;
   onClose: () => void;
   /** «3 из 8» — какая это деталь в списке. */
   position?: { index: number; total: number };
@@ -1912,6 +1913,9 @@ export function DrillingEditor({
   onImport?: () => void;
   /** Толщина кромки, мм: подпись «пила отрежет … кромка доведёт». */
   edgeThickness?: number;
+  /** Вторая кромка (другой толщины) и её стороны. */
+  edgeThickness2?: number | null;
+  edgeSides2?: PartSide[];
   /** Все детали заказа — список слева на широком экране. */
   parts?: DrillingPart[];
   onOpenPart?: (id: string) => void;
@@ -1958,9 +1962,13 @@ export function DrillingEditor({
   }, [materialLabel]);
   // Первый экран «Что это за деталь?» — пока ничего не выбрано и нет
   // отверстий; потом открывается кнопкой «изменить».
-  const [manualOpen,setManualOpen]=useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
   const [roleScreen, setRoleScreen] = useState(
-    () => Boolean(onRoleChange) && !role && value.length === 0 && !hasMilling(milling),
+    () =>
+      Boolean(onRoleChange) &&
+      !role &&
+      value.length === 0 &&
+      !hasMilling(milling),
   );
   const drawingPanel = useRef<HTMLDivElement>(null);
   // Подробная подсказка «Как сделать присадку» — по кнопке «?».
@@ -2035,7 +2043,8 @@ export function DrillingEditor({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.target instanceof Element && event.target.closest("dialog")) return;
+      if (event.target instanceof Element && event.target.closest("dialog"))
+        return;
       if (
         (event.ctrlKey || event.metaKey) &&
         !event.shiftKey &&
@@ -2679,7 +2688,26 @@ export function DrillingEditor({
                 <span>0 — начало координат</span>
                 <span className="basis-full text-center">
                   {edgedSides?.length && edgeThickness
-                    ? `Размеры и отступы — готовой детали с кромкой ${String(edgeThickness).replace(".", ",")} мм: ${length}×${width}. Пила отрежет ≈${String(Math.round((length - edgeThickness * edgedSides.filter((item) => item === "left" || item === "right").length) * 10) / 10).replace(".", ",")}×${String(Math.round((width - edgeThickness * edgedSides.filter((item) => item === "top" || item === "bottom").length) * 10) / 10).replace(".", ",")}, кромка доведёт до размера.`
+                    ? (() => {
+                        const second =
+                          edgeThickness2 && edgeSides2?.length
+                            ? edgeSides2
+                            : [];
+                        const thick = (side: PartSide) =>
+                          second.includes(side)
+                            ? (edgeThickness2 ?? edgeThickness)
+                            : edgeThickness;
+                        const minus = (sides: PartSide[]) =>
+                          edgedSides
+                            .filter((item) => sides.includes(item))
+                            .reduce((sum, item) => sum + thick(item), 0);
+                        const mm = (value: number) =>
+                          String(Math.round(value * 10) / 10).replace(".", ",");
+                        const label = second.length
+                          ? `${mm(edgeThickness)} и ${mm(edgeThickness2 ?? 0)} мм`
+                          : `${mm(edgeThickness)} мм`;
+                        return `Размеры и отступы — готовой детали с кромкой ${label}: ${length}×${width}. Пила отрежет ≈${mm(length - minus(["left", "right"]))}×${mm(width - minus(["top", "bottom"]))}, кромка доведёт до размера.`;
+                      })()
                     : "Отступы — от края готовой детали с кромкой."}
                 </span>
               </p>

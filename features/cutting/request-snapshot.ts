@@ -8,7 +8,8 @@ export type SnapshotPart = {
   length: number;
   width: number;
   quantity: number;
-  // Стороны с кромкой: top/right/bottom/left.
+  // Стороны с кромкой: top/right/bottom/left. Сторона со второй
+  // (другой толщины) кромкой — «top:2» (сторона:толщина, мм).
   edges: string[];
   // Фурнитура на детали: «петля ×2», «эксцентрик ×4»… — коротко.
   holes: string[];
@@ -125,12 +126,18 @@ const EDGE_LABELS: Record<string, string> = {
   left: "лево",
 };
 
+const edgeLabel = (entry: string) => {
+  const [side, thickness] = entry.split(":");
+  const label = EDGE_LABELS[side] ?? side;
+  return thickness ? `${label} ${thickness.replace(".", ",")} мм` : label;
+};
+
 export const formatEdges = (edges: string[]) =>
   edges.length === 0
     ? "без кромки"
-    : edges.length === 4
+    : edges.length === 4 && edges.every((entry) => !entry.includes(":"))
       ? "кромка по кругу"
-      : `кромка: ${edges.map((side) => EDGE_LABELS[side] ?? side).join(", ")}`;
+      : `кромка: ${edges.map(edgeLabel).join(", ")}`;
 
 export const formatPartSize = (part: SnapshotPart) =>
   `${part.length}×${part.width}`;
