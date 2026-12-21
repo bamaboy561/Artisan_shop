@@ -326,7 +326,7 @@ test("site prices: admin and cutting-manager edits reach the calculator, broken 
   });
   assert.equal(parsed.sheet, 320);
   assert.equal(parsed.sheetRegular, 350);
-  assert.equal(parsed.edge, 28);
+  assert.equal(parsed.edge, 30);
   assert.equal(parsed.drilling[5], 7);
   assert.equal(parsed.drilling[8], 12.5);
   assert.equal(parsed.drilling[12], undefined);
@@ -334,7 +334,7 @@ test("site prices: admin and cutting-manager edits reach the calculator, broken 
   assert.equal(incentive.badge, "−30 сом");
   assert.match(incentive.title, /распил 320 сом за лист вместо 350/);
   assert.equal(incentive.offers[0].now, "320");
-  // Кромление 28 дороже обычных 25: в зачёркнутых ценах его нет.
+  // Кромление 30 дороже обычных 25: в зачёркнутых ценах его нет.
   const sheetOnly = buildCuttingSiteIncentive({ ...parsed, edgeRegular: 25 });
   assert.deepEqual(
     sheetOnly.offers.map((offer) => offer.label),
