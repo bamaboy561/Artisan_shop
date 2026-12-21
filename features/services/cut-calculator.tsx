@@ -1,6 +1,13 @@
 "use client";
 
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
 
 import {
@@ -41,6 +48,7 @@ import { decorFromLabel } from "@/features/services/sheet-board";
 import {
   CutListImportPanel,
   type ImportMaterialMatching,
+  type ImportSheetEstimate,
 } from "@/features/services/cut-list-import-panel";
 import {
   matchMaterialToPreset,
@@ -85,6 +93,7 @@ import {
   type HardwareItem,
 } from "@/features/services/drilling-hardware";
 import {
+  HDF_PRESET_ID,
   MAIN_MATERIAL_GROUP,
   splitDecor,
   withDecor,
@@ -1345,8 +1354,13 @@ function matchesMaterialSearch(
     );
 }
 
+type CutMapRow = Pick<
+  CalculatedDetailRow,
+  "id" | "title" | "width" | "height" | "quantity" | "edgedSides" | "orientationMode"
+>;
+
 function buildCutMap(
-  rows: CalculatedDetailRow[],
+  rows: CutMapRow[],
   sheet: SheetFormat,
   settings: BasisMapSettings,
 ): CutMapResult {
@@ -2455,6 +2469,42 @@ export function CutCalculator({
   const presetMaterial = activePreset
     ? materials.find((item) => item.id === activePreset.materialId)
     : null;
+  // Сколько листов уйдёт на материал загруженного файла — тот же раскрой,
+  // что на шаге «Раскрой», ещё до переноса деталей в таблицу.
+  const estimateImportSheets = useCallback(
+    (
+      details: ImportedDetail[],
+      presetId: string | null,
+      thickness: number,
+    ): ImportSheetEstimate | null => {
+      const preset =
+        (presetId ? findPresetById(presets, presetId) : null) ??
+        (thickness > 0 && thickness <= 5
+          ? findPresetById(presets, HDF_PRESET_ID)
+          : null);
+      const sheet =
+        (preset
+          ? sheets.find((item) => item.id === preset.sheetPresetId)
+          : null) ?? baseSheet;
+      if (!sheet) return null;
+      const rows: CutMapRow[] = details.map((detail, index) => ({
+        id: `import-${index}`,
+        title: detail.title,
+        width: detail.length,
+        height: detail.width,
+        quantity: detail.quantity,
+        edgedSides: normalizeEdgeSides(detail.edgedSides),
+        orientationMode: detail.fixedGrain ? "fixed" : "free",
+      }));
+      const cutMap = buildCutMap(rows, sheet, defaultBasisSettings);
+      return {
+        sheets: cutMap.sheets.length,
+        sheetLabel: sheet.label,
+        unplaced: cutMap.unplacedPieces.length,
+      };
+    },
+    [baseSheet, presets, sheets],
+  );
   const presetSheetPrice = activePreset?.sheetPrice ?? null;
   // У товара из каталога материал считается по цене листа из его карточки
   // («Материалы» в админке): поменяли цену там — меняется и здесь.
@@ -4782,6 +4832,7 @@ export function CutCalculator({
           >
             <CutListImportPanel
               onImport={importDetails}
+              estimateSheets={estimateImportSheets}
               fixedThickness={
                 lockedPreset ? (material.thicknessMm ?? null) : undefined
               }

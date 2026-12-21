@@ -58,3 +58,34 @@ test("детали делятся по материалу, самый больш
   assert.equal(groups[0].areaM2, 1.2);
   assert.equal(groups[1].details.length, 1);
 });
+
+test("метраж кромки материала: по лентам Базиса, иначе по сторонам", () => {
+  const [bySides] = groupBazisRowsByMaterial([
+    row({ edgedLengthSides: 2, edgedWidthSides: 1, quantity: 3 }),
+  ]);
+  // (800 + 800 + 300) × 3 = 5,7 м
+  assert.equal(bySides.edgeMeters, 5.7);
+  assert.deepEqual(bySides.edgeBands, []);
+
+  const [byBands] = groupBazisRowsByMaterial([
+    row({
+      quantity: 2,
+      edgeBands: [
+        { material: "Кромка ПВХ Кашемир 1/22", thickness: 1, mm: 1257.1 },
+        { material: "Кромка ПВХ Кашемир 2/22", thickness: 2, mm: 300 },
+      ],
+    }),
+    row({
+      name: "Дверь",
+      quantity: 1,
+      edgeBands: [
+        { material: "Кромка ПВХ Кашемир 1/22", thickness: 1, mm: 2000 },
+      ],
+    }),
+  ]);
+  assert.equal(byBands.edgeMeters, 5.1);
+  assert.deepEqual(byBands.edgeBands, [
+    { material: "Кромка ПВХ Кашемир 1/22", thickness: 1, meters: 4.5 },
+    { material: "Кромка ПВХ Кашемир 2/22", thickness: 2, meters: 0.6 },
+  ]);
+});
