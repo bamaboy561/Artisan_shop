@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   describeDiff,
   diffSnapshots,
+  formatEdges,
   isEmptyDiff,
   parseRequestSnapshot,
   type SnapshotPart,
@@ -88,4 +89,19 @@ test("сдвиг отверстия без смены фурнитуры — т�
   });
   const lines = describeDiff(diffSnapshots([part], parsed!.parts));
   assert.match(lines.join("\n"), /отверстия сдвинуты/);
+});
+
+test("кромка другой толщины на стороне видна в снимке и в разнице", () => {
+  assert.equal(
+    formatEdges(["top", "right", "bottom", "left"]),
+    "кромка по кругу",
+  );
+  assert.equal(
+    formatEdges(["top:2", "right", "bottom", "left"]),
+    "кромка: верх 2 мм, право, низ, лево",
+  );
+  const before = part({ edges: ["top", "bottom"] });
+  const after = part({ edges: ["top:2", "bottom"] });
+  const lines = describeDiff(diffSnapshots([before], [after]));
+  assert.match(lines.join("\n"), /верх 2 мм/);
 });

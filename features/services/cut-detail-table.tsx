@@ -32,6 +32,8 @@ export type CutDetailTableRow = {
   height: string;
   quantity: string;
   edgedSides: EdgeSide[];
+  // Стороны со второй кромкой (другой толщины).
+  edgeSides2?: EdgeSide[];
   orientationMode: OrientationMode;
 };
 
@@ -42,6 +44,8 @@ type CutDetailTableProps = {
   edgeLabels: Record<string, string>;
   orientationOptions: Array<{ value: OrientationMode; label: string }>;
   edgingAvailable: boolean;
+  /** Толщина второй кромки, «2 мм»; пусто — второй кромки нет. */
+  secondEdgeLabel?: string;
   onChange: (id: string, patch: Partial<CutDetailTableRow>) => void;
   onToggleEdge: (id: string, side: EdgeSide) => void;
   onSetEdges: (id: string, sides: EdgeSide[]) => void;
@@ -96,10 +100,12 @@ function EdgePicker({
   onToggle,
   onSetAll,
   onKeyDown,
+  secondLabel = "",
 }: {
   row: CutDetailTableRow;
   index: number;
   disabled: boolean;
+  secondLabel?: string;
   onToggle: (side: EdgeSide) => void;
   onSetAll: (sides: EdgeSide[]) => void;
   onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -132,7 +138,15 @@ function EdgePicker({
         ></button>
         {ALL_SIDES.map((side) => {
           const active = row.edgedSides.includes(side);
+          // Вторая кромка (толще) — толстая тёмная полоса.
+          const second =
+            Boolean(secondLabel) &&
+            active &&
+            Boolean(row.edgeSides2?.includes(side));
           const horizontal = side === "top" || side === "bottom";
+          const sideTitle = secondLabel
+            ? `${sideTitles[side]}: ${second ? `кромка ${secondLabel}` : active ? "основная кромка" : "без кромки"}. Нажмите, чтобы сменить`
+            : sideTitles[side];
 
           return (
             <button
@@ -140,8 +154,8 @@ function EdgePicker({
               type="button"
               tabIndex={-1}
               aria-pressed={active}
-              aria-label={`Кромка: ${sideTitles[side]}`}
-              title={sideTitles[side]}
+              aria-label={`Кромка: ${sideTitle}`}
+              title={sideTitle}
               onClick={() => onToggle(side)}
               className={cn(
                 "absolute flex items-center justify-center",
@@ -157,10 +171,18 @@ function EdgePicker({
               <span
                 className={cn(
                   "block rounded-full transition",
-                  horizontal ? "h-[4px] w-full" : "h-full w-[4px]",
-                  active
-                    ? "bg-[var(--accent)]"
-                    : "bg-[#d9cfc1] hover:bg-[#bfae99]",
+                  second
+                    ? horizontal
+                      ? "h-[8px] w-full sm:h-[7px]"
+                      : "h-full w-[8px] sm:w-[7px]"
+                    : horizontal
+                      ? "h-[4px] w-full"
+                      : "h-full w-[4px]",
+                  second
+                    ? "bg-[#1f2b25]"
+                    : active
+                      ? "bg-[var(--accent)]"
+                      : "bg-[#d9cfc1] hover:bg-[#bfae99]",
                 )}
               />
             </button>
@@ -171,6 +193,7 @@ function EdgePicker({
       <div className="flex flex-1 flex-wrap gap-1.5 @min-[780px]:hidden">
         {edgePresets.map((preset) => {
           const active =
+            !(secondLabel && row.edgeSides2?.length) &&
             preset.sides.length === row.edgedSides.length &&
             preset.sides.every((side) => row.edgedSides.includes(side));
 
@@ -204,6 +227,7 @@ export function CutDetailTable({
   edgeLabels,
   orientationOptions,
   edgingAvailable,
+  secondEdgeLabel = "",
   onChange,
   onToggleEdge,
   onSetEdges,
@@ -504,6 +528,7 @@ export function CutDetailTable({
                     onToggle={(side) => onToggleEdge(row.id, side)}
                     onSetAll={(sides) => onSetEdges(row.id, sides)}
                     onKeyDown={(event) => handleEdgeKeyDown(event, index)}
+                    secondLabel={secondEdgeLabel}
                   />
                 </div>
                 <select
