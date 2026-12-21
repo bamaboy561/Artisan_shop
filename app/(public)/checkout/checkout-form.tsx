@@ -23,6 +23,7 @@ import type { CheckoutFormState } from "./types";
 import { useCart } from "@/components/providers/cart-provider";
 import { ProductImage } from "@/components/catalog/product-image";
 import { formatPrice } from "@/lib/commerce";
+import { isAccountContactComplete } from "@/lib/account-contact";
 import s from "./checkout.module.css";
 
 const initialState: CheckoutFormState = {};
@@ -128,6 +129,11 @@ export function CheckoutForm({
     promoCode: "",
     redeemPoints: "",
   });
+  // Вошедший клиент с именем и телефоном в кабинете: поля не показываем,
+  // заказ уходит с данными кабинета. «Изменить» открывает поля.
+  const [contactFromAccount, setContactFromAccount] = useState(() =>
+    isAccountContactComplete(customer),
+  );
   const [pickupOptions] = useState(() => nextWorkingDays(2));
   const [pickupPlan, setPickupPlan] = useState(
     () => pickupOptions[0]?.value ?? "",
@@ -264,53 +270,79 @@ export function CheckoutForm({
                   <span> или оформить без регистрации</span>
                 </p>
               )}
-              <div className={s.fields}>
-                <label>
-                  Имя
-                  <input
-                    {...field("name")}
-                    autoComplete="name"
-                    required
-                    minLength={2}
-                    placeholder="Ваше имя"
-                    aria-invalid={!!state.fieldErrors?.name}
-                    aria-describedby={
-                      state.fieldErrors?.name ? "name-error" : undefined
-                    }
-                  />
-                  {state.fieldErrors?.name && (
-                    <span id="name-error" className={s.errorText}>
-                      {state.fieldErrors.name[0]}
-                    </span>
-                  )}
-                </label>
-                <label>
-                  Телефон
-                  <input
-                    {...field("phone")}
-                    type="tel"
-                    inputMode="tel"
-                    autoComplete="tel"
-                    required
-                    minLength={6}
-                    placeholder="+996 ___ ___ ___"
-                    aria-invalid={!!state.fieldErrors?.phone}
-                    aria-describedby={
-                      state.fieldErrors?.phone ? "phone-error" : undefined
-                    }
-                  />
-                  {state.fieldErrors?.phone && (
-                    <span id="phone-error" className={s.errorText}>
-                      {state.fieldErrors.phone[0]}
-                    </span>
-                  )}
-                </label>
-              </div>
+              {contactFromAccount &&
+              customer &&
+              !state.fieldErrors?.name &&
+              !state.fieldErrors?.phone ? (
+                <div className={s.accountContact}>
+                  <input type="hidden" name="name" value={fields.name} />
+                  <input type="hidden" name="phone" value={fields.phone} />
+                  <div>
+                    <span>Заказ от вашего кабинета</span>
+                    <strong>
+                      {fields.name} · {fields.phone}
+                    </strong>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setContactFromAccount(false)}
+                  >
+                    Изменить
+                  </button>
+                </div>
+              ) : (
+                <div className={s.fields}>
+                  <label>
+                    Имя
+                    <input
+                      {...field("name")}
+                      autoComplete="name"
+                      required
+                      minLength={2}
+                      placeholder="Ваше имя"
+                      aria-invalid={!!state.fieldErrors?.name}
+                      aria-describedby={
+                        state.fieldErrors?.name ? "name-error" : undefined
+                      }
+                    />
+                    {state.fieldErrors?.name && (
+                      <span id="name-error" className={s.errorText}>
+                        {state.fieldErrors.name[0]}
+                      </span>
+                    )}
+                  </label>
+                  <label>
+                    Телефон
+                    <input
+                      {...field("phone")}
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      required
+                      minLength={6}
+                      placeholder="+996 ___ ___ ___"
+                      aria-invalid={!!state.fieldErrors?.phone}
+                      aria-describedby={
+                        state.fieldErrors?.phone ? "phone-error" : undefined
+                      }
+                    />
+                    {state.fieldErrors?.phone && (
+                      <span id="phone-error" className={s.errorText}>
+                        {state.fieldErrors.phone[0]}
+                      </span>
+                    )}
+                  </label>
+                </div>
+              )}
             </section>
             <section className={s.section} aria-labelledby="checkout-pickup">
               <h2 id="checkout-pickup">Когда заберёте?</h2>
               <input type="hidden" name="pickupPlan" value={pickupPlan} />
-              <div className={s.pickupOptions} role="radiogroup" aria-labelledby="checkout-pickup">
+              <div
+                className={s.pickupOptions}
+                role="radiogroup"
+                aria-labelledby="checkout-pickup"
+              >
                 {pickupOptions.map((option) => (
                   <button
                     key={option.value}
@@ -338,7 +370,7 @@ export function CheckoutForm({
                 </button>
               </div>
               <p className={s.muted}>
-                Самовывоз бесплатно: {" "}
+                Самовывоз бесплатно:{" "}
                 <Link href="/contacts" target="_blank" rel="noreferrer">
                   г. Бишкек, ул. Кулатова 3/1
                 </Link>

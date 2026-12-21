@@ -143,6 +143,10 @@ import { cn } from "@/lib/utils";
 import { presetPricePerSqM } from "@/lib/calculator-preset-price";
 import { pickEdgeTape } from "@/lib/calculator-edge-tape";
 import { withBazisAccept, withBazisExtensions } from "@/lib/bazis-file";
+import {
+  isAccountContactComplete,
+  type AccountContact,
+} from "@/lib/account-contact";
 
 type EdgeSide = "top" | "right" | "bottom" | "left";
 type BasisFirstCutDirection = "auto" | "vertical" | "horizontal";
@@ -1358,7 +1362,13 @@ function matchesMaterialSearch(
 
 type CutMapRow = Pick<
   CalculatedDetailRow,
-  "id" | "title" | "width" | "height" | "quantity" | "edgedSides" | "orientationMode"
+  | "id"
+  | "title"
+  | "width"
+  | "height"
+  | "quantity"
+  | "edgedSides"
+  | "orientationMode"
 >;
 
 function buildCutMap(
@@ -2299,6 +2309,8 @@ type CutCalculatorProps = {
   materials: MaterialOption[];
   sheets: SheetFormat[];
   presets: CalculatorPreset[];
+  /** Вошедший клиент: имя и телефон берём из кабинета, не спрашиваем. */
+  account?: AccountContact | null;
 };
 
 export function CutCalculator({
@@ -2306,6 +2318,7 @@ export function CutCalculator({
   materials,
   sheets,
   presets,
+  account = null,
 }: CutCalculatorProps) {
   const { items: cartItems } = useCart();
   // Цены сайта из «Прайс работ» в админке.
@@ -2337,8 +2350,30 @@ export function CutCalculator({
   const [extraPresetIds, setExtraPresetIds] = useState<string[]>([]);
   // Название нового декора, если его нет в списке плит сайта.
   const [newDecorName, setNewDecorName] = useState("");
-  const [requestDraft, setRequestDraft] = useState<CuttingRequestDraft>(
-    initialCuttingRequestDraft,
+  const [requestDraft, setRequestDraft] = useState<CuttingRequestDraft>(() => ({
+    ...initialCuttingRequestDraft,
+    contactName: account?.name ?? "",
+    contactPhone: account?.phone ?? "",
+    contactEmail: account?.email ?? "",
+  }));
+  // Клиент вошёл в кабинет и там есть имя и телефон — форму контактов не
+  // показываем, заявка уходит с данными кабинета. «Изменить» открывает поля.
+  const accountContactComplete = isAccountContactComplete(account);
+  const [contactFromAccount, setContactFromAccount] = useState(
+    accountContactComplete,
+  );
+  const usesAccountContact = accountContactComplete && contactFromAccount;
+  const contactDraft = useMemo<CuttingRequestDraft>(
+    () =>
+      usesAccountContact && account
+        ? {
+            ...requestDraft,
+            contactName: account.name.trim(),
+            contactPhone: account.phone.trim(),
+            contactEmail: account.email || requestDraft.contactEmail,
+          }
+        : requestDraft,
+    [account, requestDraft, usesAccountContact],
   );
   const [requestFeedback, setRequestFeedback] = useState<{
     tone: "success" | "error";
@@ -2441,7 +2476,11 @@ export function CutCalculator({
       }
       setRequestDraft((current) => ({
         ...current,
-        ...draft.contact,
+        ...Object.fromEntries(
+          Object.entries(draft.contact).filter(
+            ([key, value]) => value || key === "messengerType",
+          ),
+        ),
         comment: draft.settings?.comment ?? current.comment,
       }));
       setRestoredDraftAt(draft.savedAt || null);
@@ -3359,15 +3398,15 @@ export function CutCalculator({
             ),
         ),
       }),
-      contactName: requestDraft.contactName,
-      contactPhone: requestDraft.contactPhone,
-      contactEmail: requestDraft.contactEmail,
+      contactName: contactDraft.contactName,
+      contactPhone: contactDraft.contactPhone,
+      contactEmail: contactDraft.contactEmail,
       messengerType: requestDraft.messengerType,
       // WhatsApp — на тот же номер, ник только для Telegram, для звонка
       // ничего (старый ник из Telegram не должен уйти как WhatsApp).
       messengerHandle:
         requestDraft.messengerType === "WHATSAPP"
-          ? requestDraft.contactPhone.trim()
+          ? contactDraft.contactPhone.trim()
           : requestDraft.messengerType === "TELEGRAM"
             ? requestDraft.messengerHandle.trim()
             : "",
@@ -3425,9 +3464,9 @@ export function CutCalculator({
     placedPieces,
     productContext,
     requestDraft.comment,
-    requestDraft.contactEmail,
-    requestDraft.contactName,
-    requestDraft.contactPhone,
+    contactDraft.contactEmail,
+    contactDraft.contactName,
+    contactDraft.contactPhone,
     requestDraft.messengerHandle,
     requestDraft.messengerType,
     sheet,
@@ -4375,8 +4414,8 @@ export function CutCalculator({
     }
 
     const missing = {
-      name: !requestDraft.contactName.trim(),
-      phone: requestDraft.contactPhone.replace(/\D/g, "").length < 9,
+      name: !contactDraft.contactName.trim(),
+      phone: contactDraft.contactPhone.replace(/\D/g, "").length < 9,
       messenger:
         requestDraft.messengerType === "TELEGRAM" &&
         !requestDraft.messengerHandle.trim(),
@@ -4386,7 +4425,7 @@ export function CutCalculator({
       setRequestFeedback({
         tone: "error",
         message: missing.name
-          ? requestDraft.contactPhone.trim()
+          ? contactDraft.contactPhone.trim()
             ? "Напишите, как к вам обращаться."
             : "Укажите имя и телефон — менеджер позвонит по заявке."
           : missing.phone
@@ -4492,7 +4531,7 @@ export function CutCalculator({
         setSentRequest({
           number: result.number,
           inAccount: Boolean(result.inAccount),
-          phone: requestDraft.contactPhone.trim(),
+          phone: contactDraft.contactPhone.trim(),
           signature: gibLabProjectSignature,
         });
         window.requestAnimationFrame(() =>
@@ -5704,140 +5743,180 @@ export function CutCalculator({
                   </div>
 
                   <div className="mt-3 grid gap-2.5 md:grid-cols-2">
-                    <label className="grid gap-1.5 text-[12px] font-medium text-[var(--foreground)] sm:text-sm">
-                      Имя
-                      <Input
-                        id="cut-contact-name"
-                        autoComplete="name"
-                        aria-invalid={contactErrors.name || undefined}
-                        className={cn(
-                          "h-11 text-[15px] sm:text-sm",
-                          contactErrors.name &&
-                            "border-[#b42318] ring-2 ring-[#b42318]/15",
-                        )}
-                        value={requestDraft.contactName}
-                        onChange={(event) => {
-                          updateRequestDraft("contactName", event.target.value);
-                          if (contactErrors.name) {
-                            setContactErrors((current) => ({
+                    {usesAccountContact && account ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2.5 md:col-span-2">
+                        <div className="min-w-0">
+                          <p className="text-[11px] text-[var(--muted)] sm:text-xs">
+                            Заявка от вашего кабинета — менеджер позвонит по
+                            этому номеру
+                          </p>
+                          <p className="mt-0.5 truncate text-[14px] font-semibold text-[var(--foreground)]">
+                            {account.name} · {account.phone}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRequestDraft((current) => ({
                               ...current,
-                              name: false,
+                              contactName:
+                                current.contactName.trim() || account.name,
+                              contactPhone:
+                                current.contactPhone.trim() || account.phone,
+                              contactEmail:
+                                current.contactEmail.trim() || account.email,
                             }));
-                            setRequestFeedback(null);
-                          }
-                        }}
-                        placeholder="Как к вам обращаться"
-                      />
-                    </label>
-                    <label className="grid gap-1.5 text-[12px] font-medium text-[var(--foreground)] sm:text-sm">
-                      Телефон
-                      <Input
-                        id="cut-contact-phone"
-                        type="tel"
-                        inputMode="tel"
-                        autoComplete="tel"
-                        aria-invalid={contactErrors.phone || undefined}
-                        className={cn(
-                          "h-11 text-[15px] sm:text-sm",
-                          contactErrors.phone &&
-                            "border-[#b42318] ring-2 ring-[#b42318]/15",
-                        )}
-                        value={requestDraft.contactPhone}
-                        onChange={(event) => {
-                          updateRequestDraft(
-                            "contactPhone",
-                            event.target.value,
-                          );
-                          if (contactErrors.phone) {
-                            setContactErrors((current) => ({
-                              ...current,
-                              phone: false,
-                            }));
-                            setRequestFeedback(null);
-                          }
-                        }}
-                        placeholder="0700 123 456"
-                      />
-                    </label>
-                    <div className="grid gap-1.5 md:col-span-2">
-                      <p className="text-[12px] font-medium text-[var(--foreground)] sm:text-sm">
-                        Как удобнее связаться
-                      </p>
-                      <div
-                        role="radiogroup"
-                        aria-label="Как удобнее связаться"
-                        className="grid grid-cols-3 gap-1.5"
-                      >
-                        {(
-                          [
-                            ["", "Звонок"],
-                            ["WHATSAPP", "WhatsApp"],
-                            ["TELEGRAM", "Telegram"],
-                          ] as const
-                        ).map(([value, label]) => {
-                          const active = requestDraft.messengerType === value;
-                          return (
-                            <button
-                              key={label}
-                              type="button"
-                              role="radio"
-                              aria-checked={active}
-                              onClick={() => {
-                                updateRequestDraft("messengerType", value);
-                                if (value !== "TELEGRAM") {
+                            setContactFromAccount(false);
+                          }}
+                          className="text-[13px] text-[var(--muted)] underline underline-offset-2 hover:text-[var(--foreground)]"
+                        >
+                          Изменить
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <label className="grid gap-1.5 text-[12px] font-medium text-[var(--foreground)] sm:text-sm">
+                          Имя
+                          <Input
+                            id="cut-contact-name"
+                            autoComplete="name"
+                            aria-invalid={contactErrors.name || undefined}
+                            className={cn(
+                              "h-11 text-[15px] sm:text-sm",
+                              contactErrors.name &&
+                                "border-[#b42318] ring-2 ring-[#b42318]/15",
+                            )}
+                            value={requestDraft.contactName}
+                            onChange={(event) => {
+                              updateRequestDraft(
+                                "contactName",
+                                event.target.value,
+                              );
+                              if (contactErrors.name) {
+                                setContactErrors((current) => ({
+                                  ...current,
+                                  name: false,
+                                }));
+                                setRequestFeedback(null);
+                              }
+                            }}
+                            placeholder="Как к вам обращаться"
+                          />
+                        </label>
+                        <label className="grid gap-1.5 text-[12px] font-medium text-[var(--foreground)] sm:text-sm">
+                          Телефон
+                          <Input
+                            id="cut-contact-phone"
+                            type="tel"
+                            inputMode="tel"
+                            autoComplete="tel"
+                            aria-invalid={contactErrors.phone || undefined}
+                            className={cn(
+                              "h-11 text-[15px] sm:text-sm",
+                              contactErrors.phone &&
+                                "border-[#b42318] ring-2 ring-[#b42318]/15",
+                            )}
+                            value={requestDraft.contactPhone}
+                            onChange={(event) => {
+                              updateRequestDraft(
+                                "contactPhone",
+                                event.target.value,
+                              );
+                              if (contactErrors.phone) {
+                                setContactErrors((current) => ({
+                                  ...current,
+                                  phone: false,
+                                }));
+                                setRequestFeedback(null);
+                              }
+                            }}
+                            placeholder="0700 123 456"
+                          />
+                        </label>
+                        <div className="grid gap-1.5 md:col-span-2">
+                          <p className="text-[12px] font-medium text-[var(--foreground)] sm:text-sm">
+                            Как удобнее связаться
+                          </p>
+                          <div
+                            role="radiogroup"
+                            aria-label="Как удобнее связаться"
+                            className="grid grid-cols-3 gap-1.5"
+                          >
+                            {(
+                              [
+                                ["", "Звонок"],
+                                ["WHATSAPP", "WhatsApp"],
+                                ["TELEGRAM", "Telegram"],
+                              ] as const
+                            ).map(([value, label]) => {
+                              const active =
+                                requestDraft.messengerType === value;
+                              return (
+                                <button
+                                  key={label}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={active}
+                                  onClick={() => {
+                                    updateRequestDraft("messengerType", value);
+                                    if (value !== "TELEGRAM") {
+                                      setContactErrors((current) => ({
+                                        ...current,
+                                        messenger: false,
+                                      }));
+                                    }
+                                  }}
+                                  className={cn(
+                                    "min-h-10 rounded-full border px-2 text-[13px] font-semibold transition",
+                                    active
+                                      ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)]"
+                                      : "border-[color:var(--line-strong)] text-[var(--foreground)] hover:bg-[var(--surface-strong)]",
+                                  )}
+                                >
+                                  {label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {requestDraft.messengerType === "WHATSAPP" ? (
+                            <p className="text-[11px] leading-4 text-[var(--muted)] sm:text-xs">
+                              Напишем в WhatsApp на этот же номер.
+                            </p>
+                          ) : null}
+                        </div>
+                        {requestDraft.messengerType === "TELEGRAM" ? (
+                          <label className="grid gap-1.5 text-[12px] font-medium text-[var(--foreground)] sm:text-sm md:col-span-2">
+                            Ник или номер в Telegram
+                            <Input
+                              id="cut-contact-messenger"
+                              aria-invalid={
+                                contactErrors.messenger || undefined
+                              }
+                              className={cn(
+                                "h-11 text-[15px] sm:text-sm",
+                                contactErrors.messenger &&
+                                  "border-[#b42318] ring-2 ring-[#b42318]/15",
+                              )}
+                              value={requestDraft.messengerHandle}
+                              onChange={(event) => {
+                                updateRequestDraft(
+                                  "messengerHandle",
+                                  event.target.value,
+                                );
+                                if (contactErrors.messenger) {
                                   setContactErrors((current) => ({
                                     ...current,
                                     messenger: false,
                                   }));
+                                  setRequestFeedback(null);
                                 }
                               }}
-                              className={cn(
-                                "min-h-10 rounded-full border px-2 text-[13px] font-semibold transition",
-                                active
-                                  ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)]"
-                                  : "border-[color:var(--line-strong)] text-[var(--foreground)] hover:bg-[var(--surface-strong)]",
-                              )}
-                            >
-                              {label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      {requestDraft.messengerType === "WHATSAPP" ? (
-                        <p className="text-[11px] leading-4 text-[var(--muted)] sm:text-xs">
-                          Напишем в WhatsApp на этот же номер.
-                        </p>
-                      ) : null}
-                    </div>
-                    {requestDraft.messengerType === "TELEGRAM" ? (
-                      <label className="grid gap-1.5 text-[12px] font-medium text-[var(--foreground)] sm:text-sm md:col-span-2">
-                        Ник или номер в Telegram
-                        <Input
-                          id="cut-contact-messenger"
-                          aria-invalid={contactErrors.messenger || undefined}
-                          className={cn(
-                            "h-11 text-[15px] sm:text-sm",
-                            contactErrors.messenger &&
-                              "border-[#b42318] ring-2 ring-[#b42318]/15",
-                          )}
-                          value={requestDraft.messengerHandle}
-                          onChange={(event) => {
-                            updateRequestDraft(
-                              "messengerHandle",
-                              event.target.value,
-                            );
-                            if (contactErrors.messenger) {
-                              setContactErrors((current) => ({
-                                ...current,
-                                messenger: false,
-                              }));
-                              setRequestFeedback(null);
-                            }
-                          }}
-                          placeholder="@ник или +996…"
-                        />
-                      </label>
-                    ) : null}
+                              placeholder="@ник или +996…"
+                            />
+                          </label>
+                        ) : null}
+                      </>
+                    )}
                     <label className="grid gap-1.5 text-[12px] font-medium text-[var(--foreground)] sm:text-sm md:col-span-2">
                       <span>
                         Комментарий{" "}
@@ -5854,25 +5933,30 @@ export function CutCalculator({
                         placeholder="Например: заберу в пятницу, кромка в цвет плиты"
                       />
                     </label>
-                    <details
-                      className="group md:col-span-2"
-                      open={Boolean(requestDraft.contactEmail) || undefined}
-                    >
-                      <summary className="cursor-pointer text-[12px] text-[var(--muted)] underline underline-offset-2 hover:text-[var(--foreground)] sm:text-[13px]">
-                        Указать почту — заявка появится в вашем кабинете на
-                        сайте
-                      </summary>
-                      <Input
-                        className="mt-2 h-11 text-[15px] sm:text-sm"
-                        value={requestDraft.contactEmail}
-                        onChange={(event) =>
-                          updateRequestDraft("contactEmail", event.target.value)
-                        }
-                        placeholder="mail@example.com"
-                        type="email"
-                        autoComplete="email"
-                      />
-                    </details>
+                    {usesAccountContact ? null : (
+                      <details
+                        className="group md:col-span-2"
+                        open={Boolean(requestDraft.contactEmail) || undefined}
+                      >
+                        <summary className="cursor-pointer text-[12px] text-[var(--muted)] underline underline-offset-2 hover:text-[var(--foreground)] sm:text-[13px]">
+                          Указать почту — заявка появится в вашем кабинете на
+                          сайте
+                        </summary>
+                        <Input
+                          className="mt-2 h-11 text-[15px] sm:text-sm"
+                          value={requestDraft.contactEmail}
+                          onChange={(event) =>
+                            updateRequestDraft(
+                              "contactEmail",
+                              event.target.value,
+                            )
+                          }
+                          placeholder="mail@example.com"
+                          type="email"
+                          autoComplete="email"
+                        />
+                      </details>
+                    )}
                   </div>
 
                   <div className="mt-3 border border-dashed border-[color:var(--line-strong)] bg-[var(--surface-strong)] p-3">
