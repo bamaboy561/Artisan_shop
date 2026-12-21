@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   matchEdgeTapes,
+  prepareEdgeTapes,
   parseEdgeTapeThickness,
   pickEdgeTape,
 } from "../lib/calculator-edge-tape";
@@ -102,4 +103,46 @@ test("ширина: лента не уже нужной, из подходящи
   assert.equal(pickEdgeTape(tapes, 1, 21)?.sku, "K22");
   assert.equal(pickEdgeTape(tapes, 2, 19)?.sku, "K22-2");
   assert.equal(pickEdgeTape(tapes, 1, 28), null);
+});
+
+test("prepared edge list gives the same tapes as the raw list", () => {
+  const edges = [
+    {
+      name: "Кромка ПВХ Дуб Вотан 1*19мм",
+      sku: "E1",
+      price: 30,
+      brand: "Rehau",
+      inStock: true,
+    },
+    {
+      name: "Кромка ПВХ Дуб Вотан светлый 0,4*19",
+      sku: "E2",
+      price: 12,
+      brand: "Swiss Krono",
+      inStock: true,
+    },
+    {
+      name: "Кромка ПВХ Белый 1*19",
+      sku: "E3",
+      price: 20,
+      brand: "Swiss Krono",
+      inStock: true,
+    },
+    {
+      name: "Кромка Дуб Вотан без цены",
+      sku: "E4",
+      price: null,
+      brand: "",
+      inStock: true,
+    },
+  ];
+  const plate = { name: "Дуб Вотан 2.75*1.83", brand: "Swiss Krono" };
+  assert.deepEqual(
+    matchEdgeTapes(plate, prepareEdgeTapes(edges)),
+    matchEdgeTapes(plate, edges),
+  );
+  assert.deepEqual(
+    matchEdgeTapes(plate, edges).map((tape) => tape.sku),
+    ["E2", "E1"],
+  );
 });
