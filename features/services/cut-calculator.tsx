@@ -2371,6 +2371,9 @@ export function CutCalculator({
             contactName: account.name.trim(),
             contactPhone: account.phone.trim(),
             contactEmail: account.email || requestDraft.contactEmail,
+            // Поля мессенджера скрыты: связь — звонком на номер кабинета.
+            messengerType: "",
+            messengerHandle: "",
           }
         : requestDraft,
     [account, requestDraft, usesAccountContact],
@@ -3401,14 +3404,14 @@ export function CutCalculator({
       contactName: contactDraft.contactName,
       contactPhone: contactDraft.contactPhone,
       contactEmail: contactDraft.contactEmail,
-      messengerType: requestDraft.messengerType,
+      messengerType: contactDraft.messengerType,
       // WhatsApp — на тот же номер, ник только для Telegram, для звонка
       // ничего (старый ник из Telegram не должен уйти как WhatsApp).
       messengerHandle:
-        requestDraft.messengerType === "WHATSAPP"
+        contactDraft.messengerType === "WHATSAPP"
           ? contactDraft.contactPhone.trim()
-          : requestDraft.messengerType === "TELEGRAM"
-            ? requestDraft.messengerHandle.trim()
+          : contactDraft.messengerType === "TELEGRAM"
+            ? contactDraft.messengerHandle.trim()
             : "",
       material: multiMaterial
         ? cutGroups.map((group) => group.label).join("; ")
@@ -3467,8 +3470,8 @@ export function CutCalculator({
     contactDraft.contactEmail,
     contactDraft.contactName,
     contactDraft.contactPhone,
-    requestDraft.messengerHandle,
-    requestDraft.messengerType,
+    contactDraft.messengerHandle,
+    contactDraft.messengerType,
     sheet,
     workshopRows,
   ]);
@@ -4417,8 +4420,8 @@ export function CutCalculator({
       name: !contactDraft.contactName.trim(),
       phone: contactDraft.contactPhone.replace(/\D/g, "").length < 9,
       messenger:
-        requestDraft.messengerType === "TELEGRAM" &&
-        !requestDraft.messengerHandle.trim(),
+        contactDraft.messengerType === "TELEGRAM" &&
+        !contactDraft.messengerHandle.trim(),
     };
     if (missing.name || missing.phone || missing.messenger) {
       setContactErrors(missing);
