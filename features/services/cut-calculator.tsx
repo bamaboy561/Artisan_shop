@@ -5422,6 +5422,17 @@ export function CutCalculator({
             </div>
 
             {edgingAvailable ? (
+              <p className="mb-2 rounded-xl border border-[color:var(--accent)]/40 bg-[var(--surface-strong)] px-3 py-2 text-[12px] leading-5 text-[var(--muted)] sm:text-[13px]">
+                <strong className="font-semibold text-[var(--foreground)]">
+                  Размеры — готовые, с кромкой.
+                </strong>{" "}
+                У нас прифуговка 1 мм: перед кромлением станок снимает 1 мм с
+                каждой кромленой стороны. Толщину кромки и прифуговку мы учтём
+                сами — деталь выйдет ровно в ваш размер.
+              </p>
+            ) : null}
+
+            {edgingAvailable ? (
               <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-[12px] text-[var(--muted)] sm:text-[13px]">
                 <label className="flex items-center gap-2 font-medium text-[var(--foreground)]">
                   Разная кромка на сторонах: вторая
