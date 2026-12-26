@@ -17,6 +17,10 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
+  // Сборка для VPS читает базу через SSH-туннель к серверу. Когда канал
+  // медленный, страницы брендов (весь каталог) не укладываются в 60 с по
+  // умолчанию и выкладка падает (26.12.2026). Даём до 5 минут.
+  staticPageGenerationTimeout: 300,
   outputFileTracingIncludes: {
     "/api/admin/products/photo-catalog": [
       "./public/fonts/NotoSans-Regular.ttf",
