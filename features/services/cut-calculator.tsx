@@ -5421,6 +5421,13 @@ export function CutCalculator({
               ) : null}
             </div>
 
+            <p className="mb-2 rounded-xl border border-[color:var(--accent)]/40 bg-[var(--surface-strong)] px-3 py-2 text-[12px] leading-5 text-[var(--muted)] sm:text-[13px]">
+              <strong className="font-semibold text-[var(--foreground)]">
+                Внимание: у нас прифуговка 1 мм.
+              </strong>{" "}
+              Размеры деталей подавайте уже с учётом кромки.
+            </p>
+
             {edgingAvailable ? (
               <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-[color:var(--line)] bg-[var(--surface-strong)] px-3 py-2 text-[12px] text-[var(--muted)] sm:text-[13px]">
                 <label className="flex items-center gap-2 font-medium text-[var(--foreground)]">
