@@ -184,8 +184,6 @@ export function CalculatorHero({ prices }: { prices: SiteCuttingPrices }) {
         </ul>
         <p className="mx-auto max-w-[1600px] px-4 pt-2 pb-6 text-xs text-[#6e6b63] sm:px-8 lg:px-10">
           Цены для заявок, собранных на сайте. Точную сумму подтвердит менеджер.
-          Размеры деталей указывайте готовые, с кромкой: прифуговку 1 мм и
-          толщину кромки учитываем сами.
         </p>
       </section>
     </>
