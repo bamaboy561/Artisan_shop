@@ -23,6 +23,15 @@ import {
 const loyaltyReviewSettingPrefix = "loyalty.monthly-review.";
 const loyaltyTimezoneOffsetMs = 6 * 60 * 60 * 1000;
 
+// С 1 января 2027 года (по Бишкеку) уровни считаются заново: оборот для
+// статуса берётся только с этой даты, а прежние статусы один раз
+// сбрасываются на бронзу. Баланс бонусов при этом не меняется.
+export const LOYALTY_SEASON_START = new Date(
+  Date.UTC(2027, 0, 1) - loyaltyTimezoneOffsetMs,
+);
+export const LOYALTY_SEASON_LABEL = "с 1 января 2027";
+const loyaltySeasonResetSettingKey = "loyalty.season-reset.2027-01-01";
+
 export type LoyaltyReviewPeriod = {
   key: string;
   start: Date;
@@ -189,6 +198,7 @@ export async function getUserLoyaltyPurchaseBreakdown(
         ],
       },
       createdAt: {
+        gte: LOYALTY_SEASON_START,
         lt: period.end,
       },
     },
@@ -283,7 +293,7 @@ function buildLoyaltyReviewMessage(params: {
     changed ? "Ваш статус Artisan обновлен." : "Ежемесячный итог Artisan.",
     `Клиент: ${params.displayName}`,
     `Расчет на конец периода: ${params.period.label}`,
-    `Накопленный оборот: ${formatPrice(params.purchaseBreakdown.total)}`,
+    `Оборот ${LOYALTY_SEASON_LABEL}: ${formatPrice(params.purchaseBreakdown.total)}`,
     `Плитные материалы: ${formatPrice(params.purchaseBreakdown.plateMaterialTotal)}`,
     `Фурнитура: ${formatPrice(params.purchaseBreakdown.fittingsTotal)}`,
     changed
@@ -298,6 +308,61 @@ function buildLoyaltyReviewMessage(params: {
     `Начисление: плитные материалы ${plateBenefits.plateMaterialAccrualPercent}%, фурнитура ${fittingsBenefits.fittingsAccrualPercent}%.`,
     "Новый пересчет пройдет в начале следующего месяца.",
   ].join("\n");
+}
+
+const loyaltyClientRoleFilter = {
+  role: {
+    code: {
+      in: [RoleCode.CUSTOMER, RoleCode.DEALER],
+    },
+  },
+} satisfies Prisma.UserWhereInput;
+
+/**
+ * Один раз сбрасывает статусы всех клиентов на бронзу после начала нового
+ * отсчёта (LOYALTY_SEASON_START). Баллы (loyaltyPointsBalance и
+ * loyaltyPointsLifetime) не трогает. Повторно не срабатывает: факт сброса
+ * записывается в SiteSetting.
+ */
+export async function runLoyaltySeasonReset(now = new Date()) {
+  if (!hasDatabaseUrl() || now.getTime() < LOYALTY_SEASON_START.getTime()) {
+    return { reset: false, count: 0 };
+  }
+
+  const db = getDb();
+  const existing = await db.siteSetting.findUnique({
+    where: { key: loyaltySeasonResetSettingKey },
+    select: { key: true },
+  });
+
+  if (existing) {
+    return { reset: false, count: 0 };
+  }
+
+  const result = await db.user.updateMany({
+    where: loyaltyClientRoleFilter,
+    data: {
+      loyaltyTier: LoyaltyTier.BRONZE,
+      plateMaterialLoyaltyTier: LoyaltyTier.BRONZE,
+      fittingsLoyaltyTier: LoyaltyTier.BRONZE,
+    },
+  });
+
+  await db.siteSetting.create({
+    data: {
+      key: loyaltySeasonResetSettingKey,
+      value: {
+        seasonStart: LOYALTY_SEASON_START.toISOString(),
+        resetAt: now.toISOString(),
+        users: result.count,
+        pointsKept: true,
+      } as Prisma.InputJsonValue,
+      description:
+        "Сброс статусов клиентов на бронзу с 1 января 2027 (баллы сохранены).",
+    },
+  });
+
+  return { reset: true, count: result.count };
 }
 
 export async function runMonthlyLoyaltyReview(
@@ -319,6 +384,7 @@ export async function runMonthlyLoyaltyReview(
   }
 
   const db = getDb();
+  const seasonReset = await runLoyaltySeasonReset(options.now ?? new Date());
   const period = getPreviousLoyaltyReviewPeriod(options.now ?? new Date());
   const settingKey = `${loyaltyReviewSettingPrefix}${period.key}`;
 
@@ -348,6 +414,7 @@ export async function runMonthlyLoyaltyReview(
         notified: 0,
         failedNotifications: 0,
         alreadyReviewed: true,
+        seasonReset,
       };
     }
   }
@@ -357,11 +424,7 @@ export async function runMonthlyLoyaltyReview(
     db.user.findMany({
       where: {
         isActive: true,
-        role: {
-          code: {
-            in: [RoleCode.CUSTOMER, RoleCode.DEALER],
-          },
-        },
+        ...loyaltyClientRoleFilter,
       },
       select: {
         id: true,
@@ -391,6 +454,7 @@ export async function runMonthlyLoyaltyReview(
           ],
         },
         createdAt: {
+          gte: LOYALTY_SEASON_START,
           lt: period.end,
         },
       },
@@ -623,7 +687,7 @@ export async function runMonthlyLoyaltyReview(
         periodKey: period.key,
         periodStart: period.start.toISOString(),
         periodEnd: period.end.toISOString(),
-        calculationBasis: "lifetime-through-period-end",
+        calculationBasis: "since-season-start-through-period-end",
         reviewed: users.length,
         changed,
         notified: totalNotified,
@@ -636,7 +700,7 @@ export async function runMonthlyLoyaltyReview(
         periodKey: period.key,
         periodStart: period.start.toISOString(),
         periodEnd: period.end.toISOString(),
-        calculationBasis: "lifetime-through-period-end",
+        calculationBasis: "since-season-start-through-period-end",
         reviewed: users.length,
         changed,
         notified: totalNotified,
@@ -656,5 +720,6 @@ export async function runMonthlyLoyaltyReview(
     failedNotifications: totalFailedNotifications,
     notifiedThisRun: notified,
     failedThisRun: failedNotifications,
+    seasonReset,
   };
 }

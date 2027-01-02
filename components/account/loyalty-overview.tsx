@@ -279,7 +279,7 @@ export function LoyaltyOverview({
                             {item.label}
                           </p>
                           <p className="mt-1 text-[11px] text-white/48">
-                            Закупки: {formatNumber(item.total)} сом
+                            Закупки с 1 января 2027: {formatNumber(item.total)} сом
                           </p>
                         </div>
                         <div className="text-right">

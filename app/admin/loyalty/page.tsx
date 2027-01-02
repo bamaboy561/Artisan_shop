@@ -416,7 +416,7 @@ export default async function AdminLoyaltyPage({
       <section className="surface-glow rounded-[var(--radius-card)] border border-[color:var(--line)] bg-[var(--surface-strong)] p-6 sm:p-8">
         <SectionHeading
           title="Бонусная система"
-          description="Здесь собраны правила уровней, начисления и списания бонусов. Статусы пересчитываются каждый месяц по накопленному оплаченному обороту отдельно для плит и фурнитуры."
+          description="Здесь собраны правила уровней, начисления и списания бонусов. Статусы пересчитываются каждый месяц по оплаченному обороту с 1 января 2027 отдельно для плит и фурнитуры. 1 января 2027 все уровни сброшены на бронзу, баллы сохранены."
           titleClassName="text-2xl sm:text-3xl"
           descriptionClassName="max-w-3xl text-sm leading-7"
         />
@@ -473,7 +473,7 @@ export default async function AdminLoyaltyPage({
         <div className="rounded-[var(--radius-card)] border border-[color:var(--line)] bg-white p-4 shadow-[0_18px_50px_rgba(30,28,25,0.04)] sm:p-5">
           <SectionHeading
             title="Правила уровней"
-            description="Только начисление бонусов: 1 балл равен 1 сому при списании, за один заказ можно оплатить бонусами не больше 50% суммы. Пороги считаются от накопленной суммы оплаченных закупок."
+            description="Только начисление бонусов: 1 балл равен 1 сому при списании, за один заказ можно оплатить бонусами не больше 50% суммы. Пороги считаются от суммы оплаченных закупок с 1 января 2027."
             titleClassName="text-xl"
             descriptionClassName="text-sm leading-6"
           />
@@ -587,8 +587,8 @@ export default async function AdminLoyaltyPage({
 
           <div className="mt-5 flex flex-col gap-3 border-t border-[color:var(--line)] pt-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="max-w-xl text-sm leading-6 text-[var(--muted)]">
-              Ручной запуск применит действующие пороги к накопленному обороту
-              клиентов до конца прошлого месяца. Клиентам, у которых изменится
+              Ручной запуск применит действующие пороги к обороту клиентов
+              с 1 января 2027 до конца прошлого месяца. Клиентам, у которых изменится
               статус, придёт сообщение.
             </p>
             <form action={recalculateLoyaltyStatusesAction}>
