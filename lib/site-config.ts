@@ -6,6 +6,7 @@ export const siteDescription =
   "Artisan - ЛДСП, МДФ, мебельные панели, фурнитура, распил и проектные заявки в Бишкеке.";
 
 export const primaryNavigation: NavItem[] = [
+  { href: "/interiors", label: "Интерьеры" },
   { href: "/catalog", label: "Каталог" },
   { href: "/calculator", label: "Калькулятор" },
   { href: "/konstruktor", label: "Конструктор" },

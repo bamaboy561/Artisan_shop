@@ -71,6 +71,7 @@ export function StorefrontHeader({
               <Scissors />
               Расчёт распила <ArrowUpRight />
             </a>
+            <a href="/interiors">Интерьеры</a>
             <a href={root + "/konstruktor"}>
               Конструктор мебели <ArrowUpRight />
             </a>
