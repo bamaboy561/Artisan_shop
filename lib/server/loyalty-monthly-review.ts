@@ -339,30 +339,49 @@ export async function runLoyaltySeasonReset(now = new Date()) {
     return { reset: false, count: 0 };
   }
 
-  const result = await db.user.updateMany({
-    where: loyaltyClientRoleFilter,
-    data: {
-      loyaltyTier: LoyaltyTier.BRONZE,
-      plateMaterialLoyaltyTier: LoyaltyTier.BRONZE,
-      fittingsLoyaltyTier: LoyaltyTier.BRONZE,
-    },
-  });
+  // Метка сброса и сам сброс — одна транзакция. Если крон и кнопка в админке
+  // запустятся одновременно, второй упрётся в уникальный ключ SiteSetting,
+  // транзакция откатится, и статусы не будут сброшены повторно.
+  try {
+    const count = await db.$transaction(async (tx) => {
+      await tx.siteSetting.create({
+        data: {
+          key: loyaltySeasonResetSettingKey,
+          value: {
+            seasonStart: LOYALTY_SEASON_START.toISOString(),
+            resetAt: now.toISOString(),
+            pointsKept: true,
+          } as Prisma.InputJsonValue,
+          description:
+            "Сброс статусов клиентов на бронзу с 1 января 2027 (баллы сохранены).",
+        },
+      });
 
-  await db.siteSetting.create({
-    data: {
-      key: loyaltySeasonResetSettingKey,
-      value: {
-        seasonStart: LOYALTY_SEASON_START.toISOString(),
-        resetAt: now.toISOString(),
-        users: result.count,
-        pointsKept: true,
-      } as Prisma.InputJsonValue,
-      description:
-        "Сброс статусов клиентов на бронзу с 1 января 2027 (баллы сохранены).",
-    },
-  });
+      const result = await tx.user.updateMany({
+        where: loyaltyClientRoleFilter,
+        data: {
+          loyaltyTier: LoyaltyTier.BRONZE,
+          plateMaterialLoyaltyTier: LoyaltyTier.BRONZE,
+          fittingsLoyaltyTier: LoyaltyTier.BRONZE,
+        },
+      });
 
-  return { reset: true, count: result.count };
+      return result.count;
+    });
+
+    return { reset: true, count };
+  } catch (error) {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "P2002"
+    ) {
+      return { reset: false, count: 0 };
+    }
+
+    throw error;
+  }
 }
 
 export async function runMonthlyLoyaltyReview(
